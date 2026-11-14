@@ -648,11 +648,24 @@ function hierarchyHtml() {
     for (const fn of F) for (let t = 1; t <= RL; t++) if (trunkAt(fn, t).length) pass[t]++;
   };
   relevel();
+  const fmtDateUS = (s) => {
+    if (!s) return '';
+    const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[2]}/${m[3]}/${m[1]}`;
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
+  };
+  const metaOf = (n) => {
+    const c0 = byId[n.ids[0]];
+    const sha = c0?.commit && c0.commit !== 'missing' ? String(c0.commit).slice(0, 7) : '';
+    const date = fmtDateUS(c0?.commit_date || c0?.generated);
+    return { sha, date, text: [sha, date].filter(Boolean).join(' · ') };
+  };
   const subOf = (n, P) => `${plural(n.count, 'design')}${n.group && P.wide ? ` · ${n.ids.length} generators` : ''}`;
   const MODES = {
-    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 54, nameFs: 13.5, subFs: 11.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 8, depth: 7, gapH: 46, r: 6 },
-    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 54, nameFs: 13.5, subFs: 11.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 8, depth: 7, gapH: 44, r: 6 },
-    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 50, nameFs: 12.5, subFs: 11, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 7, depth: 6, gapH: 40, r: 5 },
+    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, nameFs: 13.5, subFs: 11.5, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 8, depth: 7, gapH: 46, r: 6 },
+    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, nameFs: 13.5, subFs: 11.5, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 8, depth: 7, gapH: 44, r: 6 },
+    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, nameFs: 12.5, subFs: 11, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 7, depth: 6, gapH: 40, r: 5 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
@@ -660,7 +673,7 @@ function hierarchyHtml() {
     const room = avail - P.gut - P.padL - P.padR;
     // a name too long for the widest box wraps onto two lines (and makes its tier's boxes taller)
     P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 30 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 30, 2));
-    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 30), hierTextW(subOf(n, P), P.subFs) + 28));
+    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 30), hierTextW(subOf(n, P), P.subFs) + 28, hierTextW(metaOf(n).text, P.metaFs) + 24));
     P.h = R.map((row) => P.nodeH + (row.some((n) => P.names(n).length > 1) ? P.nameFs + 2.5 : 0));
     // one width per tier (tidy columns) when the tier fits that way, else each box its own width;
     // a collapsed group sizes itself (its subtitle is longer)
@@ -1062,7 +1075,8 @@ function hierarchyHtml() {
     { lv: 2, key: 'p:ip', name: 'IP', desc: 'Subsystem & macro IP cores', meta: '0 generators · placeholder', boxName: 'IP placeholder', boxSub: 'Multi-module analog/mixed-signal IP — no generators yet' },
   ];
   const TOP_TIERS = ALL_TOP_TIERS.filter((tp) => tp.lv > L);
-  const topBandH = P.nodeH + 28;
+  const emptyH = P.wide ? 54 : 50;
+  const topBandH = emptyH + 28;
   const topH = TOP_TIERS.length * topBandH;
   const rowH = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
   const top = topH + 22, bot = 22, padT = 18, padB = 24;
@@ -1225,24 +1239,26 @@ function hierarchyHtml() {
   const outsOf = (k) => E.filter((e) => e.a === k);
   const insOf = (k) => E.filter((e) => e.b === k);
   const nodeSvg = (n) => {
-    const c0 = byId[n.ids[0]], y0 = rowTop[n.t], h = P.h[n.t], w = n.w, x = n.x;
+    const c0 = byId[n.ids[0]], m = metaOf(n), y0 = rowTop[n.t], h = P.h[n.t], w = n.w, x = n.x;
     const from = outsOf(n.key), usedE = insOf(n.key), used = usedE.map((e) => byKey(e.a).label);
     const tip = (n.group ? `${n.label}: ${plural(n.ids.length, 'generator')}\n${names(n.ids).join(', ')}` : `${n.label} — ${c0.title}`) +
+      (m.text ? `\ncommit: ${m.sha}${m.date ? ` (updated ${m.date})` : ''}` : '') +
       `\n${fmtN(n.count)} designs with the current options` + (from.length ? `\nbuilt from: ${from.map((e) => byKey(e.b).label).join(', ')}` : '') + (used.length ? `\nused in: ${used.join(', ')}` : '');
     // the screen-reader label carries what the link tooltips show on hover (reuse counts, roles)
     const fromTxt = from.map((e) => `${byKey(e.b).label} (${why(e)})`);
-    const aria = `${n.label}, ${tierName(n.t)} tier: ${fmtN(n.count)} designs${n.group ? `, ${n.ids.length} generators (${names(n.ids).join(', ')})` : ''}.` +
+    const aria = `${n.label}, ${tierName(n.t)} tier: ${fmtN(n.count)} designs${n.group ? `, ${n.ids.length} generators (${names(n.ids).join(', ')})` : ''}${m.text ? `, commit ${m.sha}${m.date ? `, updated ${m.date}` : ''}` : ''}.` +
       (fromTxt.length ? ` Built from ${fromTxt.join('; ')}.` : '') + (used.length ? ` Used in ${and(used)}.` : '');
-    info.set(n.key, [`<b>${esc(n.label)}</b> · ${n.group ? `${plural(n.ids.length, 'generator')} (${esc(names(n.ids).join(', '))}) · ` : ''}${plural(n.count, 'design')}`,
+    info.set(n.key, [`<b>${esc(n.label)}</b> · ${n.group ? `${plural(n.ids.length, 'generator')} (${esc(names(n.ids).join(', '))}) · ` : ''}${plural(n.count, 'design')}${m.text ? ` · <code>${esc(m.sha)}</code>${m.date ? ` (${esc(m.date)})` : ''}` : ''}`,
       from.length ? `Built from ${items(from.map((e) => [byKey(e.b).label, cut(why(e), 120)]))}` : '',
       used.length ? `Used in ${items(usedE.map((e) => [byKey(e.a).label, cut(why(e), 80)]))}` : ''].filter(Boolean).join('<br>'));
     const stack = n.group ? `<rect class="h-stack" x="${f1(x + 8)}" y="${f1(y0 + 8)}" width="${f1(w)}" height="${h}" rx="9"/><rect class="h-stack" x="${f1(x + 4)}" y="${f1(y0 + 4)}" width="${f1(w)}" height="${h}" rx="9"/>` : '';
-    const nm = P.names(n), lh = P.nameFs + 2.5, ny = y0 + h / 2 - 2 - ((nm.length - 1) * lh) / 2, sy = ny + (nm.length - 1) * lh + 16;
+    const nm = P.names(n), lh = P.nameFs + 2.5, ny = y0 + h / 2 - (P.wide ? 9 : 8.5) - ((nm.length - 1) * lh) / 2, sy = ny + (nm.length - 1) * lh + (P.wide ? 15.5 : 14.5), my = sy + (P.wide ? 14.5 : 13.5);
     return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
       <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8 + (n.group ? 8 : 0))}" height="${h + 8 + (n.group ? 8 : 0)}" rx="12"/>${stack}
       <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="9"/>
       ${nm.map((s, i) => `<text class="h-name" x="${f1(n.cx)}" y="${f1(ny + i * lh)}">${esc(hierFit(s, P.nameFs, 700, w - 18))}</text>`).join('')}
-      <text class="h-sub" x="${f1(n.cx)}" y="${f1(sy)}">${esc(hierFit(subOf(n, P), P.subFs, 400, w - 16))}</text></a>`;
+      <text class="h-sub" x="${f1(n.cx)}" y="${f1(sy)}">${esc(hierFit(subOf(n, P), P.subFs, 400, w - 16))}</text>
+      ${m.text ? `<text class="h-meta" x="${f1(n.cx)}" y="${f1(my)}">${esc(hierFit(m.text, P.metaFs, 400, w - 14))}</text>` : ''}</a>`;
   };
   // foundation slabs (not tabs: focusable for the trace, tooltip and caption list the users and their roles)
   const slabSvg = (fn) => {
@@ -1262,7 +1278,7 @@ function hierarchyHtml() {
       <rect class="h-slab" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="8"/>${txt}</g>`;
   };
   const emptySvg = (tp, i) => {
-    const h = P.nodeH, y0 = i * topBandH + (topBandH - h) / 2;
+    const h = emptyH, y0 = i * topBandH + (topBandH - h) / 2;
     const w = Math.min(S - 20, Math.max(P.minW, hierTextW(tp.boxName, P.nameFs, 700) + 36, hierTextW(tp.boxSub, P.subFs) + 32));
     const x = sx0 + (S - w) / 2, cx = x + w / 2, ny = y0 + h / 2 - 2, sy = ny + 16;
     const tip = `${tp.name} tier — ${tp.desc}\n${tp.boxSub}`;
@@ -1285,8 +1301,8 @@ function hierarchyHtml() {
   HIER.hint = `${W > avail + 1 ? 'Scroll sideways for the whole diagram. ' : ''}Point at a block or a link, or Tab to a block, to trace it and read how it is built here; click a block to open its tab. Design counts follow the global options${CE.length ? '; reuse counts on links cover the whole catalog' : ''}.`;
   const lnk = (n) => (n.kind === 'f' ? `<b>${esc(n.label)}</b>` : `<a href="${tabHref(n.ids[0])}">${esc(n.label)}</a>`);
   const listNode = (n) => {
-    const from = outsOf(n.key), used = insOf(n.key);
-    return `<li>${lnk(n)} <span class="subtle">${n.group ? `${plural(n.ids.length, 'generator')} · ` : ''}${plural(n.count, 'design')}</span>` +
+    const from = outsOf(n.key), used = insOf(n.key), m = metaOf(n);
+    return `<li>${lnk(n)} <span class="subtle">${n.group ? `${plural(n.ids.length, 'generator')} · ` : ''}${plural(n.count, 'design')}${m.text ? ` · <code>${esc(m.sha)}</code>${m.date ? ` · ${esc(m.date)}` : ''}` : ''}</span>` +
       (n.group ? `<div>${n.ids.map((id) => `<a href="${tabHref(id)}">${esc(byId[id].name)}</a> <span class="subtle">${fmtN(shownRows(byId[id]).length)}</span>`).join(', ')}</div>` : '') +
       (from.length ? `<div>built from ${from.map((e) => `${lnk(byKey(e.b))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') +
       (used.length ? `<div>used in ${used.map((e) => `${lnk(byKey(e.a))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') + '</li>';

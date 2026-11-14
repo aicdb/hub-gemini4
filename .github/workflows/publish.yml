@@ -159,6 +159,8 @@ jobs:
           TOKEN=$(printf %s "$TOKEN" | tr -d '[:space:]')
           git clone --quiet --depth 1 "https://x-access-token:${TOKEN}@github.com/aicdb/hub-gemini4-assets-1.git" /tmp/assets-1 || exit 0
           rsync -a --delete --exclude='.git' --exclude='.github' assets-1/site/ /tmp/assets-1/site/
+          mkdir -p assets-1/cache /tmp/assets-1/cache
+          rsync -a --delete assets-1/cache/ /tmp/assets-1/cache/
           git -C /tmp/assets-1 config user.name "github-actions[bot]"
           git -C /tmp/assets-1 config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git -C /tmp/assets-1 add -A

@@ -490,10 +490,12 @@ def render_thumbs(ex: Export, refs: Refs, cache_dir: Path, rep: Report, jobs: in
 
 
 # ----------------------------------------------------------------------------- normalization
-def normalize(ex: Export, src: dict, commit: str | None, shard_base: str = "") -> dict:
+def normalize(ex: Export, src: dict, commit: str | None, shard_base: str = "", commit_date: str | None = None) -> dict:
     comp = dict(ex.comp)
     comp.setdefault("repo", src.get("repo"))
     comp["commit"] = commit or comp.get("commit")
+    if commit_date or comp.get("commit_date"):
+        comp["commit_date"] = commit_date or comp.get("commit_date")
     comp["origin"] = ex.origin
     comp["base"] = f"{shard_base}c/{comp['id']}/"
     if comp.get("repo") and comp["commit"]:
@@ -535,6 +537,14 @@ def compact_rows(comp: dict) -> list:
 def git_head(path: Path) -> str | None:
     try:
         return subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True,
+                              text=True, check=True).stdout.strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def git_date(path: Path, rev: str = "HEAD") -> str | None:
+    try:
+        return subprocess.run(["git", "-C", str(path), "show", "-s", "--format=%cI", rev], capture_output=True,
                               text=True, check=True).stdout.strip() or None
     except Exception:  # noqa: BLE001
         return None
@@ -692,7 +702,8 @@ def expand_manifest(ex: Export, source_id: str, rep: Report) -> list[tuple[Expor
     return out
 
 
-def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, catalog, build_info, gha) -> tuple[bool, int, dict | None]:
+def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, catalog, build_info, gha,
+              commit_date: str | None = None) -> tuple[bool, int, dict | None]:
     cid = ex.cid
     rep = Report(cid)
     exclude = cfg.get("exclude", [])
@@ -708,7 +719,7 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
     shard_id = src.get("shard") if not link else None
     shard_cfg = (cfg.get("shards") or {}).get(shard_id) if shard_id else None
     shard_base = shard_cfg.get("base", "") if shard_cfg else ""
-    comp = normalize(ex, src, commit, shard_base=shard_base)
+    comp = normalize(ex, src, commit, shard_base=shard_base, commit_date=commit_date)
     dst = _comp_dst(cfg, src, cid, out, link)
     if dst.exists():
         shutil.rmtree(dst)
@@ -730,15 +741,15 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
     cat_item = {
         "id": cid, "name": comp["name"], "title": comp["title"], "summary": comp.get("summary", ""),
         "group": group, "source": src["id"],
-        "repo": comp.get("repo"), "commit": commit, "origin": ex.origin,
+        "repo": comp.get("repo"), "commit": commit, "commit_date": comp.get("commit_date"), "origin": ex.origin,
         "generated": comp.get("generated"), "size_mb": comp["size_mb"],
         "families": [{"id": f["id"], "label": f["label"]} for f in comp.get("families", []) or []],
         "pages": [{"id": p["id"], "title": p["title"]} for p in comp.get("pages") or []],
         "rows": compact_rows(comp),
     }
     catalog["components"].append(cat_item)
-    b_info = {"repo": src.get("repo"), "source": src["id"], "commit": commit, "origin": ex.origin,
-              "designs": len(comp["designs"]), "pages": len(comp.get("pages") or []),
+    b_info = {"repo": src.get("repo"), "source": src["id"], "commit": commit, "commit_date": comp.get("commit_date"),
+              "origin": ex.origin, "designs": len(comp["designs"]), "pages": len(comp.get("pages") or []),
               "hosted_files": nfiles, "thumbnails": nt, "size_mb": comp["size_mb"]}
     build_info["sources"][cid] = b_info
     rep.print()
@@ -876,6 +887,8 @@ def _is_shard_cached(cfg: dict, src: dict, skey: str | None, out: Path) -> bool:
     try:
         data = json.loads(gzip.decompress(scf.read_bytes()))
         for e in data["entries"]:
+            if not e.get("catalog_item", {}).get("commit_date"):
+                return False
             sub_cid = e["cid"]
             comp = json.loads(data["components"][sub_cid])
             dst = _comp_dst(cfg, src, sub_cid, out, False)
@@ -909,11 +922,14 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
     for src, docs in sources:
         cid = src["id"]
         commit = src.get("commit") or (git_head(docs) if docs.is_dir() else None) or locked.get(cid)
+        commit_date = src.get("commit_date") or (git_date(docs, commit or "HEAD") if docs.is_dir() else None)
+        skey_head = source_cache_key(cfg, src, commit, None) if not link else None
         skey = source_cache_key(cfg, src, commit, docs if docs.is_dir() else None) if not link else None
+        use_skey = skey or (skey_head if _is_shard_cached(cfg, src, skey_head, out) else None)
         scache = (scache_root / skey) if skey else None
 
-        if not link and _is_shard_cached(cfg, src, skey, out):
-            scf = _shard_cache_file(cfg, src, skey)
+        if not link and _is_shard_cached(cfg, src, use_skey, out):
+            scf = _shard_cache_file(cfg, src, use_skey)
             data = json.loads(gzip.decompress(scf.read_bytes()))
             for e in data["entries"]:
                 sub_cid = e["cid"]
@@ -922,18 +938,30 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
                 build_info["sources"][sub_cid] = e["build_info"]
                 total += e["size"]
                 print(f"{e['log']} [cached]")
-            active_skeys.add(skey)
+            active_skeys.add(use_skey)
             continue
 
         if scache and (scache / "meta.json").is_file():
             try:
                 meta = json.loads((scache / "meta.json").read_text())
+                if not commit_date and not all(e.get("catalog_item", {}).get("commit_date") for e in meta["entries"]):
+                    raise ValueError("missing commit_date in cache")
                 comps_map = {}
                 for e in meta["entries"]:
                     sub_cid = e["cid"]
+                    if commit_date and not e.get("catalog_item", {}).get("commit_date"):
+                        e["catalog_item"]["commit_date"] = commit_date
+                        e["build_info"]["commit_date"] = commit_date
                     c_path = scache / "components" / f"{sub_cid}.json"
-                    comps_map[sub_cid] = c_path.read_text()
-                    shutil.copy2(c_path, out / "data" / "components" / f"{sub_cid}.json")
+                    c_txt = c_path.read_text()
+                    if commit_date:
+                        c_obj = json.loads(c_txt)
+                        if not c_obj.get("commit_date"):
+                            c_obj["commit_date"] = commit_date
+                            c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
+                            c_path.write_text(c_txt)
+                    comps_map[sub_cid] = c_txt
+                    (out / "data" / "components" / f"{sub_cid}.json").write_text(c_txt)
                     _sync_dir(scache / "c" / sub_cid, _comp_dst(cfg, src, sub_cid, out, link))
                     catalog["components"].append(e["catalog_item"])
                     build_info["sources"][sub_cid] = e["build_info"]
@@ -970,7 +998,8 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
             entries = []
             src_ok = True
             for sub, group in subs:
-                ok, size, entry = build_one(cfg, src, sub, group, commit, out, link, cache_dir, jobs, catalog, build_info, gha)
+                ok, size, entry = build_one(cfg, src, sub, group, commit, out, link, cache_dir, jobs, catalog, build_info, gha,
+                                            commit_date=commit_date)
                 total += size
                 if ok and entry:
                     entries.append(entry)
@@ -1093,7 +1122,13 @@ def main(argv=None):
         if _is_shard_cached(cfg, src, skey, HUB_ROOT / "_site"):
             return 0
         scache = (a.thumb_cache.parent / "sources" / skey) if skey else None
-        return 0 if (scache and (scache / "meta.json").is_file()) else 1
+        if scache and (scache / "meta.json").is_file():
+            try:
+                meta = json.loads((scache / "meta.json").read_text())
+                return 0 if all(e.get("catalog_item", {}).get("commit_date") for e in meta["entries"]) else 1
+            except Exception:  # noqa: BLE001
+                return 1
+        return 1
 
     if a.cmd == "build":
         only = set(a.only.split(",")) if a.only else None
