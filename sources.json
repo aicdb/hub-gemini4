@@ -47,7 +47,7 @@
       "id": "stdcell",
       "name": "Stdcell",
       "technology": ["gf180mcuD", "icsprout55", "asap7"],
-      "title": "GF180MCU-D: gf180mcu_fd_sc_mcu7t5v0 (7T), gf180mcu_fd_sc_mcu9t5v0 (9T), osu_sc_9T\nICsprout55: ics55_LLSC_H7CL (7T LVT), ics55_LLSC_H7CR (7T RVT), ics55_LLSC_H7CH (7T HVT)\nOpenRPDK28: — (none)\nASAP7: asap7sc7p5t_28 (7.5T RVT/LVT/SLVT/SRAM), asap7sc6t_26 (6T RVT/LVT/SLVT/SRAM) — used for the controller, decimator and digital loop logic inside ADC, PLL and biomedical IP generators",
+      "title": "GF180MCU-D: gf180mcu_fd_sc_mcu7t5v0 (7T), gf180mcu_fd_sc_mcu9t5v0 (9T), osu_sc_9T\nICsprout55: ics55_LLSC_H7CL (7T LVT), ics55_LLSC_H7CR (7T RVT), ics55_LLSC_H7CH (7T HVT)\nOpenRPDK28: none\nASAP7: asap7sc7p5t_28 (7.5T RVT/LVT/SLVT/SRAM), asap7sc6t_26 (6T RVT/LVT/SLVT/SRAM) — used for the controller, decimator and digital loop logic inside ADC, PLL and biomedical IP generators",
       "used_by": {
         "sar": "mcu7t5v0 cells in SAR logic (UHS/LU2G: custom cells); layout: placeholders",
         "sdm": "sdm2bin decimator: mcu7t5v0 cells synthesised with Yosys, placed with OpenROAD",
