@@ -667,7 +667,8 @@ function hierarchyHtml() {
     const date = fmtDateUS(c0?.commit_date || c0?.generated);
     return { sha, date, text: [sha, date].filter(Boolean).join(' · ') };
   };
-  const subLines = (n) => (allTechs.length ? allTechs.map((t) => `${techShort(t)}: ${plural(n.byTech[t] || 0, 'design')}`) : [plural(n.count, 'design')]);
+  const subPairs = (n) => (allTechs.length ? allTechs.map((t) => [`${techShort(t)}:`, plural(n.byTech[t] || 0, 'design')]) : [['', plural(n.count, 'design')]]);
+  const subLines = (n) => subPairs(n).map(([k, v]) => (k ? `${k} ${v}` : v));
   const nSub = Math.max(1, allTechs.length);
   const MODES = {
     wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68 + (nSub - 1) * 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 8, depth: 7, gapH: 46, r: 6 },
@@ -680,7 +681,11 @@ function hierarchyHtml() {
     const room = avail - P.gut - P.padL - P.padR;
     // a name too long for the widest box wraps onto two lines (and makes its tier's boxes taller)
     P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 30 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 30, 2));
-    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 30), ...subLines(n).map((s) => hierTextW(s, P.subFs) + 24), hierTextW(metaOf(n).text, P.metaFs) + 24));
+    P.subW = (n) => {
+      const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierTextW(v, P.subFs)));
+      return { ps, lw, rw, w: lw ? lw + 4 + rw : rw };
+    };
+    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 30), P.subW(n).w + 24, hierTextW(metaOf(n).text, P.metaFs) + 24));
     P.h = R.map((row) => P.nodeH + (row.some((n) => P.names(n).length > 1) ? P.nameFs + 2.5 : 0));
     // one width per tier (tidy columns) when the tier fits that way, else each box its own width;
     // a collapsed group sizes itself (its subtitle is longer)
@@ -1262,11 +1267,12 @@ function hierarchyHtml() {
     const nm = P.names(n), lh = P.nameFs + 2.5, slh = P.wide ? 14.5 : 13.5, gap1 = P.wide ? 16 : 14.5, gap2 = P.wide ? 15 : 14;
     const textSpan = (nm.length - 1) * lh + gap1 + Math.max(0, subs.length - 1) * slh + (m.text ? gap2 : 0);
     const ny = y0 + h / 2 - textSpan / 2 + 3.85, sy = ny + (nm.length - 1) * lh + gap1, my = sy + Math.max(0, subs.length - 1) * slh + gap2;
+    const { ps, lw, rw } = P.subW(n), colonX = n.cx + (lw - 4 - rw) / 2;
     return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
       <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8 + (n.group ? 8 : 0))}" height="${f1(h + 8 + (n.group ? 8 : 0))}" rx="12"/>${stack}
       <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${f1(h)}" rx="9"/>
       ${nm.map((s, i) => `<text class="h-name" x="${f1(n.cx)}" y="${f1(ny + i * lh)}">${esc(hierFit(s, P.nameFs, 700, w - 18))}</text>`).join('')}
-      ${subs.map((s, i) => `<text class="h-sub" x="${f1(n.cx)}" y="${f1(sy + i * slh)}">${esc(hierFit(s, P.subFs, 400, w - 16))}</text>`).join('')}
+      ${ps.map(([k, v], i) => (k ? `<text class="h-sub-k" x="${f1(colonX)}" y="${f1(sy + i * slh)}">${esc(k)}</text><text class="h-sub-v" x="${f1(colonX + 4)}" y="${f1(sy + i * slh)}">${esc(v)}</text>` : `<text class="h-sub" x="${f1(n.cx)}" y="${f1(sy + i * slh)}">${esc(hierFit(v, P.subFs, 400, w - 16))}</text>`)).join('')}
       ${m.text ? `<text class="h-meta" x="${f1(n.cx)}" y="${f1(my)}">${esc(hierFit(m.text, P.metaFs, 400, w - 14))}</text>` : ''}</a>`;
   };
   // foundation slabs (not tabs: focusable for the trace, tooltip and caption list the users and their roles)
