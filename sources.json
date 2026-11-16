@@ -17,7 +17,7 @@
       "id": "pcells",
       "name": "PDK PCells",
       "technology": ["gf180mcuD", "icsprout55", "openrpdk28", "asap7"],
-      "title": "GF180MCU-D, ICsprout55, OpenRPDK28 & ASAP7 primitive devices (MOSFETs, FinFETs, capacitors, resistors, varactors) — 0.5–6 V, native and 7 nm FinFET MOSFETs, MIM/MOM capacitors, poly and diffusion resistors, MOS varactors, laid out with gLayout primitives or drawn by the generator on the PDK layers (as are the MOM finger capacitors)",
+      "title": "GF180MCU-D: 3.3V/6V/native MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nICsprout55: 1.2V (SVT/LVT/HVT) & 2.5V/3.3V MOSFETs, MIM/MOM caps, poly res, BJTs\nOpenRPDK28: 0.9V/1.8V/3.3V MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nASAP7: 0.7V FinFETs (RVT/LVT/SLVT/SRAM), MOM caps, gate/LI resistors — laid out with gLayout primitives or drawn by the generator on the PDK layers",
       "used_by": {
         "switch": "GF180, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs (native, deep-n-well), MIM caps (gLayout primitives)",
         "sa": "GF180, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs (native, deep n-well, drawn with klayout.db)",
@@ -47,7 +47,7 @@
       "id": "stdcell",
       "name": "Stdcell",
       "technology": ["gf180mcuD", "icsprout55", "asap7"],
-      "title": "GF180MCU-D, ICsprout55 & ASAP7 standard cells (gf180mcu_fd_sc_mcu7t5v0, ics55_LLSC_H7C, asap7sc7p5t_28 / asap7sc6t_26) — 7-track GF180MCU, 7-track ICsprout55 (HVT/RVT/LVT) and 7.5-track / 6-track ASAP7 FinFET (RVT/LVT/SLVT) digital libraries, used for the controller, decimator and digital loop logic inside ADC, PLL and biomedical IP generators",
+      "title": "GF180MCU-D: gf180mcu_fd_sc_mcu7t5v0 (7T), gf180mcu_fd_sc_mcu9t5v0 (9T), osu_sc_9T\nICsprout55: ics55_LLSC_H7CL (7T LVT), ics55_LLSC_H7CR (7T RVT), ics55_LLSC_H7CH (7T HVT)\nOpenRPDK28: — (none)\nASAP7: asap7sc7p5t_28 (7.5T RVT/LVT/SLVT/SRAM), asap7sc6t_26 (6T RVT/LVT/SLVT/SRAM) — used for the controller, decimator and digital loop logic inside ADC, PLL and biomedical IP generators",
       "used_by": {
         "sar": "mcu7t5v0 cells in SAR logic (UHS/LU2G: custom cells); layout: placeholders",
         "sdm": "sdm2bin decimator: mcu7t5v0 cells synthesised with Yosys, placed with OpenROAD",

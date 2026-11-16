@@ -700,12 +700,14 @@ function hierarchyHtml() {
     // a slab fits its name and counts on one line and its description / users on one line each (wrapped beyond
     // that); when the libraries are what makes the stage too wide, the counts go under the name and the texts
     // wrap onto two lines instead
-    const line = (s) => (s ? Math.min(hierTextW(s, P.subFs), wide ? 380 : 250) + 32 : 0);
+    const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const line = (s) => (s ? Math.min(hierTextW(s, P.subFs), wide ? 440 : 250) + 32 : 0);
+    const dmax = (fn, f) => Math.max(0, ...dlines(fn).map(f));
     const slabRow = (ws) => (F.length ? ws.reduce((a, b) => a + b, 0) + (F.length - 1) * 16 : 0);
-    P.slabMin = F.map((fn) => Math.max(wide ? 200 : 150, hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 56, line(fn.desc), line(fn.who)));
+    P.slabMin = F.map((fn) => Math.max(wide ? 200 : 150, hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 56, dmax(fn, line), line(fn.who)));
     if (slabRow(P.slabMin) > Math.max(room, ...P.rowW)) {
       const two = (s) => (s ? Math.min(hierWrapW(s, P.subFs, 400, 2), wide ? 380 : 250) + 32 : 0);
-      P.slabMin = F.map((fn) => Math.max(wide ? 170 : 130, hierTextW(fn.label, P.nameFs + 0.5, 700) + 32, hierTextW(fn.cnt, P.subFs) + 32, two(fn.desc), two(fn.who)));
+      P.slabMin = F.map((fn) => Math.max(wide ? 170 : 130, hierTextW(fn.label, P.nameFs + 0.5, 700) + 32, hierTextW(fn.cnt, P.subFs) + 32, dmax(fn, two), two(fn.who)));
     }
     P.slabW = slabRow(P.slabMin);
     P.need = Math.max(...P.rowW, P.slabW);
@@ -1069,14 +1071,30 @@ function hierarchyHtml() {
     if (best !== mov) { let i = 0; order.set(n.key, outs.map((e) => (segOf.get(e)?.lv !== undefined ? best[i++] : e))); }
   }
   if (order.size && route(order) > crossed) route();
-  // slab text: name (+ counts when they fit beside it), description in up to two lines, users when only a few
+  // slab text: name (+ counts when they fit beside it), description lines (one per PDK), users when only a few
+  const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
   for (const fn of F) {
     const tw = fn.w - 32;
     fn.lines = [];
     fn.cntFits = hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 40 <= fn.w;
-    if (!fn.cntFits) fn.lines.push(['h-fdesc', hierFit(fn.cnt, P.subFs, 400, tw)]);
-    if (fn.desc) hierWrap(fn.desc, P.subFs, 400, tw, 2).forEach((s) => fn.lines.push(['h-fdesc', s]));
-    if (fn.who) hierWrap(fn.who, P.subFs, 400, tw, 2).forEach((s) => fn.lines.push(['h-fwho', s]));
+    if (!fn.cntFits) fn.lines.push({ cls: 'h-fdesc', text: hierFit(fn.cnt, P.subFs, 400, tw) });
+    const pairs = dlines(fn).map((s) => {
+      const m = s.match(/^([^:]+:)\s*(.*)$/);
+      return m ? [m[1], m[2]] : ['', s];
+    });
+    const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
+    fn.colonX = kw ? fn.x + 16 + kw : 0;
+    for (const [k, v] of pairs) {
+      if (k && kw + 5 + 40 <= tw) {
+        const vw = tw - kw - 5;
+        const wrapped = hierTextW(v, P.subFs) <= vw ? [v] : hierWrap(v, P.subFs, 400, vw, 2);
+        wrapped.forEach((ws, i) => fn.lines.push({ cls: 'h-fdesc', k: i === 0 ? k : '', v: ws }));
+      } else {
+        const full = k ? `${k} ${v}` : v;
+        hierWrap(full, P.subFs, 400, tw, 2).forEach((ws) => fn.lines.push({ cls: 'h-fdesc', text: ws }));
+      }
+    }
+    if (fn.who) hierWrap(fn.who, P.subFs, 400, tw, 2).forEach((s) => fn.lines.push({ cls: 'h-fwho', text: s }));
   }
   const slabBody = (n) => 36 + 17 * n;               // name line + n more lines
   P.slabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
@@ -1277,16 +1295,24 @@ function hierarchyHtml() {
   };
   // foundation slabs (not tabs: focusable for the trace, tooltip and caption list the users and their roles)
   const slabSvg = (fn) => {
-    const y0 = rowTop[FL], h = P.slabH, x = fn.x, w = fn.w, used = [...fn.use.keys()];
+    const y0 = rowTop[FL], h = P.slabH, x = fn.x, w = fn.w, used = [...fn.use.keys()], ds = dlines(fn);
     const tech = fn.f.technology ? techLabel(fn.f.technology) : '';
-    const tip = `${fn.label} — ${fn.f.title || ''}${tech ? `\ntechnology: ${tech}` : ''}\n` +
+    const tip = `${fn.label}${tech ? ` (${tech})` : ''}${ds.length ? `\n${ds.join('\n')}` : ''}\n` +
       (used.length ? `used by ${plural(used.length, 'generator')}, which ${used.length === 1 ? 'has' : 'have'} ${plural(fn.designs, 'design')} with the current options:\n${[...fn.use].map(([id, s]) => `• ${byId[id]?.name || id}${byId[id]?.group ? ` (${byId[id].group})` : ''}: ${[...s].join('; ') || 'no role given'}`).join('\n')}` : 'not used by any generator yet');
-    const aria = `${fn.label}, foundation library${tech ? ` (${tech})` : ''}${fn.desc ? `: ${fn.desc}` : ''}. ${used.length ? `Used by ${plural(used.length, 'generator')} with ${plural(fn.designs, 'design')}: ${[...fn.use].map(([id, s]) => `${byId[id]?.name || id}${s.size ? ` as ${[...s].join('; ')}` : ''}`).join(', ')}` : 'Not used by any generator yet'}.`;
-    info.set(fn.key, `<b>${esc(fn.label)}</b>${fn.desc ? ` · ${esc(fn.desc)}` : ''} · ${used.length ? `used by ${plural(used.length, 'generator')} (${plural(fn.designs, 'design')})<br>${items([...byRole(fn.use)].map(([r, ids]) => [names(ids).join(', '), r]), 420)}` : 'not used by any generator yet'}`);
+    const aria = `${fn.label}, foundation library${tech ? ` (${tech})` : ''}${ds.length ? `: ${ds.join('; ')}` : ''}. ${used.length ? `Used by ${plural(used.length, 'generator')} with ${plural(fn.designs, 'design')}: ${[...fn.use].map(([id, s]) => `${byId[id]?.name || id}${s.size ? ` as ${[...s].join('; ')}` : ''}`).join(', ')}` : 'Not used by any generator yet'}.`;
+    info.set(fn.key, `<b>${esc(fn.label)}</b> · ${used.length ? `used by ${plural(used.length, 'generator')} (${plural(fn.designs, 'design')})` : 'not used by any generator yet'}${ds.length ? `<br>${ds.map(esc).join(' · ')}` : ''}${used.length ? `<br>${items([...byRole(fn.use)].map(([r, ids]) => [names(ids).join(', '), r]), 420)}` : ''}`);
     let yy = y0 + 23 + (h - slabBody(fn.lines.length)) / 2;
     let txt = `<text class="h-fname" x="${f1(x + 16)}" y="${f1(yy)}">${esc(hierFit(fn.label, P.nameFs + 0.5, 700, w - 32))}</text>`;
     if (fn.cntFits) txt += `<text class="h-fcount" x="${f1(x + w - 16)}" y="${f1(yy)}">${esc(fn.cnt)}</text>`;
-    for (const [cls, s] of fn.lines) { yy += 17; txt += `<text class="${cls}" x="${f1(x + 16)}" y="${f1(yy)}">${esc(s)}</text>`; }
+    for (const ln of fn.lines) {
+      yy += 17;
+      if (ln.v !== undefined) {
+        if (ln.k) txt += `<text class="h-sub-k" x="${f1(fn.colonX)}" y="${f1(yy)}">${esc(ln.k)}</text>`;
+        txt += `<text class="${ln.cls}" x="${f1(fn.colonX + 5)}" y="${f1(yy)}">${esc(ln.v)}</text>`;
+      } else {
+        txt += `<text class="${ln.cls}" x="${f1(x + 16)}" y="${f1(yy)}">${esc(ln.text)}</text>`;
+      }
+    }
     return `<g class="h-node h-found${used.length ? '' : ' unused'}" data-k="${esc(fn.key)}" tabindex="0" role="graphics-symbol" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
       <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8)}" height="${h + P.depth + 8}" rx="12"/>
       <rect class="h-slab-side" x="${f1(x)}" y="${f1(y0 + P.depth)}" width="${f1(w)}" height="${h}" rx="8"/>
@@ -1322,7 +1348,7 @@ function hierarchyHtml() {
       (from.length ? `<div>built from ${from.map((e) => `${lnk(byKey(e.b))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') +
       (used.length ? `<div>used in ${used.map((e) => `${lnk(byKey(e.a))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') + '</li>';
   };
-  const listSlab = (fn) => `<li><b>${esc(fn.label)}</b> <span class="subtle">${esc(fn.f.title || '')}${fn.f.technology ? ` · ${esc(techLabel(fn.f.technology))}` : ''}</span>` +
+  const listSlab = (fn) => `<li><b>${esc(fn.label)}</b>${dlines(fn).length ? `<div>${dlines(fn).map(esc).join('<br>')}</div>` : ''}` +
     `<div>${fn.use.size ? `used by ${plural(fn.use.size, 'generator')} (${plural(fn.designs, 'design')}):` : 'not used by any generator yet'}</div>` +
     (fn.use.size ? `<ul>${[...byRole(fn.use)].map(([r, ids]) => `<li>${ids.map((id) => `<a href="${tabHref(id)}">${esc(byId[id]?.name || id)}</a>`).join(', ')}: ${esc(r)}</li>`).join('')}</ul>` : '') + '</li>';
   const tierRows = groups.filter(([t]) => t !== FL).map(([t, t1]) => [tierName(t), R.slice(t, t1 + 1).flat()]);
