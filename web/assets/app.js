@@ -591,7 +591,7 @@ function hierarchyHtml() {
     const used = [...fn.use.keys()];
     fn.designs = used.reduce((a, id) => a + shownRows(byId[id]).length, 0);
     fn.desc = String(fn.f.title || '').split(' — ')[0];
-    fn.cnt = used.length ? `${plural(used.length, 'generator')} · ${plural(fn.designs, 'design')}` : 'not used yet';
+    fn.cnt = fn.f.id === 'stdcell' ? '5 Libraries' : (used.length ? `${plural(used.length, 'generator')} · ${plural(fn.designs, 'design')}` : 'not used yet');
     fn.who = used.length && used.length <= 3 ? `used by ${and(names(used))}` : '';
   }
 
