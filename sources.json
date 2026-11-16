@@ -8,6 +8,7 @@
   "component_budget_mb": 250,
   "technologies": {
     "gf180mcuD": "GF180MCU-D (180 nm, 5LM)",
+    "sky130A": "SkyWater SKY130 (130 nm, 5LM)",
     "icsprout55": "ICsprout55 (55 nm, 5LM)",
     "openrpdk28": "OpenRPDK28 (28 nm, 5LM)",
     "asap7": "ASAP7 (7 nm FinFET, 5LM)"
@@ -16,13 +17,13 @@
     {
       "id": "pcells",
       "name": "PDK PCells",
-      "technology": ["gf180mcuD", "icsprout55", "openrpdk28", "asap7"],
-      "title": "GF180MCU-D: 3.3V/6V/native MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nICsprout55: 1.2V (SVT/LVT/HVT) & 2.5V/3.3V MOSFETs, MIM/MOM caps, poly res, BJTs\nOpenRPDK28: 0.9V/1.8V/3.3V MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nASAP7: 0.7V FinFETs (RVT/LVT/SLVT/SRAM), MOM caps, gate/LI resistors — laid out with gLayout primitives or drawn by the generator on the PDK layers",
+      "technology": ["gf180mcuD", "sky130A", "icsprout55", "openrpdk28", "asap7"],
+      "title": "GF180MCU-D: 3.3V/6V/native MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nSKY130: 1.8V (LVT/SVT/HVT) & 5V MOSFETs, MIM/VPP caps, high-R poly res, BJTs\nICsprout55: 1.2V (SVT/LVT/HVT) & 2.5V/3.3V MOSFETs, MIM/MOM caps, poly res, BJTs\nOpenRPDK28: 0.9V/1.8V/3.3V MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nASAP7: 0.7V FinFETs (RVT/LVT/SLVT/SRAM), MOM caps, gate/LI resistors — laid out with gLayout primitives or drawn by the generator on the PDK layers",
       "used_by": {
         "switch": "GF180, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs (native, deep-n-well), MIM caps (gLayout primitives)",
         "sa": "GF180, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs (native, deep n-well, drawn with klayout.db)",
         "ls": "GF180, ICsprout55 & ASAP7 7 nm FinFET (RVT/LVT/SLVT) MOSFETs, MIM/MOM caps, poly resistors (gLayout + drawn)",
-        "opa": "GF180, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs, MIM/MOM caps, ppolyf_u_1k resistors (gLayout primitives)",
+        "opa": "GF180, SKY130, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs, MIM/MOM caps, high-R poly resistors (gLayout primitives)",
         "aux": "GF180, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs, laid out with gLayout",
         "aux-ro": "GF180, ICsprout55, OpenRPDK28 & ASAP7 MOSFETs/FinFETs, MIM load caps, high-R poly / triode-PMOS loads, MOS varactor (gLayout)",
         "aux-tcap": "GF180, ICsprout55, OpenRPDK28 & ASAP7 switch MOSFETs/FinFETs, MIM/MOM caps, MOS varactors (gLayout)",
