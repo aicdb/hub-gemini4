@@ -9,6 +9,7 @@
   "technologies": {
     "gf180mcuD": "GF180MCU-D (180 nm, 5LM)",
     "sky130A": "SkyWater SKY130 (130 nm, 5LM)",
+    "ihp130": "IHP SG13G2 (130 nm BiCMOS, 5LM+2TM)",
     "icsprout55": "ICsprout55 (55 nm, 5LM)",
     "asap7": "ASAP7 (7 nm FinFET, 5LM)"
   },
@@ -16,13 +17,13 @@
     {
       "id": "pcells",
       "name": "PDK PCells",
-      "technology": ["gf180mcuD", "sky130A", "icsprout55", "asap7"],
-      "title": "GF180MCU-D: 3.3V/6V/native MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nSkyWater SKY130: 1.8V (LVT/SVT/HVT) & 5V MOSFETs, MIM/VPP caps, high-R poly res, BJTs\nICsprout55: 1.2V (SVT/LVT/HVT) & 2.5V/3.3V MOSFETs, MIM/MOM caps, poly res, BJTs\nASAP7: 0.7V FinFETs (RVT/LVT/SLVT/SRAM), MOM caps, gate/LI resistors — laid out with gLayout primitives or drawn by the generator on the PDK layers",
+      "technology": ["gf180mcuD", "sky130A", "ihp130", "icsprout55", "asap7"],
+      "title": "GF180MCU-D: 3.3V/6V/native MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nSkyWater SKY130: 1.8V (LVT/SVT/HVT) & 5V MOSFETs, MIM/VPP caps, high-R poly res, BJTs\nIHP SG13G2: 1.2V/3.3V MOSFETs (sg13_lv/hv), SiGe HBTs, MIM caps (cap_cmim), poly res (rhigh/rsil)\nICsprout55: 1.2V (SVT/LVT/HVT) & 2.5V/3.3V MOSFETs, MIM/MOM caps, poly res, BJTs\nASAP7: 0.7V FinFETs (RVT/LVT/SLVT/SRAM), MOM caps, gate/LI resistors — laid out with gLayout primitives or drawn by the generator on the PDK layers",
       "used_by": {
         "switch": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs (native, deep-n-well), MIM caps (gLayout primitives)",
         "sa": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs (native, deep n-well, drawn with klayout.db)",
         "ls": "GF180, SKY130, ICsprout55 & ASAP7 7 nm FinFET (RVT/LVT/SLVT) MOSFETs, MIM/MOM caps, poly resistors (gLayout + drawn)",
-        "opa": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM/MOM caps, high-R poly resistors (gLayout primitives)",
+        "opa": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM/MOM caps, high-R poly resistors (gLayout primitives)",
         "aux": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, laid out with gLayout",
         "aux-ro": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM load caps, high-R poly / triode-PMOS loads, MOS varactor (gLayout)",
         "aux-tcap": "GF180, SKY130, ICsprout55 & ASAP7 switch MOSFETs/FinFETs, MIM/MOM caps, MOS varactors (gLayout)",
@@ -46,8 +47,8 @@
     {
       "id": "stdcell",
       "name": "Stdcell",
-      "technology": ["gf180mcuD", "sky130A", "icsprout55", "asap7"],
-      "title": "GF180MCU-D: gf180mcu_fd_sc_mcu7t5v0 (7T), gf180mcu_fd_sc_mcu9t5v0 (9T), osu_sc_9T\nSkyWater SKY130: sky130_fd_sc_hd, sky130_fd_sc_hs, sky130_fd_sc_ls, sky130_fd_sc_hvl\nICsprout55: ics55_LLSC_H7CL (7T LVT), ics55_LLSC_H7CR (7T RVT), ics55_LLSC_H7CH (7T HVT)\nASAP7: asap7sc7p5t_28 (7.5T RVT/LVT/SLVT/SRAM), asap7sc6t_26 (6T RVT/LVT/SLVT/SRAM) — used for the controller, decimator and digital loop logic inside ADC, PLL and biomedical IP generators",
+      "technology": ["gf180mcuD", "sky130A", "ihp130", "icsprout55", "asap7"],
+      "title": "GF180MCU-D: gf180mcu_fd_sc_mcu7t5v0 (7T), gf180mcu_fd_sc_mcu9t5v0 (9T), osu_sc_9T\nSkyWater SKY130: sky130_fd_sc_hd, sky130_fd_sc_hs, sky130_fd_sc_ls, sky130_fd_sc_hvl\nIHP SG13G2: sg13g2_stdcell (9T 1.2V CMOS)\nICsprout55: ics55_LLSC_H7CL (7T LVT), ics55_LLSC_H7CR (7T RVT), ics55_LLSC_H7CH (7T HVT)\nASAP7: asap7sc7p5t_28 (7.5T RVT/LVT/SLVT/SRAM), asap7sc6t_26 (6T RVT/LVT/SLVT/SRAM) — used for the controller, decimator and digital loop logic inside ADC, PLL and biomedical IP generators",
       "used_by": {
         "sar": "mcu7t5v0 cells in SAR logic (UHS/LU2G: custom cells); layout: placeholders",
         "sdm": "sdm2bin decimator: mcu7t5v0 cells synthesised with Yosys, placed with OpenROAD",
