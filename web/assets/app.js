@@ -710,12 +710,12 @@ function hierarchyHtml() {
     // that); when the libraries are what makes the stage too wide, the counts go under the name and the texts
     // wrap onto two lines instead
     const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
-    const line = (s) => (s ? Math.min(hierTextW(s, P.subFs), wide ? 440 : 250) + 32 : 0);
+    const line = (s) => (s ? Math.min(hierTextW(s, P.subFs) + 12, wide ? 520 : 250) + 32 : 0);
     const dmax = (fn, f) => Math.max(0, ...dlines(fn).map(f));
     const slabRow = (ws) => (F.length ? ws.reduce((a, b) => a + b, 0) + (F.length - 1) * 16 : 0);
     P.slabMin = F.map((fn) => Math.max(wide ? 200 : 150, hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 56, dmax(fn, line), line(fn.who)));
     if (slabRow(P.slabMin) > Math.max(room, ...P.rowW)) {
-      const two = (s) => (s ? Math.min(hierWrapW(s, P.subFs, 400, 2), wide ? 380 : 250) + 32 : 0);
+      const two = (s) => (s ? Math.min(hierWrapW(s, P.subFs, 400, 2), wide ? 420 : 250) + 32 : 0);
       P.slabMin = F.map((fn) => Math.max(wide ? 170 : 130, hierTextW(fn.label, P.nameFs + 0.5, 700) + 32, hierTextW(fn.cnt, P.subFs) + 32, dmax(fn, two), two(fn.who)));
     }
     P.slabW = slabRow(P.slabMin);
@@ -790,20 +790,21 @@ function hierarchyHtml() {
   const placeSlabs = () => {
     const gap = 16, k = F.length;
     const users = F.map((fn) => slabUsers(fn));
-    const weight = users.map((u) => 1 + u.us.length + (u.trunk === null ? 0 : 1)), totW = weight.reduce((a, b) => a + b, 0);
+    const weight = F.map((_, i) => Math.max(1, P.slabMin[i] || 1)), totW = weight.reduce((a, b) => a + b, 0);
     const rest = S - (k - 1) * gap - P.slabMin.reduce((a, b) => a + b, 0);
     const prop = F.map((fn, i) => P.slabMin[i] + (rest * weight[i]) / totW);
     const cost = (order, ws) => {          // + drift from the proportional widths
       let x = sx0, c = 0;
-      for (const i of order) { c += slabCost(x + 16, x + ws[i] - 16, users[i]) + 0.15 * Math.abs(ws[i] - prop[i]); x += ws[i] + gap; }
+      for (const i of order) { c += slabCost(x + 16, x + ws[i] - 16, users[i]) + 0.5 * Math.abs(ws[i] - prop[i]); x += ws[i] + gap; }
       return c;
     };
     const fitWidths = (order) => {
       const ws = prop.slice();
       for (let it = 0; it < 3; it++) for (let b = 0; b < k - 1; b++) {
         const i = order[b], j = order[b + 1], tot = ws[i] + ws[j];
+        const loW = Math.max(P.slabMin[i], prop[i] - 36), hiW = Math.min(tot - P.slabMin[j], prop[i] + 36);
         let bw = ws[i], bc = cost(order, ws);
-        for (let wi = P.slabMin[i]; wi <= tot - P.slabMin[j]; wi += 4) {
+        for (let wi = loW; wi <= hiW; wi += 4) {
           ws[i] = wi; ws[j] = tot - wi;
           const c = cost(order, ws);
           if (c < bc - 1e-6) { bc = c; bw = wi; }
