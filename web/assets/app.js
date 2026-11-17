@@ -287,6 +287,7 @@ const fmtM = (d, m, r) => { const x = mval(d, m.key, r); return x ? `${fmt(x.v, 
 /* global filters shared by every tab */
 function passGlobalRow(row) {
   const [tech, vdd, , mask, phys, robust, verMask = mask] = row;
+  if (CAT.technologies && tech && !(tech in CAT.technologies)) return false;
   if (S.tech && tech !== S.tech) return false;
   if (S.vdd && String(vdd) !== S.vdd) return false;
   if (S.ver === 'clean' && !phys) return false;
@@ -301,6 +302,7 @@ function designText(c, d) {
   return d._txt;
 }
 function passGlobal(c, d) {
+  if (CAT.technologies && d.technology && !(d.technology in CAT.technologies)) return false;
   if (S.tech && d.technology !== S.tech) return false;
   if (S.vdd && String(d.vdd) !== S.vdd) return false;
   if (S.ver === 'clean' && !physOk(d)) return false;

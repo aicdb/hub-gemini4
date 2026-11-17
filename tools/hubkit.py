@@ -763,10 +763,16 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
 def link_hierarchy(out: Path, catalog: dict):
     """Resolve design-level `uses` across components, build reverse `used_by`, and the component graph."""
     aliases = {"aux-cml_ro": "aux-ro", "aux-cml_dco_vco": "aux-dco_vco"}
+    allowed_techs = set((catalog.get("technologies") or {}).keys())
     comps = {}
     for c in catalog["components"]:
         f = out / "data" / "components" / f"{c['id']}.json"
-        comps[c["id"]] = (f, json.loads(f.read_text()))
+        comp = json.loads(f.read_text())
+        if allowed_techs:
+            t_def = comp.get("technology")
+            comp["designs"] = [d for d in comp["designs"] if (d.get("technology") or t_def) in allowed_techs]
+            c["rows"] = [r for r in c.get("rows", []) if r[0] in allowed_techs]
+        comps[c["id"]] = (f, comp)
     groups = {}
     for cid, (_, comp) in comps.items():
         if comp.get("group"):

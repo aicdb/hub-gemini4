@@ -430,8 +430,8 @@ Rules:
 
 ## 7. Conventions
 
-- **Technology ids:** `gf180mcuD` (GF180MCU-D, 1.8 / 3.3 V) and `openrpdk28` (OpenRPDK28,
-  0.6 / 0.9 V). A new PDK gets a new id plus a label in the hub's `sources.json`.
+- **Technology ids:** `gf180mcuD` (GF180MCU-D), `sky130A` (SkyWater SKY130), `icsprout55`
+  (ICsprout55), and `asap7` (ASAP7). A new PDK gets a new id plus a label in the hub's `sources.json`.
 - **Units:** base SI with `si: true` wherever the quantity has an SI unit.
 - **Stable ids:** design ids appear in URLs.
 - **Hard failures:** `results.<stage>.status: "fail"` marks a failure at that stage (e.g. a

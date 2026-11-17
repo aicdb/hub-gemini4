@@ -101,8 +101,28 @@ LAYERS = {
         (71, 20): ("MET4", "#f59e0b", 0.62, "fill"),
         (89, 44): ("CAPM", "#facc15", 0.48, "fill"),
     },
+    "ihp130": {
+        (31, 0): ("NWELL", "#1e3a8a", 0.45, "fill"),
+        (1, 0): ("ACTIV", "#15803d", 0.75, "fill"),
+        (14, 0): ("PSD", "#701a75", 0.36, "fill"),
+        (7, 0): ("NSD", "#854d0e", 0.36, "fill"),
+        (5, 0): ("GATPOLY", "#dc2626", 0.85, "fill"),
+        (28, 0): ("SALBLOCK", "#ea580c", 0.32, "fill"),
+        (6, 0): ("CONT", "#f8fafc", 1.0, "cut"),
+        (8, 0): ("MET1", "#0284c7", 0.72, "fill"),
+        (19, 0): ("VIA1", "#e2e8f0", 1.0, "cut"),
+        (10, 0): ("MET2", "#ec4899", 0.70, "fill"),
+        (29, 0): ("VIA2", "#fde047", 1.0, "cut"),
+        (30, 0): ("MET3", "#10b981", 0.68, "fill"),
+        (49, 0): ("VIA3", "#c084fc", 1.0, "cut"),
+        (50, 0): ("MET4", "#f59e0b", 0.62, "fill"),
+        (66, 0): ("VIA4", "#fb7185", 1.0, "cut"),
+        (67, 0): ("MET5", "#a78bfa", 0.55, "fill"),
+        (36, 0): ("MIM", "#facc15", 0.48, "fill"),
+        (125, 0): ("TOPVIA1", "#fda4af", 1.0, "cut"),
+        (126, 0): ("TOPMETAL1", "#22d3ee", 0.50, "fill"),
+    },
 }
-LAYERS["openrpdk28"] = LAYERS["gf180mcuD"]
 BG = (26, 18, 16)   # warm dark, matches the hub palette (#1a1210)
 
 
