@@ -24,8 +24,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -162,30 +160,9 @@ jobs:
           mkdir -p assets-1/cache /tmp/assets-1/cache
           rsync -a --delete assets-1/cache/ /tmp/assets-1/cache/
           git -C /tmp/assets-1 config user.name "github-actions[bot]"
-          git -C /tmp/assets-1 config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C /tmp/assets-1 config user.email "41898282+github-actions[bot]@users.noreply.com"
           git -C /tmp/assets-1 add -A
           if ! git -C /tmp/assets-1 diff --cached --quiet; then
             git -C /tmp/assets-1 commit -m "Sync shard assets from hub build"
             git -C /tmp/assets-1 push origin main || echo "::notice::assets-1 push skipped (check HUB_SOURCES_TOKEN write permission)"
           fi
-
-      - uses: actions/configure-pages@v5
-        if: steps.plan.outputs.skip != 'true'
-
-      - uses: actions/upload-pages-artifact@v3
-        if: steps.plan.outputs.skip != 'true'
-        with:
-          path: _site
-
-  deploy:
-    needs: build
-    if: needs.build.outputs.skip != 'true'
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
-        with:
-          timeout: 600000

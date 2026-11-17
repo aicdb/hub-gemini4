@@ -196,7 +196,14 @@ document.addEventListener('click', (e) => {
   const h = keepGlobals(a.getAttribute('href'));
   if (h !== a.getAttribute('href')) { e.preventDefault(); location.hash = h; }
 });
-const repoUrl = (c, f) => (c.repo_raw && f ? c.repo_raw + f.split('/').map(encodeURIComponent).join('/') : '#');
+const repoUrl = (c, f) => {
+  if (!f) return '#';
+  const enc = f.split('/').map(encodeURIComponent).join('/');
+  if ((location.hostname === '127.0.0.1' || location.hostname === 'localhost') && c.repo) {
+    return `/local-raw/${c.repo.split('/').pop()}/docs/${enc}`;
+  }
+  return c.repo_raw ? c.repo_raw + enc : '#';
+};
 const thumbFor = (c, g, cell) => (g ? c.thumbs?.[`${g}|${cell || ''}`] || null : null);
 /** context handed to Blocks.render: global options + URL resolvers for this component */
 function ctxFor(c) {

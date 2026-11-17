@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -876,7 +877,15 @@ def _shard_cache_file(cfg: dict, src: dict, skey: str | None) -> Path | None:
     shard_id = src.get("shard")
     shard_cfg = (cfg.get("shards") or {}).get(shard_id) if shard_id else None
     if shard_cfg and shard_cfg.get("path"):
-        return (HUB_ROOT / shard_cfg["path"]).parent / "cache" / f"{skey}.json.gz"
+        cdir = (HUB_ROOT / shard_cfg["path"]).parent / "cache"
+        exact = cdir / f"{skey}.json.gz"
+        if exact.is_file():
+            return exact
+        prefix = "-".join(skey.split("-")[:-1]) + "-"
+        matches = sorted(cdir.glob(f"{prefix}*.json.gz")) if cdir.is_dir() else []
+        if matches:
+            return matches[-1]
+        return exact
     return None
 
 
@@ -939,6 +948,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
                 total += e["size"]
                 print(f"{e['log']} [cached]")
             active_skeys.add(use_skey)
+            active_skeys.add(scf.name[:-8])
             continue
 
         if scache and (scache / "meta.json").is_file():
@@ -1061,22 +1071,37 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
     return 0
 
 
-def serve(directory: Path, port: int):
+def serve(directory: Path, port: int, host: str = "127.0.0.1", root: Path | None = None):
     cfg = json.loads((HUB_ROOT / "sources.json").read_text()) if (HUB_ROOT / "sources.json").is_file() else {}
     shards = {s["base"]: (HUB_ROOT / s["path"]).resolve()
               for s in (cfg.get("shards") or {}).values() if s.get("base") and s.get("path")}
+    repo_root = (root or HUB_ROOT.parent).resolve()
+    site_dir = directory.resolve()
+    if (site_dir / "data" / "catalog.json").is_file():
+        shutil.copytree(HUB_ROOT / "web", site_dir, dirs_exist_ok=True)
 
     class ShardHandler(http.server.SimpleHTTPRequestHandler):
         def translate_path(self, path: str) -> str:
+            clean = path.split("?", 1)[0].split("#", 1)[0]
             for base, sroot in shards.items():
-                if path.startswith(base):
-                    rel = path[len(base):].split("?", 1)[0].split("#", 1)[0]
-                    return str(sroot / rel)
+                if clean.startswith(base):
+                    rel = urllib.parse.unquote(clean[len(base):].lstrip("/"))
+                    return str((sroot / rel).resolve())
+            if clean.startswith("/local-raw/"):
+                rel = urllib.parse.unquote(clean[len("/local-raw/"):].lstrip("/"))
+                return str((repo_root / rel).resolve())
+            if clean == "/hub-gemini4" or clean.startswith("/hub-gemini4/"):
+                rel = urllib.parse.unquote(clean[len("/hub-gemini4"):].lstrip("/"))
+                return str((site_dir / rel).resolve())
             return super().translate_path(path)
 
-    handler = functools.partial(ShardHandler, directory=str(directory))
-    with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as httpd:
-        print(f"\nserving {directory} at http://127.0.0.1:{port}/  (Ctrl-C to stop)")
+    class ReusableTCPServer(http.server.ThreadingHTTPServer):
+        allow_reuse_address = True
+
+    handler = functools.partial(ShardHandler, directory=str(site_dir))
+    with ReusableTCPServer((host, port), handler) as httpd:
+        disp_host = "127.0.0.1" if host == "0.0.0.0" else host
+        print(f"\nserving {site_dir} at http://{disp_host}:{port}/  (bound to {host}:{port}, Ctrl-C to stop)")
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
@@ -1098,21 +1123,42 @@ def main(argv=None):
     p.add_argument("--no-serve", action="store_true")
     b = sub.add_parser("build", help="assemble the full site")
     b.add_argument("--config", type=Path, default=HUB_ROOT / "sources.json")
-    b.add_argument("--root", type=Path, required=True, help="dir with one checkout per source repo, named like the repo")
+    b.add_argument("--root", type=Path, default=HUB_ROOT.parent, help="dir with one checkout per source repo, named like the repo")
     b.add_argument("--out", type=Path, default=HUB_ROOT / "_site")
     b.add_argument("--only", help="comma-separated component ids")
     b.add_argument("--link", action="store_true", help="symlink hosted files of native exports (local preview)")
     b.add_argument("--strict", action="store_true")
     b.add_argument("--serve", type=int, metavar="PORT")
+    b.add_argument("--host", default="127.0.0.1")
+    sv = sub.add_parser("serve", help="build (if needed) and serve the full hub locally")
+    sv.add_argument("--config", type=Path, default=HUB_ROOT / "sources.json")
+    sv.add_argument("--root", type=Path, default=HUB_ROOT.parent, help="dir with one checkout per source repo")
+    sv.add_argument("--out", type=Path, default=HUB_ROOT / "_site")
+    sv.add_argument("--port", type=int, default=8000)
+    sv.add_argument("--host", default="127.0.0.1")
+    sv.add_argument("--rebuild", action="store_true", help="force rebuild of _site before serving")
     c = sub.add_parser("is-cached", help="check if a source commit is in the local build cache")
     c.add_argument("--id", required=True)
     c.add_argument("--commit", required=True)
     c.add_argument("--config", type=Path, default=HUB_ROOT / "sources.json")
-    for x in (p, b, c):
+    for x in (p, b, sv, c):
         x.add_argument("--thumb-cache", type=Path, default=DEFAULT_THUMB_CACHE)
         x.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     a = ap.parse_args(argv)
-    cfg = json.loads((a.config if a.cmd in ("build", "is-cached") else HUB_ROOT / "sources.json").read_text())
+    cfg = json.loads((a.config if a.cmd in ("build", "serve", "is-cached") else HUB_ROOT / "sources.json").read_text())
+
+    if a.cmd == "serve":
+        cat_file = a.out / "data" / "catalog.json"
+        cfg_file = a.config.resolve()
+        need_build = a.rebuild or not cat_file.is_file() or (cfg_file.is_file() and cfg_file.stat().st_mtime > cat_file.stat().st_mtime)
+        if need_build:
+            sources = [(s, a.root.resolve() / s["repo"].split("/")[-1] / s.get("dir", "docs"))
+                       for s in cfg["components"]]
+            rc = build(cfg, sources, a.out, False, False, a.thumb_cache, a.jobs)
+            if rc not in (0, 1):
+                return rc
+        serve(a.out, a.port, host=a.host, root=a.root)
+        return 0
 
     if a.cmd == "is-cached":
         src = next((s for s in cfg["components"] if s["id"] == a.id), None)
@@ -1136,7 +1182,7 @@ def main(argv=None):
                    for s in cfg["components"] if not only or s["id"] in only]
         rc = build(cfg, sources, a.out, a.link, a.strict, a.thumb_cache, a.jobs)
         if a.serve and rc in (0, 1):
-            serve(a.out, a.serve)
+            serve(a.out, a.serve, host=a.host, root=a.root)
         return rc
 
     docs = a.docs.resolve()
