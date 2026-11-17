@@ -708,15 +708,21 @@ function hierarchyHtml() {
     P.rowW = R.map(rowW);
     // a slab fits its name and counts on one line and its description / users on one line each (wrapped beyond
     // that); when the libraries are what makes the stage too wide, the counts go under the name and the texts
-    // wrap onto two lines instead
+    // wrap onto more lines instead, keeping all foundation slabs the same width
     const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
-    const line = (s) => (s ? Math.min(hierTextW(s, P.subFs) + 12, wide ? 520 : 250) + 32 : 0);
-    const dmax = (fn, f) => Math.max(0, ...dlines(fn).map(f));
+    const slabDescW = (fn, wrapLines) => {
+      const pairs = dlines(fn).map((s) => { const m = s.match(/^([^:]+:)\s*(.*)$/); return m ? [m[1], m[2]] : ['', s]; });
+      const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
+      const vw = Math.max(0, ...pairs.map(([, v]) => (wrapLines > 1 ? hierWrapW(v, P.subFs, 400, wrapLines) : hierTextW(v, P.subFs))));
+      return kw + (kw ? 5 : 0) + vw + 36;
+    };
+    const line = (s) => (s ? Math.min(hierTextW(s, P.subFs), wide ? 520 : 250) + 32 : 0);
     const slabRow = (ws) => (F.length ? ws.reduce((a, b) => a + b, 0) + (F.length - 1) * 16 : 0);
-    P.slabMin = F.map((fn) => Math.max(wide ? 200 : 150, hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 56, dmax(fn, line), line(fn.who)));
-    if (slabRow(P.slabMin) > Math.max(room, ...P.rowW)) {
-      const two = (s) => (s ? Math.min(hierWrapW(s, P.subFs, 400, 2), wide ? 420 : 250) + 32 : 0);
-      P.slabMin = F.map((fn) => Math.max(wide ? 170 : 130, hierTextW(fn.label, P.nameFs + 0.5, 700) + 32, hierTextW(fn.cnt, P.subFs) + 32, dmax(fn, two), two(fn.who)));
+    const eqSlabs = (ws) => { const m = Math.max(0, ...ws); return ws.map(() => m); };
+    P.slabMin = eqSlabs(F.map((fn) => Math.max(wide ? 220 : 160, hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 56, slabDescW(fn, 1), line(fn.who))));
+    for (const nLines of [2, 3, 4]) {
+      if (slabRow(P.slabMin) <= room) break;
+      P.slabMin = eqSlabs(F.map((fn) => Math.max(wide ? 200 : 160, hierTextW(fn.label, P.nameFs + 0.5, 700) + 32, hierTextW(fn.cnt, P.subFs) + 32, slabDescW(fn, nLines))));
     }
     P.slabW = slabRow(P.slabMin);
     P.need = Math.max(...P.rowW, P.slabW);
@@ -790,37 +796,21 @@ function hierarchyHtml() {
   const placeSlabs = () => {
     const gap = 16, k = F.length;
     const users = F.map((fn) => slabUsers(fn));
-    const weight = F.map((_, i) => Math.max(1, P.slabMin[i] || 1)), totW = weight.reduce((a, b) => a + b, 0);
-    const rest = S - (k - 1) * gap - P.slabMin.reduce((a, b) => a + b, 0);
-    const prop = F.map((fn, i) => P.slabMin[i] + (rest * weight[i]) / totW);
-    const cost = (order, ws) => {          // + drift from the proportional widths
+    const wEach = (S - (k - 1) * gap) / k;
+    const ws = F.map(() => wEach);
+    const cost = (order) => {
       let x = sx0, c = 0;
-      for (const i of order) { c += slabCost(x + 16, x + ws[i] - 16, users[i]) + 0.5 * Math.abs(ws[i] - prop[i]); x += ws[i] + gap; }
+      for (const i of order) { c += slabCost(x + 16, x + ws[i] - 16, users[i]); x += ws[i] + gap; }
       return c;
-    };
-    const fitWidths = (order) => {
-      const ws = prop.slice();
-      for (let it = 0; it < 3; it++) for (let b = 0; b < k - 1; b++) {
-        const i = order[b], j = order[b + 1], tot = ws[i] + ws[j];
-        const loW = Math.max(P.slabMin[i], prop[i] - 36), hiW = Math.min(tot - P.slabMin[j], prop[i] + 36);
-        let bw = ws[i], bc = cost(order, ws);
-        for (let wi = loW; wi <= hiW; wi += 4) {
-          ws[i] = wi; ws[j] = tot - wi;
-          const c = cost(order, ws);
-          if (c < bc - 1e-6) { bc = c; bw = wi; }
-        }
-        ws[i] = bw; ws[j] = tot - bw;
-      }
-      return ws;
     };
     const perms = (a) => (a.length <= 1 ? [a] : a.flatMap((v, i) => perms(a.filter((_, j) => j !== i)).map((q) => [v, ...q])));
     let pick = null;
     for (const o of k <= 4 ? perms(F.map((_, i) => i)) : [F.map((_, i) => i)]) {
-      const ws = fitWidths(o), c = cost(o, ws);
-      if (!pick || c < pick.c - 0.5) pick = { o, ws, c };
+      const c = cost(o);
+      if (!pick || c < pick.c - 0.5) pick = { o, c };
     }
     let x = sx0;
-    for (const i of pick.o) { F[i].x = x; F[i].w = pick.ws[i]; F[i].cx = x + F[i].w / 2; x += F[i].w + gap; }
+    for (const i of pick.o) { F[i].x = x; F[i].w = ws[i]; F[i].cx = x + F[i].w / 2; x += F[i].w + gap; }
   };
   // the tier right above the slabs may also slide sideways (within the stage, only as far as it removes a jog or a
   // cramped landing) so its blocks sit over their slab
@@ -1095,16 +1085,16 @@ function hierarchyHtml() {
     const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
     fn.colonX = kw ? fn.x + 16 + kw : 0;
     for (const [k, v] of pairs) {
-      if (k && kw + 5 + 40 <= tw) {
+      if (k && kw + 5 + 60 <= tw) {
         const vw = tw - kw - 5;
-        const wrapped = hierTextW(v, P.subFs) <= vw ? [v] : hierWrap(v, P.subFs, 400, vw, 2);
+        const wrapped = hierTextW(v, P.subFs) <= vw ? [v] : hierWrap(v, P.subFs, 400, vw, 6);
         wrapped.forEach((ws, i) => fn.lines.push({ cls: 'h-fdesc', k: i === 0 ? k : '', v: ws }));
       } else {
         const full = k ? `${k} ${v}` : v;
-        hierWrap(full, P.subFs, 400, tw, 2).forEach((ws) => fn.lines.push({ cls: 'h-fdesc', text: ws }));
+        hierWrap(full, P.subFs, 400, tw, 6).forEach((ws) => fn.lines.push({ cls: 'h-fdesc', text: ws }));
       }
     }
-    if (fn.who) hierWrap(fn.who, P.subFs, 400, tw, 2).forEach((s) => fn.lines.push({ cls: 'h-fwho', text: s }));
+    if (fn.who) hierWrap(fn.who, P.subFs, 400, tw, 4).forEach((s) => fn.lines.push({ cls: 'h-fwho', text: s }));
   }
   const slabBody = (n) => 36 + 17 * n;               // name line + n more lines
   P.slabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
