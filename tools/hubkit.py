@@ -32,6 +32,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -916,169 +918,275 @@ def _is_shard_cached(cfg: dict, src: dict, skey: str | None, out: Path) -> bool:
         return False
 
 
+def _latest_shard_cache(cfg: dict, src: dict, out: Path) -> Path | None:
+    shard_id = src.get("shard")
+    shard_cfg = (cfg.get("shards") or {}).get(shard_id) if shard_id else None
+    if not (shard_cfg and shard_cfg.get("path")):
+        return None
+    cdir = (HUB_ROOT / shard_cfg["path"]).parent / "cache"
+    if not cdir.is_dir():
+        return None
+    prefix = f"{src['id']}-"
+    candidates = sorted(
+        [p for p in cdir.glob(f"{prefix}*.json.gz") if p.name[len(prefix):].count("-") == 1],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for scf in candidates:
+        skey = scf.name[:-8]
+        if _is_shard_cached(cfg, src, skey, out):
+            return scf
+    return None
+
+
 def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, strict: bool,
           cache_dir: Path, jobs: int) -> int:
-    if out.exists():
-        shutil.rmtree(out)
-    (out / "data" / "components").mkdir(parents=True)
-    (out / "c").mkdir()
-    shutil.copytree(HUB_ROOT / "web", out, dirs_exist_ok=True)
-    (out / ".nojekyll").write_text("")
-    catalog = {"schema": SCHEMA, "site": cfg.get("site", {}), "technologies": cfg.get("technologies", {}),
-               "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "components": []}
-    build_info = {"generated": catalog["generated"], "hub_commit": git_head(HUB_ROOT),
-                  "fingerprint": os.environ.get("HUB_FINGERPRINT"), "sources": {}}
-    gha = os.environ.get("GITHUB_ACTIONS") == "true"
-    locked = _read_locks(HUB_ROOT / "sources.lock")
-    scache_root = cache_dir.parent / "sources"
-    active_skeys: set[str] = set()
-    failures, total = 0, 0
+    real_out = out.resolve()
+    work_out = real_out.parent / f".{real_out.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    if work_out.exists():
+        shutil.rmtree(work_out)
+    out = work_out
+    try:
+        (out / "data" / "components").mkdir(parents=True)
+        (out / "c").mkdir()
+        shutil.copytree(HUB_ROOT / "web", out, dirs_exist_ok=True)
+        (out / ".nojekyll").write_text("")
+        catalog = {"schema": SCHEMA, "site": cfg.get("site", {}), "technologies": cfg.get("technologies", {}),
+                   "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "components": []}
+        build_info = {"generated": catalog["generated"], "hub_commit": git_head(HUB_ROOT),
+                      "fingerprint": os.environ.get("HUB_FINGERPRINT"), "sources": {}}
+        gha = os.environ.get("GITHUB_ACTIONS") == "true"
+        locked = _read_locks(HUB_ROOT / "sources.lock")
+        scache_root = cache_dir.parent / "sources"
+        active_skeys: set[str] = set()
+        failures, total = 0, 0
 
-    for src, docs in sources:
-        cid = src["id"]
-        commit = src.get("commit") or (git_head(docs) if docs.is_dir() else None) or locked.get(cid)
-        commit_date = src.get("commit_date") or (git_date(docs, commit or "HEAD") if docs.is_dir() else None)
-        skey_head = source_cache_key(cfg, src, commit, None) if not link else None
-        skey = source_cache_key(cfg, src, commit, docs if docs.is_dir() else None) if not link else None
-        use_skey = skey or (skey_head if _is_shard_cached(cfg, src, skey_head, out) else None)
-        scache = (scache_root / skey) if skey else None
+        for src, docs in sources:
+            cid = src["id"]
+            commit = src.get("commit") or (git_head(docs) if docs.is_dir() else None) or locked.get(cid)
+            commit_date = src.get("commit_date") or (git_date(docs, commit or "HEAD") if docs.is_dir() else None)
+            skey_head = source_cache_key(cfg, src, commit, None) if not link else None
+            skey = source_cache_key(cfg, src, commit, docs if docs.is_dir() else None) if not link else None
+            use_skey = skey or (skey_head if _is_shard_cached(cfg, src, skey_head, out) else None)
+            if not link and not use_skey and docs.is_dir() and not git_clean(docs):
+                fallback_scf = _latest_shard_cache(cfg, src, out)
+                if fallback_scf is not None:
+                    use_skey = fallback_scf.name[:-8]
+            scache = (scache_root / skey) if skey else None
 
-        if not link and _is_shard_cached(cfg, src, use_skey, out):
-            scf = _shard_cache_file(cfg, src, use_skey)
-            data = json.loads(gzip.decompress(scf.read_bytes()))
-            for e in data["entries"]:
-                sub_cid = e["cid"]
-                (out / "data" / "components" / f"{sub_cid}.json").write_text(data["components"][sub_cid])
-                catalog["components"].append(e["catalog_item"])
-                build_info["sources"][sub_cid] = e["build_info"]
-                total += e["size"]
-                print(f"{e['log']} [cached]")
-            active_skeys.add(use_skey)
-            active_skeys.add(scf.name[:-8])
-            continue
-
-        if scache and (scache / "meta.json").is_file():
-            try:
-                meta = json.loads((scache / "meta.json").read_text())
-                if not commit_date and not all(e.get("catalog_item", {}).get("commit_date") for e in meta["entries"]):
-                    raise ValueError("missing commit_date in cache")
-                comps_map = {}
-                for e in meta["entries"]:
+            if not link and _is_shard_cached(cfg, src, use_skey, out):
+                scf = _shard_cache_file(cfg, src, use_skey)
+                data = json.loads(gzip.decompress(scf.read_bytes()))
+                for e in data["entries"]:
                     sub_cid = e["cid"]
-                    if commit_date and not e.get("catalog_item", {}).get("commit_date"):
-                        e["catalog_item"]["commit_date"] = commit_date
-                        e["build_info"]["commit_date"] = commit_date
-                    c_path = scache / "components" / f"{sub_cid}.json"
-                    c_txt = c_path.read_text()
-                    if commit_date:
-                        c_obj = json.loads(c_txt)
-                        if not c_obj.get("commit_date"):
-                            c_obj["commit_date"] = commit_date
-                            c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
-                            c_path.write_text(c_txt)
-                    comps_map[sub_cid] = c_txt
-                    (out / "data" / "components" / f"{sub_cid}.json").write_text(c_txt)
-                    _sync_dir(scache / "c" / sub_cid, _comp_dst(cfg, src, sub_cid, out, link))
+                    (out / "data" / "components" / f"{sub_cid}.json").write_text(data["components"][sub_cid])
                     catalog["components"].append(e["catalog_item"])
                     build_info["sources"][sub_cid] = e["build_info"]
                     total += e["size"]
                     print(f"{e['log']} [cached]")
-                scf = _shard_cache_file(cfg, src, skey)
-                if scf is not None and not scf.is_file():
-                    scf.parent.mkdir(parents=True, exist_ok=True)
-                    scf.write_bytes(gzip.compress(json.dumps({"entries": meta["entries"], "components": comps_map},
-                                                             ensure_ascii=False).encode("utf-8"), compresslevel=6, mtime=0))
-                active_skeys.add(skey)
+                active_skeys.add(use_skey)
+                active_skeys.add(scf.name[:-8])
                 continue
-            except Exception as e:  # noqa: BLE001
-                print(f"  [warn] cache restore failed for {cid} ({e}), rebuilding")
 
-        rep = Report(cid)
-        if not docs.is_dir():
-            rep.err(f"source directory not found: {docs}")
-            rep.print(); failures += 1
-            continue
-        ex = load_export(cid, docs, rep, src.get("exporter", "hub/export.py"))
-        if ex is None:
-            rep.print(); failures += 1
-            print(f"✗ {cid}: skipped")
-            if gha:
-                print(f"::error title=hub component '{cid}' not published::" + " | ".join(rep.errors[:5]).replace("\n", " "))
-            continue
-        try:
-            subs = expand_manifest(ex, cid, rep)
-            if rep.errors:
+            if scache and (scache / "meta.json").is_file():
+                try:
+                    meta = json.loads((scache / "meta.json").read_text())
+                    if not commit_date and not all(e.get("catalog_item", {}).get("commit_date") for e in meta["entries"]):
+                        raise ValueError("missing commit_date in cache")
+                    comps_map = {}
+                    for e in meta["entries"]:
+                        sub_cid = e["cid"]
+                        if commit_date and not e.get("catalog_item", {}).get("commit_date"):
+                            e["catalog_item"]["commit_date"] = commit_date
+                            e["build_info"]["commit_date"] = commit_date
+                        c_path = scache / "components" / f"{sub_cid}.json"
+                        c_txt = c_path.read_text()
+                        if commit_date:
+                            c_obj = json.loads(c_txt)
+                            if not c_obj.get("commit_date"):
+                                c_obj["commit_date"] = commit_date
+                                c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
+                                c_path.write_text(c_txt)
+                        comps_map[sub_cid] = c_txt
+                        (out / "data" / "components" / f"{sub_cid}.json").write_text(c_txt)
+                        _sync_dir(scache / "c" / sub_cid, _comp_dst(cfg, src, sub_cid, out, link))
+                        catalog["components"].append(e["catalog_item"])
+                        build_info["sources"][sub_cid] = e["build_info"]
+                        total += e["size"]
+                        print(f"{e['log']} [cached]")
+                    scf = _shard_cache_file(cfg, src, skey)
+                    if scf is not None and not scf.is_file():
+                        scf.parent.mkdir(parents=True, exist_ok=True)
+                        scf.write_bytes(gzip.compress(json.dumps({"entries": meta["entries"], "components": comps_map},
+                                                                 ensure_ascii=False).encode("utf-8"), compresslevel=6, mtime=0))
+                    active_skeys.add(skey)
+                    continue
+                except Exception as e:  # noqa: BLE001
+                    print(f"  [warn] cache restore failed for {cid} ({e}), rebuilding")
+
+            rep = Report(cid)
+            if not docs.is_dir():
+                rep.err(f"source directory not found: {docs}")
                 rep.print(); failures += 1
-                print(f"✗ {cid}: manifest invalid")
                 continue
-            entries = []
-            src_ok = True
-            for sub, group in subs:
-                ok, size, entry = build_one(cfg, src, sub, group, commit, out, link, cache_dir, jobs, catalog, build_info, gha,
-                                            commit_date=commit_date)
-                total += size
-                if ok and entry:
-                    entries.append(entry)
-                else:
-                    src_ok = False
-                    failures += 1
-            if src_ok and scache is not None and entries:
-                tmp_scache = scache_root / f".{skey}.{os.getpid()}.tmp"
-                if tmp_scache.exists():
-                    shutil.rmtree(tmp_scache)
-                (tmp_scache / "components").mkdir(parents=True, exist_ok=True)
-                comps_map = {}
-                for e in entries:
-                    sub_cid = e["cid"]
-                    c_src = out / "data" / "components" / f"{sub_cid}.json"
-                    comps_map[sub_cid] = c_src.read_text()
-                    shutil.copy2(c_src, tmp_scache / "components" / f"{sub_cid}.json")
-                    _sync_dir(_comp_dst(cfg, src, sub_cid, out, link), tmp_scache / "c" / sub_cid)
-                (tmp_scache / "meta.json").write_text(json.dumps({"entries": entries}, ensure_ascii=False))
-                if scache.exists():
-                    shutil.rmtree(scache)
-                os.replace(tmp_scache, scache)
-                scf = _shard_cache_file(cfg, src, skey)
-                if scf is not None:
-                    scf.parent.mkdir(parents=True, exist_ok=True)
-                    scf.write_bytes(gzip.compress(json.dumps({"entries": entries, "components": comps_map},
-                                                             ensure_ascii=False).encode("utf-8"), compresslevel=6, mtime=0))
-                active_skeys.add(skey)
-        finally:
-            ex.close()
+            ex = load_export(cid, docs, rep, src.get("exporter", "hub/export.py"))
+            if ex is None:
+                rep.print(); failures += 1
+                print(f"✗ {cid}: skipped")
+                if gha:
+                    print(f"::error title=hub component '{cid}' not published::" + " | ".join(rep.errors[:5]).replace("\n", " "))
+                continue
+            try:
+                subs = expand_manifest(ex, cid, rep)
+                if rep.errors:
+                    rep.print(); failures += 1
+                    print(f"✗ {cid}: manifest invalid")
+                    continue
+                entries = []
+                src_ok = True
+                for sub, group in subs:
+                    ok, size, entry = build_one(cfg, src, sub, group, commit, out, link, cache_dir, jobs, catalog, build_info, gha,
+                                                commit_date=commit_date)
+                    total += size
+                    if ok and entry:
+                        entries.append(entry)
+                    else:
+                        src_ok = False
+                        failures += 1
+                if src_ok and scache is not None and entries:
+                    tmp_scache = scache_root / f".{skey}.{os.getpid()}.tmp"
+                    if tmp_scache.exists():
+                        shutil.rmtree(tmp_scache)
+                    (tmp_scache / "components").mkdir(parents=True, exist_ok=True)
+                    comps_map = {}
+                    for e in entries:
+                        sub_cid = e["cid"]
+                        c_src = out / "data" / "components" / f"{sub_cid}.json"
+                        comps_map[sub_cid] = c_src.read_text()
+                        shutil.copy2(c_src, tmp_scache / "components" / f"{sub_cid}.json")
+                        _sync_dir(_comp_dst(cfg, src, sub_cid, out, link), tmp_scache / "c" / sub_cid)
+                    (tmp_scache / "meta.json").write_text(json.dumps({"entries": entries}, ensure_ascii=False))
+                    if scache.exists():
+                        shutil.rmtree(scache)
+                    os.replace(tmp_scache, scache)
+                    scf = _shard_cache_file(cfg, src, skey)
+                    if scf is not None:
+                        scf.parent.mkdir(parents=True, exist_ok=True)
+                        scf.write_bytes(gzip.compress(json.dumps({"entries": entries, "components": comps_map},
+                                                                 ensure_ascii=False).encode("utf-8"), compresslevel=6, mtime=0))
+                    active_skeys.add(skey)
+            finally:
+                ex.close()
 
-    if not link and len(sources) == len(cfg.get("components", [])):
-        if scache_root.is_dir():
-            for p in scache_root.iterdir():
-                if p.is_dir() and p.name not in active_skeys:
-                    shutil.rmtree(p, ignore_errors=True)
-        for sh in (cfg.get("shards") or {}).values():
-            if sh.get("path"):
-                cdir = (HUB_ROOT / sh["path"]).parent / "cache"
-                if cdir.is_dir():
-                    for p in cdir.glob("*.json.gz"):
-                        if p.name[:-8] not in active_skeys:
-                            p.unlink()
+        if not link and len(sources) == len(cfg.get("components", [])):
+            if scache_root.is_dir():
+                for p in scache_root.iterdir():
+                    if p.is_dir() and p.name not in active_skeys:
+                        shutil.rmtree(p, ignore_errors=True)
+            for sh in (cfg.get("shards") or {}).values():
+                if sh.get("path"):
+                    cdir = (HUB_ROOT / sh["path"]).parent / "cache"
+                    if cdir.is_dir():
+                        for p in cdir.glob("*.json.gz"):
+                            if p.name[:-8] not in active_skeys:
+                                p.unlink()
 
-    link_hierarchy(out, catalog)
-    link_foundations(cfg, catalog)
-    (out / "data" / "catalog.json").write_text(json.dumps(catalog, separators=(",", ":"), ensure_ascii=False))
-    (out / "data" / "build.json").write_text(json.dumps(build_info, indent=1))
-    budget = cfg.get("budget_mb", 1000)
-    print(f"\nsite: {len(catalog['components'])} components, {total / 1e6:.0f} MB hosted (budget {budget} MB)")
-    if total / 1e6 > budget:
-        print(f"✗ total exceeds the {budget} MB budget")
-        return 2
-    if not catalog["components"]:
-        print("✗ no component could be built — refusing to produce an empty site")
-        return 3
-    if failures and strict:
-        return 1
-    return 0
+        link_hierarchy(out, catalog)
+        link_foundations(cfg, catalog)
+        (out / "data" / "catalog.json").write_text(json.dumps(catalog, separators=(",", ":"), ensure_ascii=False))
+        (out / "data" / "build.json").write_text(json.dumps(build_info, indent=1))
+        budget = cfg.get("budget_mb", 1000)
+        print(f"\nsite: {len(catalog['components'])} components, {total / 1e6:.0f} MB hosted (budget {budget} MB)")
+        if total / 1e6 > budget:
+            print(f"✗ total exceeds the {budget} MB budget")
+            return 2
+        if not catalog["components"]:
+            print("✗ no component could be built — refusing to produce an empty site")
+            return 3
+        if failures and strict:
+            return 1
+        _sync_dir(work_out, real_out)
+        return 0
+    finally:
+        shutil.rmtree(work_out, ignore_errors=True)
 
 
-def serve(directory: Path, port: int, host: str = "127.0.0.1", root: Path | None = None):
-    cfg = json.loads((HUB_ROOT / "sources.json").read_text()) if (HUB_ROOT / "sources.json").is_file() else {}
+def _web_state_sig() -> tuple:
+    web_dir = HUB_ROOT / "web"
+    if not web_dir.is_dir():
+        return ()
+    out = []
+    for p in sorted(web_dir.rglob("*")):
+        if p.is_file():
+            st = p.stat()
+            out.append((str(p.relative_to(web_dir)), st.st_mtime_ns, st.st_size))
+    return tuple(out)
+
+
+def _sources_state_sig(cfg_file: Path, repo_root: Path) -> tuple:
+    if not cfg_file.is_file():
+        return ()
+    try:
+        cfg_st = cfg_file.stat()
+        cfg = json.loads(cfg_file.read_text())
+    except Exception:  # noqa: BLE001
+        return ()
+    items = [("cfg", cfg_st.st_mtime_ns, cfg_st.st_size)]
+    for tf in ("tools/hubkit.py", "tools/gdsthumb.py"):
+        tp = HUB_ROOT / tf
+        if tp.is_file():
+            tst = tp.stat()
+            items.append((tf, tst.st_mtime_ns, tst.st_size))
+    for s in cfg.get("components") or []:
+        sid = s["id"]
+        docs = repo_root / s["repo"].split("/")[-1] / s.get("dir", "docs")
+        head = git_head(docs) if docs.is_dir() else None
+        clean = git_clean(docs) if docs.is_dir() else False
+        items.append((sid, head, clean))
+    for sh in (cfg.get("shards") or {}).values():
+        if sh.get("path"):
+            cdir = (HUB_ROOT / sh["path"]).parent / "cache"
+            if cdir.is_dir():
+                cfiles = sorted((p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in cdir.glob("*.json.gz"))
+                items.append(("cache", tuple(cfiles)))
+    return tuple(items)
+
+
+def _needs_rebuild_from_build_json(cfg_file: Path, repo_root: Path, site_dir: Path) -> bool:
+    bfile = site_dir / "data" / "build.json"
+    cfile = site_dir / "data" / "catalog.json"
+    if not bfile.is_file() or not cfile.is_file() or not cfg_file.is_file():
+        return True
+    try:
+        if cfg_file.stat().st_mtime > cfile.stat().st_mtime:
+            return True
+        cfg = json.loads(cfg_file.read_text())
+        binfo = json.loads(bfile.read_text())
+        built_by_src = {}
+        for meta in (binfo.get("sources") or {}).values():
+            if meta.get("source") and meta.get("commit"):
+                built_by_src[meta["source"]] = meta["commit"]
+        for s in cfg.get("components") or []:
+            sid = s["id"]
+            docs = repo_root / s["repo"].split("/")[-1] / s.get("dir", "docs")
+            if not docs.is_dir():
+                continue
+            head = git_head(docs)
+            if head and built_by_src.get(sid) != head:
+                # Rebuild if clean at new HEAD, or if new HEAD is already in shard cache
+                skey_head = source_cache_key(cfg, s, head, None)
+                if git_clean(docs) or _is_shard_cached(cfg, s, skey_head, site_dir):
+                    return True
+    except Exception:  # noqa: BLE001
+        return True
+    return False
+
+
+def serve(directory: Path, port: int, host: str = "127.0.0.1", root: Path | None = None,
+          config: Path | None = None, thumb_cache: Path = DEFAULT_THUMB_CACHE,
+          jobs: int = os.cpu_count() or 2, watch: bool = True):
+    cfg_file = (config or (HUB_ROOT / "sources.json")).resolve()
+    cfg = json.loads(cfg_file.read_text()) if cfg_file.is_file() else {}
     shards = {s["base"]: (HUB_ROOT / s["path"]).resolve()
               for s in (cfg.get("shards") or {}).values() if s.get("base") and s.get("path")}
     repo_root = (root or HUB_ROOT.parent).resolve()
@@ -1086,7 +1194,72 @@ def serve(directory: Path, port: int, host: str = "127.0.0.1", root: Path | None
     if (site_dir / "data" / "catalog.json").is_file():
         shutil.copytree(HUB_ROOT / "web", site_dir, dirs_exist_ok=True)
 
+    now_ms = int(time.time() * 1000)
+    live_state = {"web": now_ms, "data": now_ms, "building": False}
+    stop_ev = threading.Event()
+
+    def _watcher():
+        last_web = _web_state_sig()
+        last_src = _sources_state_sig(cfg_file, repo_root)
+        first_tick = True
+        while not stop_ev.wait(1.0 if first_tick else 3.0):
+            try:
+                cur_web = _web_state_sig()
+                if cur_web != last_web:
+                    last_web = cur_web
+                    if site_dir.is_dir():
+                        shutil.copytree(HUB_ROOT / "web", site_dir, dirs_exist_ok=True)
+                    live_state["web"] = int(time.time() * 1000)
+                    print("[auto-update] Synced web/ assets to _site", flush=True)
+
+                cur_src = _sources_state_sig(cfg_file, repo_root)
+                need_data = (cur_src != last_src) or (first_tick and _needs_rebuild_from_build_json(cfg_file, repo_root, site_dir))
+                first_tick = False
+                if need_data:
+                    last_src = cur_src
+                    live_state["building"] = True
+                    print("[auto-update] Change detected in sources/sub-repos; rebuilding _site in background...", flush=True)
+                    cur_cfg = json.loads(cfg_file.read_text())
+                    shards.clear()
+                    for s in (cur_cfg.get("shards") or {}).values():
+                        if s.get("base") and s.get("path"):
+                            shards[s["base"]] = (HUB_ROOT / s["path"]).resolve()
+                    srcs = [(s, repo_root / s["repo"].split("/")[-1] / s.get("dir", "docs"))
+                            for s in cur_cfg.get("components") or []]
+                    rc = build(cur_cfg, srcs, site_dir, False, False, thumb_cache, jobs)
+                    last_src = _sources_state_sig(cfg_file, repo_root)
+                    last_web = _web_state_sig()
+                    live_state["building"] = False
+                    if rc in (0, 1):
+                        live_state["data"] = int(time.time() * 1000)
+                        print("[auto-update] Live site updated successfully.", flush=True)
+            except Exception as e:  # noqa: BLE001
+                live_state["building"] = False
+                print(f"[auto-update] warning: {e}", flush=True)
+
+    if watch:
+        t = threading.Thread(target=_watcher, name="hub-auto-updater", daemon=True)
+        t.start()
+
     class ShardHandler(http.server.SimpleHTTPRequestHandler):
+        def do_GET(self):
+            clean = self.path.split("?", 1)[0].split("#", 1)[0]
+            if clean in ("/__live", "/hub-gemini4/__live"):
+                body = json.dumps(live_state).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            super().do_GET()
+
+        def log_message(self, fmt: str, *args):
+            if args and isinstance(args[0], str) and "/__live" in args[0]:
+                return
+            super().log_message(fmt, *args)
+
         def translate_path(self, path: str) -> str:
             clean = path.split("?", 1)[0].split("#", 1)[0]
             for base, sroot in shards.items():
@@ -1107,11 +1280,11 @@ def serve(directory: Path, port: int, host: str = "127.0.0.1", root: Path | None
     handler = functools.partial(ShardHandler, directory=str(site_dir))
     with ReusableTCPServer((host, port), handler) as httpd:
         disp_host = "127.0.0.1" if host == "0.0.0.0" else host
-        print(f"\nserving {site_dir} at http://{disp_host}:{port}/  (bound to {host}:{port}, Ctrl-C to stop)")
+        print(f"\nserving {site_dir} at http://{disp_host}:{port}/  (bound to {host}:{port}, auto-update={'on' if watch else 'off'}, Ctrl-C to stop)", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            pass
+            stop_ev.set()
 
 
 # ----------------------------------------------------------------------------- CLI
@@ -1136,13 +1309,14 @@ def main(argv=None):
     b.add_argument("--strict", action="store_true")
     b.add_argument("--serve", type=int, metavar="PORT")
     b.add_argument("--host", default="127.0.0.1")
-    sv = sub.add_parser("serve", help="build (if needed) and serve the full hub locally")
+    sv = sub.add_parser("serve", help="build (if needed) and serve the full hub locally with auto-updates")
     sv.add_argument("--config", type=Path, default=HUB_ROOT / "sources.json")
     sv.add_argument("--root", type=Path, default=HUB_ROOT.parent, help="dir with one checkout per source repo")
     sv.add_argument("--out", type=Path, default=HUB_ROOT / "_site")
     sv.add_argument("--port", type=int, default=8000)
     sv.add_argument("--host", default="127.0.0.1")
-    sv.add_argument("--rebuild", action="store_true", help="force rebuild of _site before serving")
+    sv.add_argument("--rebuild", action="store_true", help="force synchronous rebuild of _site before starting server")
+    sv.add_argument("--no-watch", action="store_true", help="disable automatic background watching and rebuilding")
     c = sub.add_parser("is-cached", help="check if a source commit is in the local build cache")
     c.add_argument("--id", required=True)
     c.add_argument("--commit", required=True)
@@ -1155,15 +1329,14 @@ def main(argv=None):
 
     if a.cmd == "serve":
         cat_file = a.out / "data" / "catalog.json"
-        cfg_file = a.config.resolve()
-        need_build = a.rebuild or not cat_file.is_file() or (cfg_file.is_file() and cfg_file.stat().st_mtime > cat_file.stat().st_mtime)
-        if need_build:
+        if a.rebuild or not cat_file.is_file():
             sources = [(s, a.root.resolve() / s["repo"].split("/")[-1] / s.get("dir", "docs"))
                        for s in cfg["components"]]
             rc = build(cfg, sources, a.out, False, False, a.thumb_cache, a.jobs)
             if rc not in (0, 1):
                 return rc
-        serve(a.out, a.port, host=a.host, root=a.root)
+        serve(a.out, a.port, host=a.host, root=a.root, config=a.config,
+              thumb_cache=a.thumb_cache, jobs=a.jobs, watch=not a.no_watch)
         return 0
 
     if a.cmd == "is-cached":

@@ -1952,9 +1952,41 @@ async function render() {
   }
   let built = '';
   try { const b = await getJSON('data/build.json'); built = b.generated; } catch (e) { /* optional */ }
-  $('#foot').innerHTML = `Built ${esc((built || CAT.generated || '').replace('T', ' ').replace('Z', ' UTC'))} · ${CAT.components.length} generators ·
+  const setFoot = (bStr) => {
+    $('#foot').innerHTML = `Built ${esc((bStr || CAT.generated || '').replace('T', ' ').replace('Z', ' UTC'))} · ${CAT.components.length} generators ·
     <a href="https://github.com/${esc(CAT.site?.repo || 'aicdb/hub-gemini4')}" target="_blank" rel="noopener">hub source</a> ·
     <a href="https://github.com/${esc(CAT.site?.repo || 'aicdb/hub-gemini4')}/blob/main/BUILDERS.md" target="_blank" rel="noopener">publishing guide</a>`;
+  };
+  setFoot(built);
   window.addEventListener('hashchange', render);
   render();
+
+  if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+    let liveWeb = 0, liveData = 0, busy = false;
+    setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const r = await fetch('/__live', { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!liveWeb) { liveWeb = d.web; liveData = d.data; return; }
+        if (d.web && d.web !== liveWeb) { location.reload(); return; }
+        if (d.data && d.data !== liveData) {
+          liveData = d.data;
+          CAT = await getJSON('data/catalog.json');
+          let nb = '';
+          try { const b = await getJSON('data/build.json'); nb = b.generated; } catch (e) { /* optional */ }
+          COMPS.clear();
+          JSON_CACHE.clear();
+          BLOB_CACHE.forEach((u) => URL.revokeObjectURL(u));
+          BLOB_CACHE.clear();
+          setFoot(nb);
+          await render();
+        }
+      } catch (e) { /* ignore transient offline/restart */ } finally {
+        busy = false;
+      }
+    }, 3000);
+  }
 })();
