@@ -41,7 +41,8 @@
         "sdm": "3.3 V MOSFETs, MIM and MOM caps (cap array drawn with gdstk)",
         "pll": "3.3 V MOSFETs, MIM caps, poly resistors, MOS varactors (gLayout)",
         "ti": "3.3 V & deep-N-well MOSFETs, MIM/MOM sampling caps, poly resistors (gLayout)",
-        "ecg-top": "3.3 V MOSFETs, source-bootstrapped PMOS pseudo-resistors, MIM/MOM caps, ppolyf_u_1k resistors (gLayout + gdstk)"
+        "ecg-top": "3.3 V MOSFETs, source-bootstrapped PMOS pseudo-resistors, MIM/MOM caps, ppolyf_u_1k resistors (gLayout + gdstk)",
+        "ble-tx": "3.3 V MOSFETs, MIM caps, ppolyf_u_1k resistors (gLayout + klayout.db, zero on-chip inductors)"
       }
     },
     {
@@ -54,7 +55,8 @@
         "sdm": "sdm2bin decimator: mcu7t5v0 cells synthesised with Yosys, placed with OpenROAD",
         "pll": "TDC/PI digital loop filter, AFC FSM, MMD & MASH 1-1-1 ΔΣ (Yosys + OpenROAD)",
         "ti": "ti_cal_mux_m2..m16 background offset/gain/skew cal & deserializer (Yosys + OpenROAD)",
-        "ecg-top": "ecg_dig_ctrl_8b/10b/12b closed-loop auto-calibration FSM & boxcar chopper-notch decimator (Yosys + OpenROAD)"
+        "ecg-top": "ecg_dig_ctrl_8b/10b/12b closed-loop auto-calibration FSM & boxcar chopper-notch decimator (Yosys + OpenROAD)",
+        "ble-tx": "ble_bb_mod GFSK BT=0.5 packet modulator, KVCO cal & PA ramp controller (Yosys + OpenROAD)"
       }
     }
   ],
@@ -153,6 +155,13 @@
     {
       "id": "ecg-top",
       "repo": "aicdb/ecg-top-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "ble-tx",
+      "repo": "aicdb/ble-tx-gen-gemini4",
       "branch": "main",
       "dir": "docs",
       "shard": "assets-1"
