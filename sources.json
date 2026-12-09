@@ -43,7 +43,7 @@
         "ti": "3.3 V & deep-N-well MOSFETs, MIM/MOM sampling caps, poly resistors (gLayout)",
         "ecg-top": "3.3 V MOSFETs, source-bootstrapped PMOS pseudo-resistors, MIM/MOM caps, ppolyf_u_1k resistors (gLayout + gdstk)",
         "ble-tx": "3.3 V MOSFETs, MIM caps, ppolyf_u_1k resistors (gLayout + klayout.db, zero on-chip inductors)",
-        "ctle": "Thin-oxide 3.3 V MOSFETs, ppolyf_u_1k resistors, Option-B MIM peaking cap banks (gLayout, inductorless)"
+        "ctle": "GF180MCU-D 3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, ppolyf_u_1k resistors, Option-B MIM peaking cap banks (gLayout, inductorless)"
       }
     },
     {
