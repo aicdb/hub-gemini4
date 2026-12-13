@@ -43,7 +43,12 @@
         "ti": "3.3 V & deep-N-well MOSFETs, MIM/MOM sampling caps, poly resistors (gLayout)",
         "ecg-top": "3.3 V MOSFETs, source-bootstrapped PMOS pseudo-resistors, MIM/MOM caps, ppolyf_u_1k resistors (gLayout + gdstk)",
         "ble-tx": "3.3 V MOSFETs, MIM caps, ppolyf_u_1k resistors (gLayout + klayout.db, zero on-chip inductors)",
-        "ctle": "GF180MCU-D 3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, ppolyf_u_1k resistors, Option-B MIM peaking cap banks (gLayout, inductorless)"
+        "ctle": "GF180MCU-D 3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, ppolyf_u_1k resistors, Option-B MIM peaking cap banks (gLayout, inductorless)",
+        "decap": "GF180MCU-D & ICsprout55 Option-B MIM caps, MOSCAPs, and hybrid MIM-over-MOS decoupling tiles (gLayout + klayout.db)",
+        "cap-array": "GF180MCU-D & ICsprout55 Option-B MIM and MOM finger capacitor arrays, CDACs, and SC integrator ratio banks (gLayout + gdstk)",
+        "cml-cells": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs and ppolyf_u_1k / poly resistors (inductorless GHz CML leaf cells)",
+        "cp-pfd": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, cascode/replica charge pumps, PFDs, and SSPDs (gLayout)",
+        "rf-pa": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, Option-B MIM caps, poly resistors (inductorless BLE SCPA & 55 nm SST/CML FFE TX drivers)"
       }
     },
     {
@@ -170,6 +175,41 @@
     {
       "id": "ctle",
       "repo": "aicdb/ctle-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "decap",
+      "repo": "aicdb/decap-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "cap-array",
+      "repo": "aicdb/cap-array-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "cml-cells",
+      "repo": "aicdb/cml-cells-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "cp-pfd",
+      "repo": "aicdb/cp-pfd-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "rf-pa",
+      "repo": "aicdb/rf-pa-gen-gemini4",
       "branch": "main",
       "dir": "docs",
       "shard": "assets-1"
