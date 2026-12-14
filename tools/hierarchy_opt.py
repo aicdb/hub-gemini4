@@ -56,11 +56,24 @@ WIDE_MODE = {
 }
 TARGET_AVAIL = 1332  # 1440px desktop viewport minus vertical scrollbar, #main padding, and panel chrome
 
-# Objective weights balancing wire length (px), sharpness (B + 15*Kmax), crossings, and spacing
+# Objective weights balancing wire length (px), sharpness (B + 15*Kmax), crossings, and trace separation
 W_SHARP = 420.0
 W_CROSS = 38.0
-W_SEP = 18.0
+DEFAULT_SEP_WEIGHT = 4.0
+DEFAULT_SEP_TARGET = 12.0  # desired edge-to-edge clearance (px) between parallel distinct-provider ribbons
+W_SEP = DEFAULT_SEP_WEIGHT
 KMAX_WEIGHT = 15.0
+
+
+def resolve_sep_params(sep_weight: float | None = None, sep_target: float | None = None) -> tuple[float, float]:
+    """Resolve (sep_weight, sep_target) from explicit args -> env vars -> module defaults."""
+    if sep_weight is None:
+        env_w = os.environ.get("HIER_SEP_WEIGHT")
+        sep_weight = float(env_w) if env_w not in (None, "") else DEFAULT_SEP_WEIGHT
+    if sep_target is None:
+        env_t = os.environ.get("HIER_SEP_TARGET")
+        sep_target = float(env_t) if env_t not in (None, "") else DEFAULT_SEP_TARGET
+    return max(0.0, float(sep_weight)), max(2.0, float(sep_target))
 
 
 # ----------------------------------------------------------------------------- hashing & text metrics
@@ -460,6 +473,298 @@ def cubic_curve_metrics(cubics, samples: int = 16) -> tuple[float, float, float,
                 if k > max_k:
                     max_k = k
     return tot_len, tot_bend, max_k, min_dy
+
+
+# ----------------------------------------------------------------------------- Trace-to-trace separation & telemetry
+def _build_poly_segs(pts):
+    """Precompute polyline segments from sampled curve points for exact point-to-segment distance."""
+    segs = []
+    hypot = math.hypot
+    for k in range(len(pts) - 1):
+        x0, y0, tx0, ty0, r0, _ = pts[k]
+        x1, y1, tx1, ty1, r1, _ = pts[k + 1]
+        vx = x1 - x0
+        vy = y1 - y0
+        l2 = vx * vx + vy * vy
+        if l2 > 1e-8:
+            inv_l2 = 1.0 / l2
+            inv_l = math.sqrt(inv_l2)
+            stx, sty = vx * inv_l, vy * inv_l
+        else:
+            inv_l2 = 0.0
+            stx, sty = 0.5 * (tx0 + tx1), 0.5 * (ty0 + ty1)
+            sl = hypot(stx, sty) or 1.0
+            stx /= sl
+            sty /= sl
+        rm = 0.5 * (r0 + r1)
+        sxlo = x0 if x0 <= x1 else x1
+        sxhi = x1 if x0 <= x1 else x0
+        sylo = y0 if y0 <= y1 else y1
+        syhi = y1 if y0 <= y1 else y0
+        segs.append((x0, y0, vx, vy, inv_l2, stx, sty, rm, sxlo, sylo, sxhi, syhi))
+    return segs
+
+
+def sample_cubics_sep(cubics, hw0: float, hw1: float, arc_len: float, n_pts: int = 7):
+    """Sample a cubic spline into (xlo, ylo, xhi, yhi, max_hw, pts, segs) for continuous
+    point-to-polyline edge-to-edge trace separation (zero sample-staggering blind spots)."""
+    n_c = len(cubics)
+    pts = []
+    xlo = 1e9
+    ylo = 1e9
+    xhi = -1e9
+    yhi = -1e9
+    ds = max(4.0, arc_len / max(1, n_pts))
+    s_lo = 0.06
+    s_span = 0.88
+    inv_m = 1.0 / max(1, n_pts - 1)
+    hypot = math.hypot
+    for k in range(n_pts):
+        s = s_lo + s_span * (k * inv_m) if n_pts > 1 else 0.5
+        scaled = s * n_c
+        idx = n_c - 1 if scaled >= n_c else int(scaled)
+        t = scaled - idx
+        p0, p1, p2, p3 = cubics[idx]
+        mt = 1.0 - t
+        mt2 = mt * mt
+        t2 = t * t
+        x = mt2 * mt * p0[0] + 3.0 * mt2 * t * p1[0] + 3.0 * mt * t2 * p2[0] + t2 * t * p3[0]
+        y = mt2 * mt * p0[1] + 3.0 * mt2 * t * p1[1] + 3.0 * mt * t2 * p2[1] + t2 * t * p3[1]
+        dx = 3.0 * mt2 * (p1[0] - p0[0]) + 6.0 * mt * t * (p2[0] - p1[0]) + 3.0 * t2 * (p3[0] - p2[0])
+        dy = 3.0 * mt2 * (p1[1] - p0[1]) + 6.0 * mt * t * (p2[1] - p1[1]) + 3.0 * t2 * (p3[1] - p2[1])
+        spd = hypot(dx, dy)
+        if spd > 1e-6:
+            tx, ty = dx / spd, dy / spd
+        else:
+            tx, ty = 0.0, 1.0
+        hw = hw0 + (hw1 - hw0) * s
+        if x < xlo:
+            xlo = x
+        if x > xhi:
+            xhi = x
+        if y < ylo:
+            ylo = y
+        if y > yhi:
+            yhi = y
+        pts.append((x, y, tx, ty, hw, ds))
+    return (xlo, ylo, xhi, yhi, hw0 if hw0 >= hw1 else hw1, pts, _build_poly_segs(pts))
+
+
+def sample_vert_sep(x: float, y0: float, y1: float, hw0: float, hw1: float, n_pts: int = 5):
+    """Sample a vertical trace segment into (xlo, ylo, xhi, yhi, max_hw, pts, segs)."""
+    dy = max(0.0, y1 - y0)
+    ds = max(4.0, dy / max(1, n_pts))
+    pts = []
+    inv_m = 1.0 / max(1, n_pts - 1)
+    for k in range(n_pts):
+        f = (0.06 + 0.88 * (k * inv_m)) if n_pts > 1 else 0.5
+        y = y0 + f * dy
+        hw = hw0 + (hw1 - hw0) * f
+        pts.append((x, y, 0.0, 1.0, hw, ds))
+    return (x, y0, x, y1, hw0 if hw0 >= hw1 else hw1, pts, _build_poly_segs(pts))
+
+
+def _dir_poly_sep_pen(pts_a, segs_b, target: float, inv_t: float) -> float:
+    """One-directional arc-length-weighted point-to-polyline separation penalty from A to B."""
+    sqrt = math.sqrt
+    pen = 0.0
+    for x1, y1, tx1, ty1, r1, ds1 in pts_a:
+        worst = 0.0
+        for sx0, sy0, vx, vy, inv_l2, stx, sty, r2, sxlo, sylo, sxhi, syhi in segs_b:
+            rmax = target + r1 + r2
+            if x1 < sxlo - rmax or x1 > sxhi + rmax or y1 < sylo - rmax or y1 > syhi + rmax:
+                continue
+            dot = tx1 * stx + ty1 * sty
+            cos2 = dot * dot
+            if cos2 <= 0.20:
+                continue
+            if inv_l2 > 0.0:
+                u = ((x1 - sx0) * vx + (y1 - sy0) * vy) * inv_l2
+                if u <= 0.0:
+                    dx = x1 - sx0
+                    dy = y1 - sy0
+                elif u >= 1.0:
+                    dx = x1 - (sx0 + vx)
+                    dy = y1 - (sy0 + vy)
+                else:
+                    dx = x1 - (sx0 + u * vx)
+                    dy = y1 - (sy0 + u * vy)
+            else:
+                dx = x1 - sx0
+                dy = y1 - sy0
+            d2 = dx * dx + dy * dy
+            if d2 >= rmax * rmax:
+                continue
+            align = (cos2 - 0.20) * 1.25
+            clear = sqrt(d2) - (r1 + r2)
+            deficit = target - clear
+            val = (deficit * deficit) * inv_t
+            if clear < 2.0:
+                ov = 2.0 - clear
+                val += 2.2 * ov * ov
+            wval = align * val
+            if wval > worst:
+                worst = wval
+        if worst > 0.0:
+            pen += (ds1 * 0.05) * worst
+    return pen
+
+
+def pair_seg_sep_pen(seg_a, seg_b, target: float) -> float:
+    """Symmetric parallelism-weighted continuous point-to-polyline edge-to-edge separation penalty
+    between two trace segments belonging to distinct providers. Steep crossings (> ~63 deg,
+    cos^2 <= 0.20) incur 0 penalty."""
+    xlo_a, ylo_a, xhi_a, yhi_a, mhw_a, pts_a, psegs_a = seg_a
+    xlo_b, ylo_b, xhi_b, yhi_b, mhw_b, pts_b, psegs_b = seg_b
+    reach = target + mhw_a + mhw_b
+    if xhi_a + reach < xlo_b or xhi_b + reach < xlo_a or yhi_a + reach < ylo_b or yhi_b + reach < ylo_a:
+        return 0.0
+    inv_t = 1.0 / (target if target > 4.0 else 4.0)
+    return 0.5 * (
+        _dir_poly_sep_pen(pts_a, psegs_b, target, inv_t)
+        + _dir_poly_sep_pen(pts_b, psegs_a, target, inv_t)
+    )
+
+
+def eval_trace_separation(gap_traces: list[list[tuple[str, tuple]]],
+                          row_gutters: list[list[tuple[str, float, float, float]]],
+                          target: float,
+                          compute_telemetry: bool = False) -> tuple[float, dict | None]:
+    """Compute global parallelism-weighted edge-to-edge trace separation penalty across all
+    gaps (spines, tributaries, verticals) and vertical pass-through gutters, plus optional
+    clear-distance telemetry (min_clear, p10_clear, mean_clear, crowded_pct)."""
+    sep_pen = 0.0
+    inv_t = 1.0 / (target if target > 4.0 else 4.0)
+
+    # 1. Inter-tier & intra-tier gap curves (sort by xlo for O(1) sweep-line early exit)
+    for t_segs in gap_traces:
+        n_s = len(t_segs)
+        if n_s < 2:
+            continue
+        ordered = sorted(t_segs, key=lambda item: item[1][0])
+        for i in range(n_s):
+            pk1, seg1 = ordered[i]
+            xhi1 = seg1[2] + target + seg1[4] + 3.0
+            for j in range(i + 1, n_s):
+                pk2, seg2 = ordered[j]
+                if seg2[0] > xhi1:
+                    break
+                if pk1 == pk2:
+                    continue
+                sep_pen += pair_seg_sep_pen(seg1, seg2, target)
+
+    # 2. Vertical pass-through gutter corridors (strictly parallel, cos^2 = 1.0)
+    for g_runs in row_gutters:
+        n_g = len(g_runs)
+        for i in range(n_g):
+            pk1, x1, r1, h1 = g_runs[i]
+            for j in range(i + 1, n_g):
+                pk2, x2, r2, h2 = g_runs[j]
+                if pk1 == pk2:
+                    continue
+                clear = abs(x1 - x2) - (r1 + r2)
+                if clear < target:
+                    deficit = target - clear
+                    val = (deficit * deficit) * inv_t
+                    if clear < 2.0:
+                        ov = 2.0 - clear
+                        val += 2.2 * ov * ov
+                    sep_pen += (min(h1, h2) * 0.05) * val
+
+    if not compute_telemetry:
+        return sep_pen, None
+
+    # Detailed continuous point-to-polyline edge-to-edge parallel clearance telemetry (cos^2 >= 0.7225, angle <= ~32 deg)
+    sqrt = math.sqrt
+    clears: list[float] = []
+    for t_segs in gap_traces:
+        n_s = len(t_segs)
+        if n_s < 2:
+            continue
+        for i in range(n_s):
+            pk1, seg1 = t_segs[i]
+            pts1 = seg1[5]
+            for x1, y1, tx1, ty1, r1, _ in pts1:
+                best_c = 1e9
+                for j in range(n_s):
+                    if j == i:
+                        continue
+                    pk2, seg2 = t_segs[j]
+                    if pk2 == pk1:
+                        continue
+                    xlo2, ylo2, xhi2, yhi2, mhw2, _, psegs2 = seg2
+                    if best_c < 1e8:
+                        dx_b = (xlo2 - x1) if x1 < xlo2 else ((x1 - xhi2) if x1 > xhi2 else 0.0)
+                        dy_b = (ylo2 - y1) if y1 < ylo2 else ((y1 - yhi2) if y1 > yhi2 else 0.0)
+                        if dx_b - r1 - mhw2 >= best_c or dy_b - r1 - mhw2 >= best_c:
+                            continue
+                    for sx0, sy0, vx, vy, inv_l2, stx, sty, r2, sxlo, sylo, sxhi, syhi in psegs2:
+                        dot = tx1 * stx + ty1 * sty
+                        if dot * dot < 0.7225:
+                            continue
+                        if inv_l2 > 0.0:
+                            u = ((x1 - sx0) * vx + (y1 - sy0) * vy) * inv_l2
+                            if u <= 0.0:
+                                dx = x1 - sx0
+                                dy = y1 - sy0
+                            elif u >= 1.0:
+                                dx = x1 - (sx0 + vx)
+                                dy = y1 - (sy0 + vy)
+                            else:
+                                dx = x1 - (sx0 + u * vx)
+                                dy = y1 - (sy0 + u * vy)
+                        else:
+                            dx = x1 - sx0
+                            dy = y1 - sy0
+                        c = sqrt(dx * dx + dy * dy) - (r1 + r2)
+                        if c < best_c:
+                            best_c = c
+                if best_c < 1e8:
+                    clears.append(best_c)
+
+    # Include pass-through gutter parallel runs at matching ~20px spatial density
+    for g_runs in row_gutters:
+        n_g = len(g_runs)
+        if n_g < 2:
+            continue
+        for i in range(n_g):
+            pk1, x1, r1, h1 = g_runs[i]
+            best_c = 1e9
+            for j in range(n_g):
+                if j == i:
+                    continue
+                pk2, x2, r2, _ = g_runs[j]
+                if pk2 == pk1:
+                    continue
+                c = abs(x1 - x2) - (r1 + r2)
+                if c < best_c:
+                    best_c = c
+            if best_c < 1e8:
+                reps = max(2, int(round(h1 / 20.0)))
+                clears.extend([best_c] * reps)
+
+    if clears:
+        clears.sort()
+        nc = len(clears)
+        min_c = clears[0]
+        p10_c = clears[min(nc - 1, int(0.10 * nc))]
+        mean_c = sum(clears) / nc
+        crowded_pct = 100.0 * sum(1 for c in clears if c < target) / nc
+        crowded_10_pct = 100.0 * sum(1 for c in clears if c < 10.0) / nc
+    else:
+        min_c = p10_c = mean_c = 99.9
+        crowded_pct = crowded_10_pct = 0.0
+
+    telem = {
+        "sep_pen": round(sep_pen, 2),
+        "min_clear": round(min_c, 2),
+        "p10_clear": round(p10_c, 2),
+        "mean_clear": round(mean_c, 2),
+        "crowded_pct": round(crowded_pct, 1),
+        "crowded_10_pct": round(crowded_10_pct, 1),
+        "sep_samples": len(clears),
+    }
+    return sep_pen, telem
 
 
 def sw_of(cnt: int, is_f: bool) -> float:
@@ -882,9 +1187,11 @@ def project_row_x(targets: list[float], weights: list[float], widths: list[float
 
 # ----------------------------------------------------------------------------- Optimizer class
 class HierarchyOptimizer:
-    def __init__(self, sub: dict, label: str = ""):
+    def __init__(self, sub: dict, label: str = "",
+                 sep_weight: float | None = None, sep_target: float | None = None):
         self.sub = sub
         self.label = label
+        self.sep_weight, self.sep_target = resolve_sep_params(sep_weight, sep_target)
         self.P = dict(WIDE_MODE)
         self.nodes: dict[str, dict] = {k: dict(v) for k, v in sub["nodes"].items()}
         self.foundations: list[dict] = [dict(f) for f in sub["foundations"]]
@@ -1102,8 +1409,10 @@ class HierarchyOptimizer:
                     outport_shift: dict[str, float] | None = None,
                     spine_params: dict[tuple[str, int, int], tuple] | None = None,
                     trib_params: dict[tuple[str, int, int, int], tuple] | None = None,
+                    gap_h_extra: dict[int, float] | None = None,
                     baseline_mode: bool = False,
                     emit_svg: bool = False,
+                    compute_telemetry: bool = False,
                     samples: int = 10) -> dict:
         """Build complete geometric state, splines, (optional) ribbons, and exact quantitative metrics."""
         P = self.P
@@ -1254,15 +1563,33 @@ class HierarchyOptimizer:
 
                 u_list = sorted(
                     ({"it": it, "x": at(it)} for it in g["used"]),
-                    key=lambda p: (p["it"]["aim"], p["x"], p["it"]["want"], p["it"]["o"]),
+                    key=lambda p: (p["x"], p["it"]["aim"], p["it"]["want"], p["it"]["o"])
+                    if (gutter_pref and any((it_["pk"], t) in gutter_pref for it_ in g["used"]))
+                    else (p["it"]["aim"], p["x"], p["it"]["want"], p["it"]["o"]),
                 )
                 m_u = len(u_list)
                 span_g = max(0.0, g["r"] - g["l"])
                 # Spread parallel trunks comfortably across the widened routing channel
-                eff_pitch = (min(18.0, max(P["pitch"], span_g / (m_u + 0.5))) if m_u > 1 else P["pitch"])
-                if m_u > 1 and (m_u - 1) * eff_pitch > span_g:
-                    eff_pitch = span_g / (m_u - 1)
-                if m_u > 1 and g["inner"]:
+                if m_u > 1:
+                    if not baseline_mode and self.sep_weight > 0.0:
+                        avg_w = sum(sw_of(len(p["it"]["es"]), p["it"]["pk"] in self.by_f) for p in u_list) / m_u
+                        want_pitch = max(18.0, avg_w + self.sep_target)
+                        eff_pitch = min(want_pitch, max(P["pitch"], span_g / max(1.0, m_u - 0.15)))
+                    else:
+                        eff_pitch = min(18.0, max(P["pitch"], span_g / (m_u + 0.5)))
+                    if (m_u - 1) * eff_pitch > span_g:
+                        eff_pitch = span_g / (m_u - 1)
+                else:
+                    eff_pitch = P["pitch"]
+                has_pref = bool(gutter_pref and any((p["it"]["pk"], t) in gutter_pref for p in u_list))
+                if m_u > 1 and has_pref:
+                    # Honor explicit gutter_pref via exact 1D separation projection inside [g["l"], g["r"]]
+                    tgts = [p["x"] for p in u_list]
+                    wts = [2.0 if (p["it"]["pk"], t) in gutter_pref else 1.0 for p in u_list]
+                    xs_proj = project_row_x(tgts, wts, [0.0] * m_u, [eff_pitch] * (m_u - 1), g["l"], g["r"])
+                    for i, u_ in enumerate(u_list):
+                        u_["x"] = xs_proj[i]
+                elif m_u > 1 and g["inner"]:
                     # Center the trunk bundle inside the channel while pulling gently toward mean aim
                     bundle_w = (m_u - 1) * eff_pitch
                     mean_aim = sum(p["x"] for p in u_list) / m_u
@@ -1305,8 +1632,13 @@ class HierarchyOptimizer:
             outs.sort(key=lambda item: (item[0], item[1]))
             cnt = len(outs)
             if cnt:
-                inset = 16.0
-                sp = min(26.0, (box_w[k] - 2.0 * inset) / (cnt - 1)) if cnt > 1 else 0.0
+                if not baseline_mode and self.sep_weight > 0.0:
+                    inset = 12.0
+                    max_sp = min(36.0, max(26.0, 4.0 + self.sep_target * 1.4))
+                else:
+                    inset = 16.0
+                    max_sp = 26.0
+                sp = min(max_sp, (box_w[k] - 2.0 * inset) / (cnt - 1)) if cnt > 1 else 0.0
                 half_span = 0.5 * (cnt - 1) * sp
                 shift = outport_shift.get(k, 0.0) if outport_shift else 0.0
                 max_shift = max(0.0, 0.5 * box_w[k] - inset - half_span)
@@ -1322,7 +1654,7 @@ class HierarchyOptimizer:
                 t = row_of[k]
                 px = cx_pos[k]
                 if inport_x and k in inport_x:
-                    lim = min(14.0, box_w[k] * 0.12)
+                    lim = min(22.0, box_w[k] * 0.20) if (not baseline_mode and self.sep_weight > 0.0) else min(14.0, box_w[k] * 0.12)
                     px = max(cx_pos[k] - lim, min(cx_pos[k] + lim, inport_x[k]))
                 for e in ins:
                     edge_xs[edge_idx[id(e)]][t] = px
@@ -1393,7 +1725,8 @@ class HierarchyOptimizer:
                 nl = gap_tracks[t]
                 is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
                 base_gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
-                gh = base_gh + (32.0 if is_inter else 0.0)
+                extra_gh = max(0.0, min(72.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
+                gh = base_gh + (32.0 if is_inter else 0.0) + extra_gh
                 gap_h.append(gh)
                 y += gh
         H_body = int(math.ceil(y + 24.0))
@@ -1414,7 +1747,11 @@ class HierarchyOptimizer:
         collisions = 0
         trunks_out = []
         edge_paths: dict[int, list[str]] = {}
-        gap_spine_samples: list[list[tuple[str, list[tuple[float, float]]]]] = [[] for _ in range(max(0, tiers - 1))]
+        gap_traces: list[list[tuple[str, tuple]]] = [[] for _ in range(max(0, tiers - 1))]
+        row_gutters: list[list[tuple[str, float, float, float]]] = [[] for _ in range(tiers)]
+        need_sep = (self.sep_weight > 0.0) or compute_telemetry
+        n_sp_pts = 7
+        n_tr_pts = 5
 
         # Paint order: foundations first, then component providers by descending fan-in
         comp_provs = sorted(
@@ -1499,6 +1836,8 @@ class HierarchyOptimizer:
                             collisions += 1
                     seg_len = max(0.0, gap_top - row_top[t])
                     total_len += seg_len
+                    if need_sep and seg_len > 1.0:
+                        row_gutters[t].append((pk, cx, 0.5 * wc, seg_len))
                     if emit_svg:
                         shapes.append(v_ribbon(cx, row_top[t] - 0.3, gap_top + 0.3, wc, wc))
                         hd = f"M{f1(cx)},{f1(row_top[t])} L{f1(cx)},{f1(gap_top)}"
@@ -1536,16 +1875,23 @@ class HierarchyOptimizer:
                     lv_t = seg_info["lv"] if (seg_info and seg_info["lv"] is not None) else 0.5 * (nl_t - 1)
                     u_flex = 0.5 if nl_t <= 1 else 0.5 + (lv_t / (nl_t - 1) - 0.5) * min(0.46, 0.14 * (nl_t - 1))
                 else:
-                    # Local overlap track rank keeps uncrowded curves near u=0.5 (much lower curvature!)
+                    # Local overlap track rank keeps uncrowded curves near u=0.5 while spreading crowded bands
                     nl_loc = seg_info.get("local_nl", 1) if (seg_info and seg_info["lv"] is not None) else 1
                     lv_loc = seg_info.get("local_lv", 0) if (seg_info and seg_info["lv"] is not None) else 0
-                    u_flex = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * min(0.38, 0.11 * (nl_loc - 1))
+                    if self.sep_weight > 0.0:
+                        spread_u = min(0.62, 0.14 * (nl_loc - 1))
+                    else:
+                        spread_u = min(0.38, 0.11 * (nl_loc - 1))
+                    u_flex = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * spread_u
 
                 # Pure vertical drop
                 if len(streams) == 1 and abs(streams[0]["x"] - x_down) <= 0.5:
                     st = streams[0]
                     w0 = sw_of(st["w"], is_f)
-                    total_len += max(0.0, y_bot - st["yTop"])
+                    v_len = max(0.0, y_bot - st["yTop"])
+                    total_len += v_len
+                    if need_sep and v_len > 4.0:
+                        gap_traces[t].append((pk, sample_vert_sep(x_down, st["yTop"], y_bot, 0.5 * w0, 0.5 * w_tot, n_tr_pts)))
                     if emit_svg:
                         shapes.append(v_ribbon(x_down, st["yTop"], y_bot, w0, w_tot))
                         hd = f"M{f1(x_down)},{f1(st['yTop'])} L{f1(x_down)},{f1(y_bot)}"
@@ -1601,13 +1947,11 @@ class HierarchyOptimizer:
                     if s_maxk > max_curv:
                         max_curv = s_maxk
                     collisions += check_cubics_collision(spine, t)
-                    # Record sparse spine samples for inter-provider separation penalty
-                    pts_s = [eval_spline_xy(spine, sv) for sv in (0.20, 0.35, 0.50, 0.65, 0.80)]
-                    gap_spine_samples[t].append((pk, pts_s))
-
                     ramps = []
                     cum = outer["w"]
                     w0 = sw_of(cum, is_f)
+                    if need_sep:
+                        gap_traces[t].append((pk, sample_cubics_sep(spine, 0.5 * w0, 0.5 * w_side_end, s_len, n_sp_pts)))
                     if emit_svg:
                         append_edge_seg(outer["es"], cubics_to_d(spine) + neck_seg(x_target))
 
@@ -1651,6 +1995,8 @@ class HierarchyOptimizer:
                         if t_maxk > max_curv:
                             max_curv = t_maxk
                         collisions += check_cubics_collision(trib_c, t)
+                        if need_sep:
+                            gap_traces[t].append((pk, sample_cubics_sep(trib_c, 0.5 * w_u, 0.5 * w_u, t_len, n_tr_pts)))
 
                         if emit_svg:
                             ramps.append((s_join, 0.5 * (w_next - w_prev)))
@@ -1692,7 +2038,10 @@ class HierarchyOptimizer:
 
                 if mid:
                     y_top_m = min(u["yTop"] for u in mid)
-                    total_len += max(0.0, y_merge - y_top_m)
+                    m_len = max(0.0, y_merge - y_top_m)
+                    total_len += m_len
+                    if need_sep and m_len > 4.0:
+                        gap_traces[t].append((pk, sample_vert_sep(x_down, y_top_m, y_merge, 0.5 * w_m, 0.5 * w_m, n_tr_pts)))
                     if emit_svg:
                         if not left or not right:
                             d_m = 1 if left else -1
@@ -1744,23 +2093,12 @@ class HierarchyOptimizer:
                     "hits": [h for h in hits if h],
                 })
 
-        # Inter-provider spine separation penalty (discourages parallel hugging)
-        sep_pen = 0.0
-        for t in range(max(0, tiers - 1)):
-            slist = gap_spine_samples[t]
-            for i in range(len(slist)):
-                pk1, pts1 = slist[i]
-                for j in range(i + 1, len(slist)):
-                    pk2, pts2 = slist[j]
-                    if pk1 == pk2:
-                        continue
-                    close = 0
-                    for x1, y1 in pts1:
-                        for x2, y2 in pts2:
-                            if abs(x1 - x2) < 12.0 and abs(y1 - y2) < 5.0:
-                                close += 1
-                    if close >= 2:
-                        sep_pen += close * 1.5
+        # Parallelism-weighted edge-to-edge trace-to-trace separation penalty & optional telemetry
+        if need_sep:
+            sep_pen, sep_telem = eval_trace_separation(gap_traces, row_gutters, self.sep_target,
+                                                       compute_telemetry=compute_telemetry)
+        else:
+            sep_pen, sep_telem = 0.0, None
 
         edges_out = []
         if emit_svg:
@@ -1787,7 +2125,20 @@ class HierarchyOptimizer:
                 })
 
         sharpness = total_bend + KMAX_WEIGHT * max_curv
-        objective = total_len + W_SHARP * sharpness + W_CROSS * total_crossings + W_SEP * sep_pen + 1e6 * collisions
+        objective = total_len + W_SHARP * sharpness + W_CROSS * total_crossings + self.sep_weight * sep_pen + 1e6 * collisions
+
+        metrics_dict = {
+            "length": round(total_len, 1),
+            "bending_energy": round(total_bend, 4),
+            "max_curvature": round(max_curv, 4),
+            "sharpness": round(sharpness, 4),
+            "crossings": int(total_crossings),
+            "collisions": int(collisions),
+            "sep_pen": round(sep_pen, 2),
+            "objective": round(objective, 1),
+        }
+        if sep_telem is not None:
+            metrics_dict.update(sep_telem)
 
         return {
             "rows": [list(r) for r in rows],
@@ -1806,15 +2157,7 @@ class HierarchyOptimizer:
             "H": H_body,
             "trunks": trunks_out,
             "edges": edges_out,
-            "metrics": {
-                "length": round(total_len, 1),
-                "bending_energy": round(total_bend, 4),
-                "max_curvature": round(max_curv, 4),
-                "sharpness": round(sharpness, 4),
-                "crossings": int(total_crossings),
-                "collisions": int(collisions),
-                "objective": round(objective, 1),
-            },
+            "metrics": metrics_dict,
         }
 
     # ------------------------------------------------------------------------- Fast topological proxy for discrete search
@@ -1988,11 +2331,12 @@ class HierarchyOptimizer:
         # Demand-weighted floor per inner routing channel
         floors: list[float] = []
         weights_g: list[float] = []
+        trunk_step = max(14.0, min(28.0, 4.0 + self.sep_target)) if self.sep_weight > 0.0 else 14.0
         for i in range(n - 1):
             kp = gap_pass.get((t, i + 1), 0)
-            base_g = (32.0 + max(0, kp - 1) * 14.0 + 6.0) if kp else 28.0
+            base_g = (32.0 + max(0, kp - 1) * trunk_step + 6.0) if kp else 28.0
             floors.append(base_g)
-            weights_g.append(1.0 + 1.15 * kp)
+            weights_g.append(1.0 + (1.45 if self.sep_weight > 0.0 else 1.15) * kp)
 
         # Actively turn freed horizontal slack into wider inner routing channels (rather than outer margins)
         spread_frac = 0.76 if n >= 5 else (0.64 if n == 4 else (0.48 if n == 3 else 0.28))
@@ -2004,7 +2348,7 @@ class HierarchyOptimizer:
             min_gaps = []
             for i, fl in enumerate(floors):
                 kp = gap_pass.get((t, i + 1), 0)
-                cap_g = 152.0 if kp else 112.0
+                cap_g = (190.0 if (kp >= 2 and self.sep_weight > 0.0) else 152.0) if kp else 112.0
                 min_gaps.append(min(cap_g, fl + extra * (weights_g[i] / tot_wg)))
         else:
             min_gaps = list(floors)
@@ -2076,12 +2420,12 @@ class HierarchyOptimizer:
         # Choose baseline foundation slab order matching app.js placeSlabs
         base_f = list(self.F_order)
         if len(base_f) == 2:
-            s0 = self.build_state(self.R, base_f, baseline_mode=True)
-            s1 = self.build_state(self.R, list(reversed(base_f)), baseline_mode=True)
+            s0 = self.build_state(self.R, base_f, baseline_mode=True, compute_telemetry=True)
+            s1 = self.build_state(self.R, list(reversed(base_f)), baseline_mode=True, compute_telemetry=True)
             baseline = s0 if s0["metrics"]["objective"] <= s1["metrics"]["objective"] else s1
             base_f = baseline["fOrder"]
         else:
-            baseline = self.build_state(self.R, base_f, baseline_mode=True)
+            baseline = self.build_state(self.R, base_f, baseline_mode=True, compute_telemetry=True)
 
         initial_order = [list(r) for r in baseline["rows"]]
         initial_metrics = dict(baseline["metrics"])
@@ -2095,6 +2439,7 @@ class HierarchyOptimizer:
         outport_shift: dict[str, float] = {}
         spine_params: dict[tuple[str, int, int], tuple] = {}
         trib_params: dict[tuple[str, int, int, int], tuple] = {}
+        gap_h_extra: dict[int, float] = {}
 
         best_cfg = ([list(r) for r in cur_rows], list(cur_f)), {}
         best_state = self.build_state(cur_rows, cur_f)
@@ -2319,7 +2664,7 @@ class HierarchyOptimizer:
         else:
             box_x = dict(best_state["xPos"])
 
-        def cur_row_channel_floors() -> tuple[dict[tuple[int, int], float], dict[int, tuple[float, float]]]:
+        def cur_row_channel_floors(relax_empty: bool = False) -> tuple[dict[tuple[int, int], float], dict[int, tuple[float, float]]]:
             gp: dict[tuple[int, int], int] = {}
             for rt in range(1, len(cur_rows)):
                 for gi, g in enumerate(best_state["PG"].get(rt, [])):
@@ -2330,12 +2675,17 @@ class HierarchyOptimizer:
                 _, mgs, lp, rp = self._row_channel_spec(r_row, rt, best_state["boxW"], gp)
                 pads_m[rt] = (lp, rp)
                 for gi, mg in enumerate(mgs):
-                    floors_m[(rt, gi)] = mg
+                    kp = gp.get((rt, gi + 1), 0)
+                    if relax_empty and self.sep_weight > 0.0:
+                        # Allow boxes to slide into uncrowded gaps to widen busy channels
+                        floors_m[(rt, gi)] = min(mg, 22.0) if kp == 0 else min(mg, 26.0 + max(0, kp - 1) * 12.0)
+                    else:
+                        floors_m[(rt, gi)] = mg
             return floors_m, pads_m
 
         # Direct coordinate descent on individual box X positions while preserving demand-aware routing channels
         for step in (24.0, 9.0):
-            ch_floors, ch_pads = cur_row_channel_floors()
+            ch_floors, ch_pads = cur_row_channel_floors(relax_empty=True)
             for t, row in enumerate(cur_rows):
                 lp_t, rp_t = ch_pads[t]
                 for idx_i, k in enumerate(row):
@@ -2379,12 +2729,16 @@ class HierarchyOptimizer:
                 # Try direct user-weighted barycenter + coarse/fine steps
                 aim_xs = [best_state["edgeXs"][e["idx"]].get(tb - 1, best_state["cxPos"][e["a"]]) for e in es]
                 bary = sum(aim_xs) / len(aim_xs)
-                probes_p = [bary, cur_px - 45.0, cur_px + 45.0, cur_px - 18.0, cur_px + 18.0]
+                probes_p = ([bary, cur_px - 50.0, cur_px + 50.0, cur_px - 20.0, cur_px + 20.0]
+                            if self.sep_weight > 0.0
+                            else [bary, cur_px - 45.0, cur_px + 45.0, cur_px - 18.0, cur_px + 18.0])
             else:
-                lim = min(14.0, best_state["boxW"][pk] * 0.12)
+                lim = min(22.0, best_state["boxW"][pk] * 0.20) if self.sep_weight > 0.0 else min(14.0, best_state["boxW"][pk] * 0.12)
                 lo_p = best_state["cxPos"][pk] - lim
                 hi_p = best_state["cxPos"][pk] + lim
-                probes_p = [cur_px - 9.0, cur_px + 9.0]
+                probes_p = ([cur_px - 18.0, cur_px + 18.0, cur_px - 9.0, cur_px + 9.0]
+                            if self.sep_weight > 0.0
+                            else [cur_px - 9.0, cur_px + 9.0])
             accepted_any = False
             for px in probes_p:
                 nx = round(max(lo_p, min(hi_p, px)), 1)
@@ -2403,28 +2757,30 @@ class HierarchyOptimizer:
                 else:
                     inport_x.pop(pk, None)
 
-        # Optimize out-port cluster horizontal shift on boxes with <= 3 outgoing edges
+        # Optimize out-port cluster horizontal shift on boxes with <= 4 outgoing edges
+        max_out_k = 4 if self.sep_weight > 0.0 else 3
+        out_deltas = (-16.0, 16.0) if self.sep_weight > 0.0 else (-14.0, 14.0)
         for k in self.nodes:
             outs = self.by_user.get(k, [])
-            if not outs or len(outs) > 3:
+            if not outs or len(outs) > max_out_k:
                 continue
             cur_s = 0.0
-            for delta in (-14.0, 14.0):
+            for delta in out_deltas:
                 ns = round(cur_s + delta, 1)
                 outport_shift[k] = ns
                 st_c = self.build_state(cur_rows, cur_f, box_x=box_x,
                                         inport_x=inport_x, outport_shift=outport_shift)
                 if accept(st_c):
                     cur_s = ns
-                    break
+                    continue
                 if cur_s == 0.0:
                     outport_shift.pop(k, None)
                 else:
                     outport_shift[k] = cur_s
         history.append({"iter": 5, "stage": "port placement", **best_state["metrics"]})
 
-        # ---- Iteration 6: Multi-tier gutter selection & continuous gutter X optimization ----
-        # Test only alternate nearest gaps + local shifts, keeping overrides only on strict improvement
+        # ---- Iteration 6: Multi-tier gutter selection, continuous gutter X & adaptive gap height ----
+        # Test alternate nearest gaps + local shifts, keeping overrides only on strict improvement
         row_of = best_state["rowOf"]
         for pk, es in self.by_prov.items():
             ta = min(row_of[e["a"]] for e in es)
@@ -2435,18 +2791,22 @@ class HierarchyOptimizer:
                     continue
                 cur_gx = best_state["edgeXs"][active[0]["idx"]][t]
                 gaps = best_state["PG"].get(t, [])
-                # Test the 2 nearest alternate gaps + small ±14px local shifts
+                # Test the 2 nearest alternate gaps + local shifts
                 gap_centers = sorted(
                     (0.5 * (g["l"] + g["r"]) for g in gaps if g["r"] >= g["l"] + 2.0),
                     key=lambda cx_: abs(cx_ - cur_gx),
                 )
                 probes = [c for c in gap_centers if abs(c - cur_gx) > 12.0][:2]
-                probes += [cur_gx - 14.0, cur_gx + 14.0]
+                if self.sep_weight > 0.0:
+                    probes += [cur_gx - 22.0, cur_gx + 22.0, cur_gx - 10.0, cur_gx + 10.0]
+                else:
+                    probes += [cur_gx - 14.0, cur_gx + 14.0]
                 accepted_g = False
                 for px in probes:
                     gutter_pref[(pk, t)] = round(px, 1)
                     st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
-                                            inport_x=inport_x, outport_shift=outport_shift)
+                                            inport_x=inport_x, outport_shift=outport_shift,
+                                            gap_h_extra=gap_h_extra)
                     if accept(st_c):
                         cur_gx = gutter_pref[(pk, t)]
                         accepted_g = True
@@ -2454,16 +2814,33 @@ class HierarchyOptimizer:
                         gutter_pref[(pk, t)] = cur_gx
                     else:
                         gutter_pref.pop((pk, t), None)
-        history.append({"iter": 6, "stage": "gutter routing", **best_state["metrics"]})
 
-        # ---- Iteration 7: Direct Cubic-Bézier Spine & Tributary Merge-Junction Optimization ----
-        # Locally optimize each spine's (u, a1, a2, b1, b2, slope_f, one_cubic) AND each tributary's (sJoin, d1, d2)
+        # Adapt inter-tier / intra-tier gap heights directly under J when trace separation is active
+        if self.sep_weight > 0.0:
+            n_gaps = len(best_state["gapH"])
+            for t_g in range(n_gaps):
+                best_ex = gap_h_extra.get(t_g, 0.0)
+                for cand_ex in (12.0, 24.0, 38.0, 54.0, 72.0):
+                    gap_h_extra[t_g] = cand_ex
+                    st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
+                                            inport_x=inport_x, outport_shift=outport_shift,
+                                            gap_h_extra=gap_h_extra)
+                    if accept(st_c):
+                        best_ex = cand_ex
+                if best_ex > 0.0:
+                    gap_h_extra[t_g] = best_ex
+                else:
+                    gap_h_extra.pop(t_g, None)
+        history.append({"iter": 6, "stage": "gutter & gap routing", **best_state["metrics"]})
+
+        # ---- Iteration 7: Direct Neighbor-Aware Cubic-Bézier Spine & Tributary Merge-Junction Optimization ----
         cand_sp = dict(spine_params)
         cand_tr = dict(trib_params)
         self._optimize_local_splines(best_state, cand_sp, cand_tr)
         st_sp = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                  inport_x=inport_x, outport_shift=outport_shift,
-                                 spine_params=cand_sp, trib_params=cand_tr)
+                                 spine_params=cand_sp, trib_params=cand_tr,
+                                 gap_h_extra=gap_h_extra)
         if accept(st_sp):
             spine_params = cand_sp
             trib_params = cand_tr
@@ -2480,14 +2857,15 @@ class HierarchyOptimizer:
                         tr_g[k_t] = v_t
                 st_g = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                         inport_x=inport_x, outport_shift=outport_shift,
-                                        spine_params=sp_g, trib_params=tr_g)
+                                        spine_params=sp_g, trib_params=tr_g,
+                                        gap_h_extra=gap_h_extra)
                 if accept(st_g):
                     spine_params = sp_g
                     trib_params = tr_g
         history.append({"iter": 7, "stage": "spline & junction refinement", **best_state["metrics"]})
 
-        # ---- Iteration 8: Final coupled box + spline co-adaptation ----
-        ch_floors8, ch_pads8 = cur_row_channel_floors()
+        # ---- Iteration 8: Final coupled box + gap + spline co-adaptation ----
+        ch_floors8, ch_pads8 = cur_row_channel_floors(relax_empty=True)
         for t, row in enumerate(cur_rows):
             lp_t, rp_t = ch_pads8[t]
             for idx_i, k in enumerate(row):
@@ -2511,32 +2889,36 @@ class HierarchyOptimizer:
                     box_x[k] = nx
                     st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                             inport_x=inport_x, outport_shift=outport_shift,
-                                            spine_params=spine_params, trib_params=trib_params)
+                                            spine_params=spine_params, trib_params=trib_params,
+                                            gap_h_extra=gap_h_extra)
                     if accept(st_c):
                         orig = nx
                         break
                     box_x[k] = orig
-        # Final local spline polish after box micro-nudges
+        # Final local spline polish after box micro-nudges (1 pass is enough after Iter 7)
         cand_sp2 = dict(spine_params)
         cand_tr2 = dict(trib_params)
-        self._optimize_local_splines(best_state, cand_sp2, cand_tr2)
+        self._optimize_local_splines(best_state, cand_sp2, cand_tr2, n_passes=1)
         st_fin = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                   inport_x=inport_x, outport_shift=outport_shift,
-                                  spine_params=cand_sp2, trib_params=cand_tr2)
+                                  spine_params=cand_sp2, trib_params=cand_tr2,
+                                  gap_h_extra=gap_h_extra)
         if accept(st_fin):
             spine_params = cand_sp2
             trib_params = cand_tr2
         history.append({"iter": 8, "stage": "coupled final polish", **best_state["metrics"]})
 
-        # Final SVG emission using the EXACT same quadrature & track solver as optimization (zero drift!)
+        # Final SVG emission + exact separation telemetry (zero drift!)
         final_state = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                        inport_x=inport_x, outport_shift=outport_shift,
                                        spine_params=spine_params, trib_params=trib_params,
-                                       emit_svg=True)
+                                       gap_h_extra=gap_h_extra,
+                                       emit_svg=True, compute_telemetry=True)
         if final_state["metrics"]["collisions"] > 0:
             final_state = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                            inport_x=inport_x, outport_shift=outport_shift,
-                                           emit_svg=True)
+                                           gap_h_extra=gap_h_extra,
+                                           emit_svg=True, compute_telemetry=True)
         best_state = final_state
         history[-1] = {"iter": 8, "stage": "coupled final polish", **best_state["metrics"]}
 
@@ -2578,6 +2960,8 @@ class HierarchyOptimizer:
 
         telemetry = {
             "label": self.label,
+            "sep_weight": self.sep_weight,
+            "sep_target": self.sep_target,
             "iters": len(history) - 1,
             "elapsed_ms": elapsed_ms,
             "initial_length": initial_metrics["length"],
@@ -2592,6 +2976,17 @@ class HierarchyOptimizer:
             "sharpness_delta_pct": round(100.0 * (final_m["sharpness"] - initial_metrics["sharpness"]) / max(1e-6, initial_metrics["sharpness"]), 2),
             "initial_crossings": initial_metrics["crossings"],
             "final_crossings": final_m["crossings"],
+            "initial_sep_pen": initial_metrics.get("sep_pen", 0.0),
+            "final_sep_pen": final_m.get("sep_pen", 0.0),
+            "initial_min_clear": initial_metrics.get("min_clear", 99.9),
+            "final_min_clear": final_m.get("min_clear", 99.9),
+            "initial_p10_clear": initial_metrics.get("p10_clear", 99.9),
+            "final_p10_clear": final_m.get("p10_clear", 99.9),
+            "initial_mean_clear": initial_metrics.get("mean_clear", 99.9),
+            "final_mean_clear": final_m.get("mean_clear", 99.9),
+            "initial_crowded_pct": initial_metrics.get("crowded_pct", 0.0),
+            "final_crowded_pct": final_m.get("crowded_pct", 0.0),
+            "final_crowded_10_pct": final_m.get("crowded_10_pct", 0.0),
             "collisions": final_m["collisions"],
             "initial_order": initial_order,
             "final_order": [list(r) for r in best_state["rows"]],
@@ -2618,13 +3013,17 @@ class HierarchyOptimizer:
             "metrics": telemetry,
         }
 
-    def _optimize_local_splines(self, state: dict, spine_params: dict, trib_params: dict):
+    def _optimize_local_splines(self, state: dict, spine_params: dict, trib_params: dict,
+                                n_passes: int | None = None):
         """Directly optimize every spine's Bézier handles & every tributary's merge-junction (sJoin, d1, d2)
-        minimizing L + W_SHARP * (B + 15*K_max) with strict y'>0 and 0 box collisions."""
+        minimizing L + W_SHARP * (B + 15*K_max) + sep_weight * local_sep_pen with strict y'>0 and 0 box collisions.
+        Uses 2 Gauss-Seidel passes per gap when sep_weight > 0 so neighboring traces mutually separate."""
         P = self.P
         rows = state["rows"]
         RL = len(rows) - 1
         FL = RL + 1
+        tiers = RL + 1 + (1 if state["fOrder"] else 0)
+        n_gaps = max(0, tiers - 1)
         row_of = state["rowOf"]
         node_h = state["nodeH"]
         row_top = state["rowTop"]
@@ -2632,6 +3031,8 @@ class HierarchyOptimizer:
         edge_idx = {id(e): i for i, e in enumerate(self.all_edges)}
         x_pos = state["xPos"]
         box_w = state["boxW"]
+        sep_w = self.sep_weight
+        sep_t = self.sep_target
 
         all_boxes = []
         for t, row in enumerate(rows):
@@ -2644,7 +3045,7 @@ class HierarchyOptimizer:
         def row_h_fn(t: int) -> float:
             return node_h[t] + (8.0 if any(self.nodes[k]["group"] for k in rows[t]) else 0.0)
 
-        boxes_by_gap = [[b for b in all_boxes if b[1] in (tg, tg + 1)] for tg in range(max(0, FL))]
+        boxes_by_gap = [[b for b in all_boxes if b[1] in (tg, tg + 1)] for tg in range(n_gaps)]
 
         def collides(cubics, t_gap: int) -> bool:
             near_boxes = boxes_by_gap[t_gap]
@@ -2676,6 +3077,10 @@ class HierarchyOptimizer:
                             return True
             return False
 
+        # Collect per-gap tasks & initial neighbor geometry for neighbor-aware separation optimization
+        gap_tasks: list[list[dict]] = [[] for _ in range(n_gaps)]
+        gap_geom: list[dict[tuple, tuple]] = [{} for _ in range(n_gaps)]
+
         for pk, es in self.by_prov.items():
             is_f = pk in self.by_f
             t_min = min(row_of[e["a"]] for e in es)
@@ -2706,25 +3111,39 @@ class HierarchyOptimizer:
                     else:
                         streams.append(dict(u_item))
                 x_down = edge_xs[edge_idx[id((cont or fresh)[0])]][t + 1]
-                if len(streams) == 1 and abs(streams[0]["x"] - x_down) <= 0.5:
-                    continue
-
                 total_w = len(cont) + len(fresh)
                 w_tot = sw_of(total_w, is_f)
                 is_final = (t + 1 == tb)
                 y_bot = (tip_y - ah_h + notch + 0.6) if is_final else (row_top[t + 1] + 0.4)
+
+                # Record static vertical drops so neighboring curves actively dodge them
+                if len(streams) == 1 and abs(streams[0]["x"] - x_down) <= 0.5:
+                    if sep_w > 0.0:
+                        st0 = streams[0]
+                        w0_v = sw_of(st0["w"], is_f)
+                        if y_bot - st0["yTop"] > 4.0:
+                            gap_geom[t][(pk, "vdrop")] = sample_vert_sep(x_down, st0["yTop"], y_bot, 0.5 * w0_v, 0.5 * w_tot, 5)
+                    continue
+
                 neck = min(7.5, max(3.5, (y_bot - gap_top) * 0.14)) if is_final else (3.5 if len(streams) > 1 else 0.0)
                 y_merge = y_bot - neck
 
                 seg_info = next((q for q in state["gapSegs"][t] if q["key"] == f"p:{pk}"), None)
                 nl_loc = seg_info.get("local_nl", 1) if (seg_info and seg_info["lv"] is not None) else 1
                 lv_loc = seg_info.get("local_lv", 0) if (seg_info and seg_info["lv"] is not None) else 0
-                u_base = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * min(0.38, 0.11 * (nl_loc - 1))
+                spread_u = min(0.62, 0.14 * (nl_loc - 1)) if sep_w > 0.0 else min(0.38, 0.11 * (nl_loc - 1))
+                u_base = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * spread_u
 
                 left = sorted((u for u in streams if u["x"] < x_down - 0.5), key=lambda u: u["x"])
                 right = sorted((u for u in streams if u["x"] > x_down + 0.5), key=lambda u: -u["x"])
                 mid = [u for u in streams if abs(u["x"] - x_down) <= 0.5]
                 multi_side = (bool(left) and bool(right)) or bool(mid)
+
+                if mid and sep_w > 0.0:
+                    y_top_m = min(u["yTop"] for u in mid)
+                    w_m = sw_of(sum(u["w"] for u in mid), is_f)
+                    if y_merge - y_top_m > 4.0:
+                        gap_geom[t][(pk, "mid")] = sample_vert_sep(x_down, y_top_m, y_merge, 0.5 * w_m, 0.5 * w_m, 5)
 
                 for side, d in ((left, 1), (right, -1)):
                     if not side:
@@ -2733,117 +3152,266 @@ class HierarchyOptimizer:
                     w_side_end = sw_of(side_cnt, is_f)
                     x_target = (x_down - d * max(0.0, 0.5 * (w_tot - w_side_end))) if multi_side else x_down
                     outer = side[0]
+                    w0_s = sw_of(outer["w"], is_f)
                     adx = abs(x_target - outer["x"])
 
-                    # Optimize spine parameters
-                    u_cands = [u_base] if nl_loc > 1 else [0.46, 0.50, 0.54]
+                    # Seed initial geometry in gap_geom[t] before Gauss-Seidel passes
+                    if sep_w > 0.0:
+                        sp_key = (pk, t, d)
+                        if sp_key in spine_params:
+                            u_p, a1, a2, b1, b2, sf, one_c = spine_params[sp_key]
+                            sp0 = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top, u_p, a1, a2, b1, b2, sf, one_c)
+                        elif adx < 55.0:
+                            sp0 = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                   u_base, 0.56, 0.52 if multi_side else 0.56, 0.5, 0.5, 0.35, one_cubic=True)
+                        else:
+                            sp0 = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                   u_base, 0.84, 0.72 if multi_side else 0.84,
+                                                   0.68 if adx > 160 else 0.55, 0.68 if adx > 160 else 0.55,
+                                                   0.32, one_cubic=False)
+                        ln0, *_ = cubic_curve_metrics(sp0, samples=6)
+                        gap_geom[t][(pk, "sp", d)] = sample_cubics_sep(sp0, 0.5 * w0_s, 0.5 * w_side_end, ln0, 5)
+
+                        for idx_u in range(1, len(side)):
+                            u_st = side[idx_u]
+                            w_u = sw_of(u_st["w"], is_f)
+                            rem = (x_target - u_st["x"]) * d
+                            tk = (pk, t, d, idx_u)
+                            if tk in trib_params:
+                                sj0, d1_0, d2_0 = trib_params[tk]
+                            else:
+                                sj0 = 1.0
+                                if rem > 22.0:
+                                    x_aim = u_st["x"] + d * min(rem * 0.48, max(20.0, rem * 0.30))
+                                    min_drop = min(18.0, (y_merge - u_st["yTop"]) * 0.42)
+                                    sj0 = find_spine_join(sp0, x_aim, u_st["yTop"] + min_drop, d)
+                                d1_0, d2_0 = 0.55, 0.45
+                            if sj0 >= 0.98:
+                                tc0 = make_spine_param(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
+                                                       min(0.68, u_base + 0.06), 0.58, 0.52, 0.55, 0.55, 0.35,
+                                                       one_cubic=(abs(x_target - u_st["x"]) < 65.0))
+                            else:
+                                jx, jy, jdx, jdy, *_ = eval_spline(sp0, sj0)
+                                jln = math.hypot(jdx, jdy) or 1.0
+                                tc0 = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, jdx / jln, jdy / jln, gap_top, d1_0, d2_0)]
+                            tln0, *_ = cubic_curve_metrics(tc0, samples=6)
+                            gap_geom[t][(pk, "tr", d, idx_u)] = sample_cubics_sep(tc0, 0.5 * w_u, 0.5 * w_u, tln0, 4)
+
+                    gap_tasks[t].append({
+                        "pk": pk, "is_f": is_f, "d": d, "side": side, "outer": outer,
+                        "w0_s": w0_s, "w_side_end": w_side_end, "x_target": x_target,
+                        "adx": adx, "gap_top": gap_top, "y_merge": y_merge,
+                        "nl_loc": nl_loc, "u_base": u_base, "multi_side": multi_side,
+                    })
+
+        if n_passes is None:
+            n_passes = 2 if sep_w > 0.0 else 1
+        for t in range(n_gaps):
+            tasks_t = gap_tasks[t]
+            if not tasks_t:
+                continue
+            geom_t = gap_geom[t]
+            for _pass in range(n_passes):
+                for tk_info in tasks_t:
+                    pk = tk_info["pk"]
+                    is_f = tk_info["is_f"]
+                    d = tk_info["d"]
+                    side = tk_info["side"]
+                    outer = tk_info["outer"]
+                    w0_s = tk_info["w0_s"]
+                    w_side_end = tk_info["w_side_end"]
+                    x_target = tk_info["x_target"]
+                    adx = tk_info["adx"]
+                    gap_top = tk_info["gap_top"]
+                    y_merge = tk_info["y_merge"]
+                    nl_loc = tk_info["nl_loc"]
+                    u_base = tk_info["u_base"]
+                    multi_side = tk_info["multi_side"]
+
+                    all_others = [g for k_g, g in geom_t.items() if k_g[0] != pk] if sep_w > 0.0 else []
+                    # Pre-filter neighbors by horizontal envelope of this spine (+ margin)
+                    sp_xlo = min(outer["x"], x_target) - sep_t - 10.0
+                    sp_xhi = max(outer["x"], x_target) + sep_t + 10.0
+                    others = [o for o in all_others if o[2] >= sp_xlo and o[0] <= sp_xhi] if all_others else []
+                    hw0_sp, hw1_sp = 0.5 * w0_s, 0.5 * w_side_end
+
+                    def eval_cand(c, mdy_min: float, hw0_: float, hw1_: float, n_p: int, nb_list=others):
+                        ln, bn, mk, mdy = cubic_curve_metrics(c, samples=7)
+                        if mdy <= mdy_min or collides(c, t):
+                            return None, None
+                        sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
+                        # Soft kink barrier so aggressive separation weights never create sharp bends
+                        if sep_w > 0.0 and mk > 0.14:
+                            ex_k = mk - 0.14
+                            sc += 18000.0 * ex_k * (1.0 + 10.0 * ex_k)
+                        seg_c = None
+                        if nb_list:
+                            seg_c = sample_cubics_sep(c, hw0_, hw1_, ln, n_p)
+                            lsep = 0.0
+                            for o_seg in nb_list:
+                                lsep += pair_seg_sep_pen(seg_c, o_seg, sep_t)
+                            sc += sep_w * lsep
+                        return sc, seg_c
+
                     best_sp = None
                     best_sc = 1e18
                     best_cubics = None
+                    best_seg = None
 
                     # Candidate 1-cubic curves (smooth & short for short-to-medium runs)
-                    if adx < (180.0 if nl_loc <= 1 else 120.0):
-                        for a1 in (0.46, 0.56, 0.66, 0.76):
-                            for a2 in (0.46, 0.56, 0.66, 0.76):
+                    if adx < (180.0 if nl_loc <= 1 else 130.0):
+                        for a1 in (0.46, 0.58, 0.72):
+                            for a2 in (0.46, 0.58, 0.72):
                                 c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
                                                      u_base, a1, a2, 0.5, 0.5, 0.35, one_cubic=True)
-                                ln, bn, mk, mdy = cubic_curve_metrics(c, samples=10)
-                                if mdy <= 0.8 or collides(c, t):
-                                    continue
-                                sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                                if sc < best_sc:
+                                sc, seg_c = eval_cand(c, 0.8, hw0_sp, hw1_sp, 5)
+                                if sc is not None and sc < best_sc:
                                     best_sc = sc
                                     best_sp = (u_base, a1, a2, 0.5, 0.5, 0.35, True)
                                     best_cubics = c
+                                    best_seg = seg_c
 
-                    # Candidate 2-cubic curves (much smoother for wider horizontal sweeps)
+                    # Candidate 2-cubic curves
                     if adx >= 28.0:
-                        for u_p in u_cands:
-                            for a1 in (0.72, 0.84, 0.92):
-                                a2 = a1 * (0.85 if multi_side else 1.0)
-                                for b1 in (0.48, 0.62, 0.76, 0.86):
-                                    for sf in (0.18, 0.28, 0.42, 0.58):
+                        if sep_w > 0.0:
+                            # Stage 1: fast broad vertical inflection u search to actively separate parallel tracks
+                            u_set = {round(max(0.16, min(0.84, u_base + du)), 3)
+                                     for du in (-0.30, -0.18, -0.09, 0.0, 0.09, 0.18, 0.30)}
+                            cur_sp_p = spine_params.get((pk, t, d))
+                            if cur_sp_p is not None:
+                                u_set.add(cur_sp_p[0])
+                            u_best_2c = u_base
+                            best_2c_sc = 1e18
+                            for u_p in sorted(u_set):
+                                for a1 in (0.76, 0.88):
+                                    a2 = a1 * (0.85 if multi_side else 1.0)
+                                    for b1 in (0.58, 0.78):
                                         c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                             u_p, a1, a2, b1, b1, sf, one_cubic=False)
-                                        ln, bn, mk, mdy = cubic_curve_metrics(c, samples=10)
-                                        if mdy <= 1.2 or collides(c, t):
-                                            continue
-                                        sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                                        if sc < best_sc:
-                                            best_sc = sc
-                                            best_sp = (u_p, a1, a2, b1, b1, sf, False)
-                                            best_cubics = c
+                                                             u_p, a1, a2, b1, b1, 0.30, one_cubic=False)
+                                        sc, seg_c = eval_cand(c, 1.2, hw0_sp, hw1_sp, 5)
+                                        if sc is not None:
+                                            if sc < best_2c_sc:
+                                                best_2c_sc = sc
+                                                u_best_2c = u_p
+                                            if sc < best_sc:
+                                                best_sc = sc
+                                                best_sp = (u_p, a1, a2, b1, b1, 0.30, False)
+                                                best_cubics = c
+                                                best_seg = seg_c
+                            # Stage 2: focused fine polish around u_best_2c including asymmetric handles
+                            u_fine = sorted({round(max(0.16, min(0.84, u_best_2c + du)), 3) for du in (-0.04, 0.0, 0.04)})
+                            a_pairs = [
+                                (0.80, 0.80 * (0.85 if multi_side else 1.0)),
+                                (0.64, 0.88),
+                                (0.88, 0.64),
+                            ]
+                            for u_p in u_fine:
+                                for a1, a2 in a_pairs:
+                                    for b1 in (0.56, 0.78):
+                                        for sf in (0.22, 0.40):
+                                            c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                                 u_p, a1, a2, b1, b1, sf, one_cubic=False)
+                                            sc, seg_c = eval_cand(c, 1.2, hw0_sp, hw1_sp, 5)
+                                            if sc is not None and sc < best_sc:
+                                                best_sc = sc
+                                                best_sp = (u_p, a1, a2, b1, b1, sf, False)
+                                                best_cubics = c
+                                                best_seg = seg_c
+                        else:
+                            u_cands = [u_base] if nl_loc > 1 else [0.46, 0.50, 0.54]
+                            for u_p in u_cands:
+                                for a1 in (0.72, 0.84, 0.92):
+                                    a2 = a1 * (0.85 if multi_side else 1.0)
+                                    for b1 in (0.48, 0.62, 0.76, 0.86):
+                                        for sf in (0.18, 0.28, 0.42, 0.58):
+                                            c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                                 u_p, a1, a2, b1, b1, sf, one_cubic=False)
+                                            sc, seg_c = eval_cand(c, 1.2, hw0_sp, hw1_sp, 5)
+                                            if sc is not None and sc < best_sc:
+                                                best_sc = sc
+                                                best_sp = (u_p, a1, a2, b1, b1, sf, False)
+                                                best_cubics = c
+                                                best_seg = seg_c
 
                     if best_sp is not None:
                         spine_params[(pk, t, d)] = best_sp
+                        if sep_w > 0.0 and best_seg is not None:
+                            geom_t[(pk, "sp", d)] = best_seg
                     else:
                         best_cubics = make_spine_baseline(outer["x"], outer["yTop"], x_target, y_merge, u_base, gap_top, multi_side)
 
-                    # Optimize each tributary's (sJoin, d1_f, d2_f) along best_cubics
+                    # Optimize each tributary's (sJoin, d1_f, d2_f) along best_cubics (neighbor-aware!)
                     for idx_u in range(1, len(side)):
                         u_st = side[idx_u]
+                        w_u = sw_of(u_st["w"], is_f)
+                        hw_u = 0.5 * w_u
                         rem = (x_target - u_st["x"]) * d
                         if rem <= 22.0:
                             trib_params[(pk, t, d, idx_u)] = (1.0, 0.55, 0.45)
                             continue
-                        # Find valid sJoin range where spine has passed u_st.x + 12 in direction d and y >= gapTop + 5
                         s_min = find_spine_join(best_cubics, u_st["x"] + d * 12.0, max(gap_top + 5.0, u_st["yTop"] + 10.0), d)
                         s_max = min(0.96, max(s_min + 0.02, find_spine_join(best_cubics, x_target - d * 6.0, gap_top + 5.0, d)))
-                        s_grid = [s_min + (s_max - s_min) * (k_g / 7.0) for k_g in range(8)] + [1.0]
+                        s_grid = [s_min + (s_max - s_min) * (k_g / 5.0) for k_g in range(6)] + [1.0]
+                        tr_xlo = min(u_st["x"], x_target) - sep_t - 10.0
+                        tr_xhi = max(u_st["x"], x_target) + sep_t + 10.0
+                        tr_others = [o for o in others if o[2] >= tr_xlo and o[0] <= tr_xhi] if others else []
                         best_tr = None
                         best_tsc = 1e18
+                        best_tseg = None
                         for sj in s_grid:
                             if sj >= 0.98:
                                 adx_u = abs(x_target - u_st["x"])
                                 tc = make_spine_param(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
                                                       min(0.68, u_base + 0.06), 0.58, 0.52, 0.55, 0.55, 0.35,
                                                       one_cubic=(adx_u < 65.0))
-                                ln, bn, mk, mdy = cubic_curve_metrics(tc, samples=10)
-                                if mdy <= 0.8 or collides(tc, t):
-                                    continue
-                                sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                                if sc < best_tsc:
+                                sc, seg_t = eval_cand(tc, 0.8, hw_u, hw_u, 4, tr_others)
+                                if sc is not None and sc < best_tsc:
                                     best_tsc = sc
                                     best_tr = (1.0, 0.55, 0.45)
+                                    best_tseg = seg_t
                                 continue
                             jx, jy, jdx, jdy, *_ = eval_spline(best_cubics, sj)
                             if (jx - u_st["x"]) * d < 8.0 or jy - u_st["yTop"] < 8.0:
                                 continue
                             jln = math.hypot(jdx, jdy) or 1.0
                             ux, uy = jdx / jln, jdy / jln
-                            for d1_f in (0.45, 0.60, 0.74):
-                                for d2_f in (0.35, 0.48, 0.62):
+                            for d1_f in (0.48, 0.68):
+                                for d2_f in (0.38, 0.56):
                                     tc = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top, d1_f, d2_f)]
-                                    ln, bn, mk, mdy = cubic_curve_metrics(tc, samples=10)
-                                    if mdy <= 0.8 or collides(tc, t):
-                                        continue
-                                    sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                                    if sc < best_tsc:
+                                    sc, seg_t = eval_cand(tc, 0.8, hw_u, hw_u, 4, tr_others)
+                                    if sc is not None and sc < best_tsc:
                                         best_tsc = sc
                                         best_tr = (round(sj, 4), d1_f, d2_f)
+                                        best_tseg = seg_t
                         if best_tr is not None:
                             trib_params[(pk, t, d, idx_u)] = best_tr
+                            if sep_w > 0.0 and best_tseg is not None:
+                                geom_t[(pk, "tr", d, idx_u)] = best_tseg
 
 
-def _opt_worker(args: tuple[str, dict, str]) -> tuple[str, str, dict]:
-    k, sub, lbl = args
-    opt = HierarchyOptimizer(sub, label=lbl)
+def _opt_worker(args: tuple[str, dict, str, float, float]) -> tuple[str, str, dict]:
+    k, sub, lbl, sep_weight, sep_target = args
+    opt = HierarchyOptimizer(sub, label=lbl, sep_weight=sep_weight, sep_target=sep_target)
     return k, lbl, opt.optimize()
 
 
 # ----------------------------------------------------------------------------- CI Entrypoint
-def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None = None) -> dict:
+def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None = None,
+                         sep_weight: float | None = None, sep_target: float | None = None,
+                         only_default: bool = False) -> dict:
     """Pre-calculate & iteratively optimize all distinct active filter subgraphs in `catalog`."""
     t_start = time.perf_counter()
+    sw_val, st_val = resolve_sep_params(sep_weight, sep_target)
     techs = [""] + list((catalog.get("technologies") or {}).keys())
     combos = [("", "full", True, "")]  # default view first so its label is clean
-    for tech in techs:
-        for stage in STAGES:
-            for fb in (True, False):
-                for ver in ("", "clean", "robust"):
-                    c = (tech, stage, fb, ver)
-                    if c != ("", "full", True, ""):
-                        combos.append(c)
+    if not only_default:
+        for tech in techs:
+            for stage in STAGES:
+                for fb in (True, False):
+                    for ver in ("", "clean", "robust"):
+                        c = (tech, stage, fb, ver)
+                        if c != ("", "full", True, ""):
+                            combos.append(c)
 
     # Deduplicate canonical subgraphs across all (tech, stage, fb, ver) combinations
     unique: dict[str, tuple[dict, list[tuple]]] = {}
@@ -2877,10 +3445,10 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
             parts.append(f"ver={ver}")
         return "&".join(parts) or "default"
 
-    tasks = [(k, sub, combo_label(clist[0])) for k, (sub, clist) in unique.items()]
+    tasks = [(k, sub, combo_label(clist[0]), sw_val, st_val) for k, (sub, clist) in unique.items()]
     n_workers = min(len(tasks), max(1, jobs if jobs is not None else (os.cpu_count() or 2)))
     if verbose:
-        print(f"hierarchy-opt: optimizing {len(tasks)} distinct filter subgraphs ({n_workers} workers)...")
+        print(f"hierarchy-opt: optimizing {len(tasks)} distinct filter subgraphs ({n_workers} workers, sep_weight={sw_val:g}, sep_target={st_val:g}px)...")
 
     results: list[tuple[str, str, dict]]
     if n_workers > 1 and len(tasks) > 1:
@@ -2901,7 +3469,9 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
                 f"L {m['initial_length']:.0f}->{m['final_length']:.0f} ({m['length_delta_pct']:+.1f}%), "
                 f"sharp {m['initial_sharpness']:.3f}->{m['final_sharpness']:.3f} ({m['sharpness_delta_pct']:+.1f}%), "
                 f"maxK {m['initial_max_curvature']:.4f}->{m['final_max_curvature']:.4f}, "
-                f"cross {m['initial_crossings']}->{m['final_crossings']}, col={m['collisions']}"
+                f"cross {m['initial_crossings']}->{m['final_crossings']}, "
+                f"clear min={m['final_min_clear']:.1f} p10={m['final_p10_clear']:.1f} mean={m['final_mean_clear']:.1f} "
+                f"crowd={m['final_crowded_pct']:.1f}%, col={m['collisions']}"
             )
             if lbl == "default (all)" or m["initial_order"] != m["final_order"]:
                 if lbl == "default (all)":
@@ -2909,7 +3479,8 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
                         print(
                             f"    iter {h['iter']} ({h['stage']:24s}): "
                             f"L={h['length']:7.1f}  sharp={h['sharpness']:.3f}  "
-                            f"bend={h['bending_energy']:.3f}  maxK={h['max_curvature']:.4f}  cross={h['crossings']}"
+                            f"bend={h['bending_energy']:.3f}  maxK={h['max_curvature']:.4f}  "
+                            f"cross={h['crossings']}  sepPen={h.get('sep_pen', 0.0):6.1f}"
                         )
                 if m["initial_order"] != m["final_order"]:
                     print(f"    order init : {m['initial_order']}")
@@ -2923,6 +3494,8 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
         "schema": "aicdb-hierarchy/1",
         "generated": catalog.get("generated"),
         "target_avail": TARGET_AVAIL,
+        "sep_weight": sw_val,
+        "sep_target": st_val,
         "elapsed_s": round(total_s, 3),
         "views": views,
     }
@@ -2934,9 +3507,22 @@ def main():
     ap = argparse.ArgumentParser(description="Pre-calculate optimized hierarchy spline layouts from catalog.json")
     ap.add_argument("catalog", type=Path)
     ap.add_argument("-o", "--out", type=Path)
+    ap.add_argument("--sep-weight", type=float, default=None,
+                    help="Weight on parallelism-weighted edge-to-edge trace separation penalty (or HIER_SEP_WEIGHT)")
+    ap.add_argument("--sep-target", type=float, default=None,
+                    help="Target edge-to-edge clearance in px between parallel traces (or HIER_SEP_TARGET)")
+    ap.add_argument("--jobs", type=int, default=None, help="Worker processes (default: CPU count)")
+    ap.add_argument("--only-default", action="store_true", help="Optimize only the default (all) view")
     args = ap.parse_args()
     cat = json.loads(args.catalog.read_text())
-    data = precompute_hierarchy(cat, verbose=True)
+    data = precompute_hierarchy(
+        cat,
+        verbose=True,
+        jobs=args.jobs,
+        sep_weight=args.sep_weight,
+        sep_target=args.sep_target,
+        only_default=args.only_default,
+    )
     if args.out:
         args.out.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
         print(f"wrote {args.out} ({args.out.stat().st_size / 1024:.1f} KB)")
