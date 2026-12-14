@@ -130,7 +130,8 @@
   /* ------------------------------------------------------------ visibility (global options) */
   function pickStage(stages, ctx) {
     const idx = STAGES.indexOf(ctx.stage);
-    for (let i = idx; i >= (ctx.fb ? 0 : idx); i--) if (stages.includes(STAGES[i])) return STAGES[i];
+    for (let i = idx; i < STAGES.length; i++) if (stages.includes(STAGES[i])) return STAGES[i];
+    if (ctx.fb) for (let i = idx - 1; i >= 0; i--) if (stages.includes(STAGES[i])) return STAGES[i];
     return null;
   }
   function passVdd(vdd, ctx) {
@@ -162,7 +163,8 @@
         // alternatives may target fallback on/off (`fb: true|false`); prefer an exact fb match
         const cands = list.filter((x) => x[1].stage === st && (x[1].fb === undefined || x[1].fb === ctx.fb));
         const e = cands.find((x) => x[1].fb === ctx.fb) || cands[0] || list.find((x) => x[1].stage === st);
-        keep.push([e[0], Object.assign({}, e[1], { _stage: st, _fallback: st !== ctx.stage })]);
+        const idx = STAGES.indexOf(ctx.stage), stIdx = STAGES.indexOf(st);
+        keep.push([e[0], Object.assign({}, e[1], { _stage: st, _fallback: stIdx < idx, _higher: stIdx > idx })]);
       } else if (list[0][1].alt || list[0][1].title) {
         missing.push([list[0][0], { type: '_missing', title: list[0][1].title, stages: list.map((x) => x[1].stage) }]);
       }
@@ -189,7 +191,7 @@
   }
 
   function head(b) {
-    const badge = b._stage ? `<span class="badge ${b._fallback ? 'warn' : 'acc'}" title="${b._fallback ? 'Shown from an earlier stage (fallback)' : 'Simulation stage'}">${STAGE_LABEL[b._stage]}</span>` : '';
+    const badge = b._stage ? `<span class="badge ${b._fallback ? 'warn' : b._higher ? 'good' : 'acc'}" title="${b._fallback ? 'Shown from an earlier stage (fallback)' : b._higher ? 'Shown from a higher-fidelity stage' : 'Simulation stage'}">${STAGE_LABEL[b._stage]}</span>` : '';
     return b.title ? `<div class="blk-head"><h3>${inline(b.title)}</h3>${badge}</div>` : (badge ? `<div class="blk-head">${badge}</div>` : '');
   }
   const caption = (b) => (b.caption ? `<div class="blk-cap">${md(b.caption)}</div>` : '');
@@ -208,7 +210,7 @@
       if (b.open) await go(); else d.addEventListener('toggle', () => d.open && go());
       return;
     }
-    const p = h(`<section class="sec panel">${b.title ? `<div class="section-head"><h2>${inline(b.title)}</h2>${b._stage ? `<span class="badge ${b._fallback ? 'warn' : 'acc'}">${STAGE_LABEL[b._stage]}</span>` : ''}</div>` : ''}</section>`);
+    const p = h(`<section class="sec panel">${b.title ? `<div class="section-head"><h2>${inline(b.title)}</h2>${b._stage ? `<span class="badge ${b._fallback ? 'warn' : b._higher ? 'good' : 'acc'}">${STAGE_LABEL[b._stage]}</span>` : ''}</div>` : ''}</section>`);
     if (b.intro) p.appendChild(h(`<div class="sec-intro">${md(b.intro)}</div>`));
     p.appendChild(inner);
     el.appendChild(p);
@@ -219,7 +221,7 @@
   R.note = async (el, b) => { el.innerHTML = `<div class="note ${esc(b.tone || 'info')}">${b.title ? `<b>${inline(b.title)}</b> ` : ''}${md(b.text)}</div>`; };
   R.code = async (el, b) => { el.innerHTML = `${head(b)}<pre class="code" style="max-height:${+b.max_height || 420}px"><code>${esc(b.text)}</code></pre>${caption(b)}`; };
   R._missing = async (el, b, ctx) => {
-    el.innerHTML = `<div class="note muted">${b.title ? `<b>${inline(b.title)}</b>: ` : ''}not available at ${STAGE_LABEL[ctx.stage]}${ctx.fb ? ' or earlier' : ''} (available: ${b.stages.map((s) => STAGE_LABEL[s]).join(', ')}).</div>`;
+    el.innerHTML = `<div class="note muted">${b.title ? `<b>${inline(b.title)}</b>: ` : ''}not available at ${STAGE_LABEL[ctx.stage]}${ctx.fb ? '' : ctx.stage !== 'full' ? ' or higher' : ''} (available: ${b.stages.map((s) => STAGE_LABEL[s]).join(', ')}).</div>`;
   };
 
   R.stats = async (el, b) => {
@@ -320,18 +322,20 @@
     if (ctx.tech && techCol) rows = rows.filter((r) => !cellV(r[techCol]) || cellV(r[techCol]) === ctx.tech);
     let stageNote = '';
     if (b.stage_column && b.stage_group) {
-      // per entity (e.g. design id): keep the row with the best available stage <= selected
-      const best = new Map();
+      // per entity (e.g. design id): pick exact stage, else nearest higher-fidelity, else earlier fallback when enabled
+      const best = new Map(), idx = STAGES.indexOf(ctx.stage);
       for (const r of rows) { const g = cellV(r[b.stage_group]); const sv = cellV(r[b.stage_column]); if (g == null || !sv) continue; if (!best.has(g)) best.set(g, new Set()); best.get(g).add(sv); }
       const pickFor = new Map([...best].map(([g, set]) => [g, pickStage([...set], ctx)]));
-      const fbN = [...pickFor.values()].filter((p) => p && p !== ctx.stage).length;
+      const fbN = [...pickFor.values()].filter((p) => p && STAGES.indexOf(p) < idx).length;
+      const hiN = [...pickFor.values()].filter((p) => p && STAGES.indexOf(p) > idx).length;
       rows = rows.filter((r) => { const g = cellV(r[b.stage_group]); const sv = cellV(r[b.stage_column]); return g == null || !sv || sv === pickFor.get(g); });
-      stageNote = `best available stage ≤ ${STAGE_LABEL[ctx.stage]}${fbN ? ` (${fbN} from an earlier stage)` : ''}`;
+      const parts = [hiN ? `${hiN} from higher-fidelity stage` : '', fbN ? `${fbN} from an earlier stage` : ''].filter(Boolean);
+      stageNote = `${STAGE_LABEL[ctx.stage]}${parts.length ? ` (${parts.join(', ')})` : ''}`;
     } else if (b.stage_column) {
       const avail = [...new Set(rows.map((r) => cellV(r[b.stage_column])))].filter(Boolean);
-      const st = pickStage(avail, ctx);
+      const st = pickStage(avail, ctx), idx = STAGES.indexOf(ctx.stage), stIdx = STAGES.indexOf(st);
       rows = rows.filter((r) => !cellV(r[b.stage_column]) || cellV(r[b.stage_column]) === st);
-      stageNote = st ? `${STAGE_LABEL[st]}${st !== ctx.stage ? ' (fallback)' : ''}` : 'no rows at this stage';
+      stageNote = st ? `${STAGE_LABEL[st]}${stIdx < idx ? ' (fallback)' : stIdx > idx ? ' (higher fidelity)' : ''}` : 'no rows at this stage';
     }
     const groups = cols.some((c) => c.group);
     const searchable = b.search ?? rows.length > 15;
@@ -381,7 +385,7 @@
     const draw = () => {
       drawHead();
       const r = current();
-      if (!rows.length && b.stage_column) { tbody.innerHTML = `<tr><td colspan="${cols.length}" class="l s-muted">No rows at ${STAGE_LABEL[ctx.stage]}${ctx.fb ? ' or earlier' : ''} — switch the Simulation option.</td></tr>`; return; }
+      if (!rows.length && b.stage_column) { tbody.innerHTML = `<tr><td colspan="${cols.length}" class="l s-muted">No rows at ${STAGE_LABEL[ctx.stage]}${ctx.fb ? '' : ctx.stage !== 'full' ? ' or higher' : ''} — switch the Simulation option.</td></tr>`; return; }
       tbody.innerHTML = r.slice(0, limit).map((x) => {
         const href = x._design ? ctx.designHref(String(x._design)) : x._href ? esc(x._href) : null;
         return `<tr${href ? ` class="click" data-href="${href}"` : ''}${x._s ? ` data-s="${esc(x._s)}"` : ''}>${cols.map((c) => cellHtml(c, x[c.key])).join('')}</tr>`;
@@ -515,22 +519,25 @@
     if (ctx.tech && techArr) for (let i = 0; i < N; i++) if (techArr[i] && techArr[i] !== ctx.tech) base[i] = 0;
     let stageNote = '';
     if (C.stage && b.stage_group && C[b.stage_group]) {
-      // per entity (e.g. design id): keep the row of the best available stage <= selected
-      const groups = new Map();
+      // per entity (e.g. design id): pick exact stage, else nearest higher-fidelity, else earlier fallback when enabled
+      const groups = new Map(), idx = STAGES.indexOf(ctx.stage);
       for (let i = 0; i < N; i++) { const g = C[b.stage_group][i]; if (g == null) continue; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(i); }
-      let fbN = 0;
+      let fbN = 0, hiN = 0;
       for (const idxs of groups.values()) {
         const pick = pickStage([...new Set(idxs.map((i) => C.stage[i]).filter(Boolean))], ctx);
-        if (pick && pick !== ctx.stage && idxs.some((i) => base[i] && C.stage[i] === pick)) fbN++;
+        if (pick && pick !== ctx.stage && idxs.some((i) => base[i] && C.stage[i] === pick)) {
+          if (STAGES.indexOf(pick) < idx) fbN++; else hiN++;
+        }
         for (const i of idxs) if (C.stage[i] != null && C.stage[i] !== pick) base[i] = 0;
       }
       const pickAll = pickStage([...new Set(C.stage.filter(Boolean))], ctx);
       for (let i = 0; i < N; i++) if (C[b.stage_group][i] == null && C.stage[i] != null && C.stage[i] !== pickAll) base[i] = 0;
-      stageNote = ` · best available stage ≤ ${STAGE_LABEL[ctx.stage]}${fbN ? ` (${fbN} from an earlier stage)` : ''}`;
+      const parts = [hiN ? `${hiN} from higher-fidelity stage` : '', fbN ? `${fbN} from an earlier stage` : ''].filter(Boolean);
+      stageNote = ` · ${STAGE_LABEL[ctx.stage]}${parts.length ? ` (${parts.join(', ')})` : ''}`;
     } else if (C.stage) {
-      const pick = pickStage([...new Set(C.stage)], ctx);
+      const pick = pickStage([...new Set(C.stage)], ctx), idx = STAGES.indexOf(ctx.stage), pIdx = STAGES.indexOf(pick);
       for (let i = 0; i < N; i++) if (C.stage[i] != null && C.stage[i] !== pick) base[i] = 0;
-      stageNote = pick ? ` · ${STAGE_LABEL[pick]}${pick !== ctx.stage ? ' (fallback)' : ''}` : ' · no data at this stage';
+      stageNote = pick ? ` · ${STAGE_LABEL[pick]}${pIdx < idx ? ' (fallback)' : pIdx > idx ? ' (higher fidelity)' : ''}` : ' · no data at this stage';
     }
     const label = (k, v) => (D[k]?.labels?.[v] ?? v);
     const catLabels = (k) => catVals(k).map((v) => label(k, v));

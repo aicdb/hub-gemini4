@@ -239,42 +239,54 @@ function ctxFor(c) {
   };
 }
 
-/* stage resolution: exact stage, or nearest earlier one when "fill" is on */
+/* stage resolution: Full post-PEX > Partial post-PEX > Pre-PEX.
+   Exact stage first, then nearest higher-fidelity stage, then (when "fill" is on) nearest earlier stage. */
+function stageOrder(stage = S.stage, fb = S.fb === '1') {
+  const idx = STAGES.indexOf(stage);
+  const ord = [];
+  for (let i = idx; i < STAGES.length; i++) ord.push(i);
+  if (fb) for (let i = idx - 1; i >= 0; i--) ord.push(i);
+  return ord;
+}
 function resolve(d, stage = S.stage, fb = S.fb === '1') {
   const idx = STAGES.indexOf(stage);
-  for (let i = idx; i >= (fb ? 0 : idx); i--) {
+  for (const i of stageOrder(stage, fb)) {
     const r = d.results?.[STAGES[i]];
-    if (r) return { r, st: STAGES[i], fallback: i !== idx };
+    if (r) return { r, st: STAGES[i], fallback: i < idx, higher: i > idx };
   }
   return null;
 }
 function resolveMask(mask, robustMask, verMask = mask) {
-  const idx = STAGES.indexOf(S.stage);
-  for (let i = idx; i >= (S.fb === '1' ? 0 : idx); i--) {
+  const ord = stageOrder(S.stage, S.fb === '1');
+  for (let k = 0; k < ord.length; k++) {
+    const i = ord[k];
     if (!(mask & (1 << i))) continue;
-    for (let j = i; j >= (S.fb === '1' ? 0 : i); j--) if (verMask & (1 << j)) return { i, robust: !!(robustMask & (1 << j)) };
+    for (let m = k; m < ord.length; m++) {
+      const j = ord[m];
+      if (verMask & (1 << j)) return { i, robust: !!(robustMask & (1 << j)) };
+    }
     return { i, robust: false };
   }
   return null;
 }
 const physOk = (d) => !!(d.physical?.drc && d.physical?.lvs);
-/** metric value with per-metric fallback (a metric missing at the resolved stage comes from an earlier stage) */
+/** metric value using stageOrder (exact -> higher-fidelity -> earlier fallback when "fill" is on) */
 function mval(d, k, r = resolve(d)) {
-  if (r && r.r.metrics?.[k] != null) return { v: r.r.metrics[k], st: r.st, fb: r.fallback };
-  if (S.fb !== '1') return null;
-  for (let i = (r ? STAGES.indexOf(r.st) : STAGES.indexOf(S.stage) + 1) - 1; i >= 0; i--) {
+  const idx = STAGES.indexOf(S.stage);
+  if (r && r.r.metrics?.[k] != null) return { v: r.r.metrics[k], st: r.st, fb: r.fallback, higher: r.higher };
+  for (const i of stageOrder(S.stage, S.fb === '1')) {
     const x = d.results?.[STAGES[i]]?.metrics?.[k];
-    if (x != null) return { v: x, st: STAGES[i], fb: true };
+    if (x != null) return { v: x, st: STAGES[i], fb: i < idx, higher: i > idx };
   }
   return null;
 }
-/** verification fields (robust / pvt / mc) with the same per-field fallback */
+/** verification fields (robust / pvt / mc) using the same stageOrder */
 function vinfo(d, r = resolve(d)) {
   const out = {};
+  const ord = stageOrder(S.stage, S.fb === '1');
   for (const f of ['robust', 'pvt', 'mc']) {
     if (r && r.r[f] != null) { out[f] = r.r[f]; out[`${f}St`] = r.st; continue; }
-    if (S.fb !== '1') continue;
-    for (let i = (r ? STAGES.indexOf(r.st) : STAGES.indexOf(S.stage) + 1) - 1; i >= 0; i--) {
+    for (const i of ord) {
       const x = d.results?.[STAGES[i]]?.[f];
       if (x != null) { out[f] = x; out[`${f}St`] = STAGES[i]; break; }
     }
@@ -327,14 +339,15 @@ function renderGlobals() {
   sel.onchange = () => go({ tech: sel.value });
 
   const scope = S.tab ? CAT.components.filter((c) => c.id === S.tab) : CAT.components;
-  const present = STAGES.map((_, i) => scope.some((c) => c.rows.some((r) => r[3] & (1 << i))));
+  const exactPresent = STAGES.map((_, i) => scope.some((c) => c.rows.some((r) => r[3] & (1 << i))));
+  const present = STAGES.map((_, i) => scope.some((c) => c.rows.some((r) => (r[3] >> i) !== 0)));
   const STAGE_TIP = {
-    pre: 'Schematic simulation, ideal wiring',
-    partial: 'Part of the layout extracted (e.g. cap array or sub-blocks), rest ideal',
+    pre: 'Schematic simulation, ideal wiring (post-PEX results also satisfy Pre-PEX)',
+    partial: 'Part of the layout extracted, rest ideal (Full post-PEX also satisfies Partial)',
     full: 'Complete layout extracted and simulated',
   };
   segButtons($('#g-stage'), STAGES.map((s, i) => [s, STAGE_LABEL[s],
-    `${STAGE_TIP[s]}${present[i] ? '' : ` — no design in ${S.tab ? 'this tab' : 'the hub'} has results at this stage`}`, !present[i]]), S.stage, 'stage');
+    `${STAGE_TIP[s]}${!present[i] ? ` — no design in ${S.tab ? 'this tab' : 'the hub'} has results at this stage or higher` : !exactPresent[i] ? ' — shown via higher-fidelity post-PEX results' : ''}`, !present[i]]), S.stage, 'stage');
   const fb = $('#g-fb');
   fb.checked = S.fb === '1';
   fb.onchange = () => go({ fb: fb.checked ? '1' : '0' });
@@ -532,14 +545,17 @@ function hierarchyHtml() {
 
   /* ---- model: component nodes (a group collapses into one), "built from" edges, foundation tier */
   const allTechs = Object.keys(CAT.technologies || {});
+  const shownById = new Map(comps.map((c) => [c.id, shownRows(c)]));
   const N = new Map();
   comps.forEach((c, i) => {
+    if (!shownById.get(c.id).length) return;
     const k = nodeKey(c.id);
     if (!N.has(k)) N.set(k, { key: k, kind: 'c', label: c.group || c.name, group: c.group || null, ids: [], ord: i });
     N.get(k).ids.push(c.id);
   });
+  if (!N.size) return '';
   for (const n of N.values()) {
-    const rows = n.ids.flatMap((id) => shownRows(byId[id]));
+    const rows = n.ids.flatMap((id) => shownById.get(id));
     n.count = rows.length;
     n.byTech = Object.fromEntries(allTechs.map((t) => [t, 0]));
     for (const r of rows) if (r[0] in n.byTech) n.byTech[r[0]]++;
@@ -552,7 +568,7 @@ function hierarchyHtml() {
   };
   for (const g of CAT.graph || []) {
     const a = nodeKey(g.from), b = nodeKey(g.to);
-    if (a === b || !N.has(a) || !N.has(b)) continue;
+    if (a === b || !N.has(a) || !N.has(b) || !shownById.get(g.from)?.length || !shownById.get(g.to)?.length) continue;
     const e = edgeOf(a, b, 'c');
     (g.roles || []).forEach((r) => e.roles.add(r));
     const maxFrom = byId[g.from]?.rows?.length || Infinity;
@@ -579,11 +595,13 @@ function hierarchyHtml() {
   }
   const L = Math.max(0, ...lvl.values());
   let RL = L, FL = L + 1;              // last component row, foundation row (a tier that wraps adds a row)
-  const F = FD.map((f, i) => ({ key: `f:${f.id}`, kind: 'f', label: f.name || f.id, f, ord: i, use: new Map(), t: FL }));
-  for (const fn of F) {
+  const F = [];
+  for (const [i, f] of FD.entries()) {
+    const fn = { key: `f:${f.id}`, kind: 'f', label: f.name || f.id, f, ord: i, use: new Map(), t: FL };
     for (const u of fn.f.users || []) {
       const ids = byId[u.component] ? [u.component] : comps.filter((c) => c.source === u.component).map((c) => c.id);
       for (const id of ids) {
+        if (!shownById.get(id)?.length || !N.has(nodeKey(id))) continue;
         if (!fn.use.has(id)) fn.use.set(id, new Set());
         if (u.role) fn.use.get(id).add(u.role);
         const e = edgeOf(nodeKey(id), fn.key, 'f');
@@ -591,6 +609,7 @@ function hierarchyHtml() {
         if (u.role) { e.mem.get(id).add(u.role); e.roles.add(u.role); }
       }
     }
+    if (fn.use.size) F.push(fn);
   }
   const FE = E.filter((e) => e.kind === 'f');
   E.forEach((e, i) => { e.id = `e${i}`; });
@@ -598,7 +617,7 @@ function hierarchyHtml() {
   const byKey = (k) => N.get(k) || F.find((f) => f.key === k);
   for (const fn of F) {           // what a library slab says: short title, users and their designs (global options)
     const used = [...fn.use.keys()];
-    fn.designs = used.reduce((a, id) => a + shownRows(byId[id]).length, 0);
+    fn.designs = used.reduce((a, id) => a + shownById.get(id).length, 0);
     fn.desc = String(fn.f.title || '').split(' — ')[0];
     fn.cnt = fn.f.id === 'stdcell' ? '5 Libraries' : (used.length ? `${plural(used.length, 'generator')} · ${plural(fn.designs, 'design')}` : 'not used yet');
     fn.who = used.length && used.length <= 3 ? `used by ${and(names(used))}` : '';
@@ -676,13 +695,18 @@ function hierarchyHtml() {
     const date = fmtDateUS(c0?.commit_date || c0?.generated);
     return { sha, date, text: [sha, date].filter(Boolean).join(' · ') };
   };
-  const subPairs = (n) => (allTechs.length ? allTechs.map((t) => [`${techShort(t)}:`, plural(n.byTech[t] || 0, 'design')]) : [['', plural(n.count, 'design')]]);
+  const subPairs = (n) => {
+    if (allTechs.length) {
+      const ps = allTechs.filter((t) => (n.byTech[t] || 0) > 0).map((t) => [`${techShort(t)}:`, plural(n.byTech[t], 'design')]);
+      if (ps.length) return ps;
+    }
+    return n.count ? [['', plural(n.count, 'design')]] : [];
+  };
   const subLines = (n) => subPairs(n).map(([k, v]) => (k ? `${k} ${v}` : v));
-  const nSub = Math.max(1, allTechs.length);
   const MODES = {
-    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68 + (nSub - 1) * 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 8, depth: 7, gapH: 46, r: 6 },
-    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68 + (nSub - 1) * 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 8, depth: 7, gapH: 44, r: 6 },
-    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62 + (nSub - 1) * 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 7, depth: 6, gapH: 40, r: 5 },
+    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 8, depth: 7, gapH: 46, r: 6 },
+    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 8, depth: 7, gapH: 44, r: 6 },
+    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 7, depth: 6, gapH: 40, r: 5 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
@@ -695,7 +719,8 @@ function hierarchyHtml() {
       return { ps, lw, rw, w: lw ? lw + 4 + rw : rw };
     };
     const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 30), P.subW(n).w + 24, hierTextW(metaOf(n).text, P.metaFs) + 24));
-    P.h = R.map((row) => P.nodeH + (row.some((n) => P.names(n).length > 1) ? P.nameFs + 2.5 : 0));
+    const needH = (n) => P.nodeH + Math.max(0, subPairs(n).length - 1) * P.subLh + (P.names(n).length > 1 ? P.nameFs + 2.5 : 0);
+    P.h = R.map((row) => Math.max(P.nodeH, ...row.map(needH)));
     // one width per tier (tidy columns) when the tier fits that way, else each box its own width;
     // a collapsed group sizes itself (its subtitle is longer)
     P.w = R.map((row) => Math.max(P.minW, ...row.filter((n) => !n.group).map(need)));
@@ -1104,7 +1129,8 @@ function hierarchyHtml() {
     { lv: 3, key: 'p:soc', name: 'SOC', desc: 'System-on-chip integration', meta: '0 generators · placeholder', boxName: 'SoC placeholder', boxSub: 'Full-chip mixed-signal SoC — no generators yet' },
     { lv: 2, key: 'p:ip', name: 'IP', desc: 'Subsystem & macro IP cores', meta: '0 generators · placeholder', boxName: 'IP placeholder', boxSub: 'Multi-module analog/mixed-signal IP — no generators yet' },
   ];
-  const TOP_TIERS = ALL_TOP_TIERS.filter((tp) => tp.lv > L);
+  const filtered = !!(S.tech || S.vdd || S.ver || S.stage !== DEFAULTS.stage || S.fb !== DEFAULTS.fb);
+  const TOP_TIERS = filtered ? [] : ALL_TOP_TIERS.filter((tp) => tp.lv > L);
   const emptyH = P.wide ? 54 : 50;
   const topBandH = emptyH + 28;
   const topH = TOP_TIERS.length * topBandH;
@@ -1132,7 +1158,7 @@ function hierarchyHtml() {
   const tierMeta = (t) => {
     if (t === FL) return `${techs ? `${techs} · ` : ''}${plural(F.length, 'library', 'libraries')}`;
     const ns = R.filter((_, r) => band[r] === band[t]).flat(), gens = ns.reduce((a, n) => a + n.ids.length, 0);
-    return `${plural(gens, 'generator')} · ${fmtN(ns.reduce((a, n) => a + n.count, 0))} designs`;
+    return `${plural(gens, 'generator')} · ${plural(ns.reduce((a, n) => a + n.count, 0), 'design')}`;
   };
   // roles of library links, grouped role -> component ids (the members of a group may differ)
   const byRole = (use) => {
@@ -1344,7 +1370,7 @@ function hierarchyHtml() {
   const listNode = (n) => {
     const from = outsOf(n.key), used = insOf(n.key), m = metaOf(n), subs = subLines(n);
     return `<li>${lnk(n)} <span class="subtle">${n.group ? `${plural(n.ids.length, 'generator')} · ` : ''}${subs.map(esc).join(' · ')}${m.text ? ` · <code>${esc(m.sha)}</code>${m.date ? ` · ${esc(m.date)}` : ''}` : ''}</span>` +
-      (n.group ? `<div>${n.ids.map((id) => `<a href="${tabHref(id)}">${esc(byId[id].name)}</a> <span class="subtle">${fmtN(shownRows(byId[id]).length)}</span>`).join(', ')}</div>` : '') +
+      (n.group ? `<div>${n.ids.map((id) => `<a href="${tabHref(id)}">${esc(byId[id].name)}</a> <span class="subtle">${fmtN(shownById.get(id).length)}</span>`).join(', ')}</div>` : '') +
       (from.length ? `<div>built from ${from.map((e) => `${lnk(byKey(e.b))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') +
       (used.length ? `<div>used in ${used.map((e) => `${lnk(byKey(e.a))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') + '</li>';
   };
@@ -1456,10 +1482,10 @@ async function renderOverview(main) {
     if ((c.group || null) !== prevG) { prevG = c.group || null; if (c.group) gh = `<h2 class="ovgroup">${esc(c.group)} <span class="subtle">— ${CAT.components.filter((x) => x.group === c.group).length} small generators from one repository</span></h2>`; else if (CAT.components.some((x) => x.group)) gh = '<h2 class="ovgroup"></h2>'; }
     const rows = c.rows.filter((r) => (!S.tech || r[0] === S.tech) && (!S.vdd || String(r[1]) === S.vdd));
     const pass = rows.filter(passGlobalRow);
-    const withStage = pass.filter((r) => resolveMask(r[3], r[5]));
-    const per = STAGES.map((_, i) => rows.filter((r) => r[3] & (1 << i)).length);
+    const withStage = pass.filter((r) => resolveMask(r[3], r[5], r[6] ?? r[3]));
+    const per = STAGES.map((_, i) => rows.filter((r) => (r[3] >> i) !== 0).length);
     total += rows.length; shown += withStage.length; clean += rows.filter((r) => r[4]).length;
-    exact += rows.filter((r) => r[3] & (1 << STAGES.indexOf(S.stage))).length;
+    exact += rows.filter((r) => (r[3] >> STAGES.indexOf(S.stage)) !== 0).length;
     const bars = STAGES.map((s, i) => `<div class="sb ${s === S.stage ? 'cur' : ''}"><span>${STAGE_LABEL[s]}</span>
       <div class="track"><div class="fill" style="width:${rows.length ? (100 * per[i]) / rows.length : 0}%"></div></div><span class="num">${per[i]}</span></div>`).join('');
     return `${gh}<a class="ovcard" href="${tabHref(c.id)}">
@@ -1483,7 +1509,7 @@ async function renderOverview(main) {
       <div class="stats">
         <div class="stat"><b>${CAT.components.length}</b><span>component types</span></div>
         <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs${S.tech || S.vdd ? ' (filtered)' : ''}</span></div>
-        <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]} results</span></div>
+        <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''} results</span></div>
         <div class="stat"><b>${clean.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
       </div>
     </section>
@@ -1538,7 +1564,7 @@ async function renderComponent(main) {
   const axesUsed = Object.keys(c.axes).filter((ak) => new Set(famDesigns.map((d) => d.axes[ak]).filter((v) => v !== undefined)).size > 1);
   const list = base.filter((d) => axesUsed.every((ak) => !S.f[ak] || d.axes[ak] === S.f[ak]));
   const withStage = list.filter((d) => resolve(d));
-  const exact = list.filter((d) => d.results?.[S.stage]).length;
+  const exact = list.filter((d) => resolve(d, S.stage, false)).length;
   const robust = list.filter((d) => vinfo(d).robust).length;
 
   const fam = c._fam[S.fam];
@@ -1580,7 +1606,7 @@ async function renderComponent(main) {
       </div>
       <div class="stats">
         <div class="stat"><b>${list.length}</b><span>designs shown</span></div>
-        <div class="stat"><b>${exact}</b><span>with ${STAGE_LABEL[S.stage]}</span></div>
+        <div class="stat"><b>${exact}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''}</span></div>
         <div class="stat"><b>${list.filter(physOk).length}</b><span>DRC + LVS clean</span></div>
         ${c.designs.some((d) => STAGES.some((st) => d.results?.[st]?.robust != null)) ? `<div class="stat"><b>${robust}</b><span>robust at shown stage</span></div>` : ''}
         ${extraStats}
@@ -1593,7 +1619,7 @@ async function renderComponent(main) {
       ${filters ? `<div class="filters">${filters}</div>` : ''}
       <div class="toolbar">
         <div class="seg" id="viewseg">${[['matrix', 'Matrix'], ['cards', 'Cards'], ['table', 'Table']].map(([v, l]) => `<button data-v="${v}" class="${S.view === v ? 'on' : ''}">${l}</button>`).join('')}</div>
-        <span class="subtle">${withStage.length} of ${list.length} have ${S.fb === '1' ? `${STAGE_LABEL[S.stage]} or earlier` : STAGE_LABEL[S.stage]} results</span>
+        <span class="subtle">${withStage.length} of ${list.length} have ${S.stage === 'pre' ? `${STAGE_LABEL[S.stage]} or higher` : S.stage === 'partial' ? (S.fb === '1' ? 'any stage' : 'Partial or Full post-PEX') : (S.fb === '1' ? `${STAGE_LABEL[S.stage]} or earlier` : STAGE_LABEL[S.stage])} results</span>
         ${S.view !== 'matrix' ? `<label class="subtle">Sort <select id="sortsel">${sortOpts.map(([v, l]) => `<option value="${esc(v)}" ${v === S.sort ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : `<label class="subtle">Cell metric <select id="mmsel"><option value="">Default</option>${viewCfg(c).presets.map((p, i) => `<option value="p:${i}" ${S.mm === `p:${i}` ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}${c.metrics.filter((m) => famDesigns.some((d) => STAGES.some((st) => d.results?.[st]?.metrics?.[m.key] != null))).map((m) => `<option value="m:${esc(m.key)}" ${S.mm === `m:${m.key}` ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}</select></label>`}
       </div>
       <div id="view"></div>
@@ -1699,7 +1725,7 @@ function renderMatrix(view, c, list) {
     const vi = vinfo(d, r);
     const tip = `${d.title}${d.na ? ` — not applicable: ${d.na}` : r ? ` — ${STAGE_LABEL[r.st]}` : ` — no ${STAGE_LABEL[S.stage]} result`}${ds.length > 1 ? `\n+${ds.length - 1} more: ${ds.slice(1, 6).map((x) => x.id).join(', ')}` : ''}`;
     return `<td class="cell ${cellClass(d, r, mx.status, c)}" data-id="${esc(d.id)}" title="${esc(tip)}">
-      ${r?.fallback ? `<span class="fb">${STAGE_SHORT[r.st]}</span>` : ''}
+      ${r && r.st !== S.stage ? `<span class="fb">${STAGE_SHORT[r.st]}</span>` : ''}
       <div class="v1">${d.na ? 'n/a' : r ? (m1 ? fmtM(d, m1, r) : '') : 'no data'}</div>
       ${mRest.slice(0, 4).map((mm) => `<div class="v2">${r ? `${esc(mm.label)} ${fmtM(d, mm, r)}` : '&nbsp;'}</div>`).join('')}
       <div class="v2">${r && vi.pvt ? `PVT ${vi.pvt.pass}/${vi.pvt.total}${stTag(vi.pvtSt)}` : ''}${physOk(d) ? `${r && vi.pvt ? ' · ' : ''}DRC/LVS ✓` : ''}${ds.length > 1 ? ` <span class="more">+${ds.length - 1}</span>` : ''}</div>
@@ -1710,7 +1736,7 @@ function renderMatrix(view, c, list) {
       <span><i style="background:var(--goodbg)"></i>meets generator criteria</span><span><i style="background:var(--warnbg)"></i>not robust over PVT/MC</span><span><i style="background:var(--noevalbg);border:1px dashed var(--line)"></i>PVT/MC not evaluated</span>
       <span><i style="background:var(--badbg)"></i>${mx.status ? 'below threshold, ' : ''}failed screen or DRC/LVS</span><span><i style="background:var(--nonebg)"></i>no result at this stage</span>
       ${mx.status && c._metric[mx.status.metric] ? `<span>colour: ${esc(c._metric[mx.status.metric].label)} thresholds (green ${c._metric[mx.status.metric].better === 'low' ? '≤' : '≥'} ${fmt(mx.status.good, c._metric[mx.status.metric])}${mx.status.warn != null ? `, amber ${c._metric[mx.status.metric].better === 'low' ? '≤' : '≥'} ${fmt(mx.status.warn, c._metric[mx.status.metric])}` : ''})</span>` : ''}
-      <span><b>PRE/PART</b> tag = value filled from an earlier stage (per cell or per value) · <b>n/a</b> = not applicable (hover for the reason)</span></div>`;
+      <span><b>PRE/PART/FULL</b> tag = value from another stage (higher-fidelity post-PEX or earlier fallback) · <b>n/a</b> = not applicable (hover for the reason)</span></div>`;
   view.querySelector('tbody').onclick = (e) => { const td = e.target.closest('td[data-id]'); if (td) location.hash = tabHref(c.id, td.dataset.id); };
 }
 
@@ -1725,7 +1751,7 @@ function thumbOf(c, d) {
 function badgesOf(d, r) {
   const p = d.physical || {};
   const b = (ok, name) => (ok === undefined || ok === null ? '' : ok === 'partial' ? `<span class="badge warn" title="only part of the layout extracted">${name} partial</span>` : `<span class="badge ${ok ? 'good' : 'bad'}">${name} ${ok ? '✓' : '✗'}</span>`);
-  const st = d.na ? `<span class="badge" title="${esc(d.na)}">not applicable</span>` : r ? `<span class="badge ${r.fallback ? 'warn' : 'acc'}">${STAGE_LABEL[r.st]}</span>` : `<span class="badge">no ${STAGE_LABEL[S.stage]}</span>`;
+  const st = d.na ? `<span class="badge" title="${esc(d.na)}">not applicable</span>` : r ? `<span class="badge ${r.fallback ? 'warn' : r.higher ? 'good' : 'acc'}"${r.higher ? ` title="Higher-fidelity stage (${STAGE_LABEL[r.st]} satisfies ${STAGE_LABEL[S.stage]})"` : r.fallback ? ' title="Filled from an earlier stage"' : ''}>${STAGE_LABEL[r.st]}</span>` : `<span class="badge">no ${STAGE_LABEL[S.stage]}</span>`;
   const vi = r ? vinfo(d, r) : {};
   const tg = (st) => (st && st !== r?.st ? ` (${STAGE_SHORT[st]})` : '');
   const rb = vi.robust === true ? `<span class="badge good">robust${tg(vi.robustSt)}</span>` : vi.robust === false ? `<span class="badge warn">not robust${tg(vi.robustSt)}</span>` : '';
@@ -1779,7 +1805,7 @@ function renderTable(view, c, list) {
       ${axes.map((a) => `<td class="l wrapa">${esc(axisLabel(c, a, d.axes[a]))}</td>`).join('')}
       <td class="l ${r?.fallback ? 'fbv' : ''}">${r ? STAGE_LABEL[r.st] : '—'}</td>
       ${used.map((m) => { const x = mval(d, m.key, r); return `<td class="${x?.fb ? 'fbv' : ''}"${x?.fb ? ` title="from ${STAGE_LABEL[x.st]}"` : ''}>${x ? fmt(x.v, m) : '—'}</td>`; }).join('')}
-      ${(() => { const vi = vinfo(d, r); const fbc = (st) => (st && st !== S.stage ? ' class="fbv"' : ''); return `<td${fbc(vi.pvtSt)}>${vi.pvt ? `${vi.pvt.pass}/${vi.pvt.total}` : '—'}</td><td${fbc(vi.mcSt)}>${vi.mc ? `${vi.mc.pass}/${vi.mc.total}` : '—'}</td><td class="l${r?.r.status === 'fail' ? ' s-bad' : vi.robust === true ? ' s-good' : vi.robust === false ? ' s-warn' : ''}${vi.robustSt && vi.robustSt !== S.stage ? ' fbv' : ''}">${r?.r.status === 'fail' ? 'failed' : vi.robust === true ? '✓' : vi.robust === false ? '✗' : '—'}</td>`; })()}<td class="l">${physOk(d) ? '✓' : d.physical?.drc === false || d.physical?.lvs === false ? '✗' : '—'}</td></tr>`;
+      ${(() => { const vi = vinfo(d, r); const idx = STAGES.indexOf(S.stage); const fbc = (st) => (st && STAGES.indexOf(st) < idx ? ' class="fbv"' : ''); return `<td${fbc(vi.pvtSt)}>${vi.pvt ? `${vi.pvt.pass}/${vi.pvt.total}` : '—'}</td><td${fbc(vi.mcSt)}>${vi.mc ? `${vi.mc.pass}/${vi.mc.total}` : '—'}</td><td class="l${r?.r.status === 'fail' ? ' s-bad' : vi.robust === true ? ' s-good' : vi.robust === false ? ' s-warn' : ''}${vi.robustSt && STAGES.indexOf(vi.robustSt) < idx ? ' fbv' : ''}">${r?.r.status === 'fail' ? 'failed' : vi.robust === true ? '✓' : vi.robust === false ? '✗' : '—'}</td>`; })()}<td class="l">${physOk(d) ? '✓' : d.physical?.drc === false || d.physical?.lvs === false ? '✗' : '—'}</td></tr>`;
   }).join('');
   view.innerHTML = `<div class="toolbar"><span class="subtle">Click a column to sort · values from an earlier stage in <i>italics</i>${tdef ? ` · <label class="check"><input type="checkbox" id="tmall" ${allCols ? 'checked' : ''}> all ${avail.length} metrics</label>` : ''}</span><button class="plain" id="csv">Download CSV ↓</button></div>
     <div class="table-scroll" style="max-height:70vh"><table class="list"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
@@ -1823,8 +1849,9 @@ async function renderDetail(main, c) {
 
   // only the stages that exist somewhere in this component (e.g. no empty 'Partial' column for aux)
   const DST = STAGES.filter((st) => c.designs.some((x) => x.results?.[st]));
+  const curSt = r ? r.st : S.stage;
   const metricsWith = c.metrics.filter((m) => DST.some((s) => d.results?.[s]?.metrics?.[m.key] != null));
-  const stageHead = DST.map((s) => `<th class="${s === S.stage ? 'cur' : ''}">${STAGE_LABEL[s]}</th>`).join('');
+  const stageHead = DST.map((s) => `<th class="${s === curSt ? 'cur' : ''}">${STAGE_LABEL[s]}</th>`).join('');
   const preM = d.results?.pre?.metrics || {};
   const mrows = metricsWith.map((m) => `<tr><td${m.desc ? ` title="${esc(m.desc)}"` : ''}>${esc(m.label)}${m.desc ? ' <span class="subtle">ⓘ</span>' : ''}</td>${DST.map((s) => {
     const v = d.results?.[s]?.metrics?.[m.key];
@@ -1834,9 +1861,9 @@ async function renderDetail(main, c) {
       const good = m.better ? (m.better === 'high' ? pct > 0 : pct < 0) : null;
       if (Math.abs(pct) >= 0.05) delta = `<span class="delta ${good === null ? '' : good ? 'up' : 'down'}">${pct > 0 ? '+' : ''}${num(pct, 2)}%</span>`;
     }
-    return `<td class="${s === S.stage ? 'cur' : ''}">${fmt(v, m)}${delta}</td>`;
+    return `<td class="${s === curSt ? 'cur' : ''}">${fmt(v, m)}${delta}</td>`;
   }).join('')}</tr>`).join('');
-  const extraRow = (label, fn) => `<tr><td>${label}</td>${DST.map((s) => `<td class="${s === S.stage ? 'cur' : ''}">${d.results?.[s] ? fn(d.results[s]) : '—'}</td>`).join('')}</tr>`;
+  const extraRow = (label, fn) => `<tr><td>${label}</td>${DST.map((s) => `<td class="${s === curSt ? 'cur' : ''}">${d.results?.[s] ? fn(d.results[s]) : '—'}</td>`).join('')}</tr>`;
   const anyOf = (k) => DST.some((s) => d.results?.[s]?.[k] != null);
   const ver = (anyOf('pvt') ? extraRow('PVT corners passing', (x) => (x.pvt ? `${x.pvt.pass}/${x.pvt.total}` : '—')) : '') +
     (anyOf('mc') ? extraRow('Monte Carlo passing', (x) => (x.mc ? `${x.mc.pass}/${x.mc.total}` : '—')) : '') +
@@ -1861,7 +1888,7 @@ async function renderDetail(main, c) {
         ${next ? `<a href="${tabHref(c.id, next.id)}" title="${esc(next.title)}">next →</a>` : ''}</span></div>
     <section class="intro" style="grid-template-columns:1fr">
       <div>
-        <div class="eyebrow">${esc(techLabel(d.technology))} · V<sub>DD</sub> ${fmtV(d.vdd)}${r ? ` · showing ${STAGE_LABEL[r.st]}${r.fallback ? ' (fallback)' : ''}` : ''}</div>
+        <div class="eyebrow">${esc(techLabel(d.technology))} · V<sub>DD</sub> ${fmtV(d.vdd)}${r ? ` · showing ${STAGE_LABEL[r.st]}${r.fallback ? ' (fallback)' : r.higher ? ' (higher fidelity)' : ''}` : ''}</div>
         <h1>${esc(d.title)}</h1>
         <div class="tags">${axesChips}${(d.tags || []).filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>
         ${d.na ? `<div class="note muted"><b>Not applicable:</b> ${Blocks.inline(d.na)}</div>` : ''}
