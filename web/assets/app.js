@@ -1740,10 +1740,15 @@ function hierarchyHtml() {
       from.length ? `Built from ${items(from.map((e) => [byKey(e.b).label, cut(why(e), 120)]))}` : '',
       used.length ? `Used in ${items(usedE.map((e) => [byKey(e.a).label, cut(why(e), 80)]))}` : ''].filter(Boolean).join('<br>'));
     const stack = n.group ? `<rect class="h-stack" x="${f1(x + 8)}" y="${f1(y0 + 8)}" width="${f1(w)}" height="${f1(h)}" rx="9"/><rect class="h-stack" x="${f1(x + 4)}" y="${f1(y0 + 4)}" width="${f1(w)}" height="${f1(h)}" rx="9"/>` : '';
-    const nm = P.names(n), lh = P.nameFs + 2.5, slh = P.wide ? 14.5 : 13.5, gap1 = P.wide ? 16 : 14.5, gap2 = P.wide ? 15 : 14;
-    const textSpan = (nm.length - 1) * lh + gap1 + Math.max(0, subs.length - 1) * slh + (m.text ? gap2 : 0);
-    const ny = y0 + h / 2 - textSpan / 2 + 3.85, sy = ny + (nm.length - 1) * lh + gap1, my = sy + Math.max(0, subs.length - 1) * slh + gap2;
+    const nm = P.names(n), lh = P.nameFs + 2.5, slh = P.wide ? 14.5 : 13.5;
     const { ps, lw, rw } = P.subW(n), colonX = n.cx + (lw - 4 - rw) / 2;
+    const topPad = P.wide ? 22.35 : 20.6, botPad = P.wide ? 14.65 : 12.9;
+    const ny = y0 + topPad;
+    const my = y0 + h - botPad;
+    const titleBot = ny + (nm.length - 1) * lh + 1.7;
+    const subCap = P.subFs * 0.72, metaCap = P.metaFs * 0.72;
+    const zoneBot = m.text ? my - metaCap : y0 + h - (P.wide ? 12.5 : 11.0);
+    const sy = (titleBot + zoneBot) / 2 + subCap / 2 - (Math.max(0, ps.length - 1) * slh) / 2;
     const pi = portInfo.get(n.key);
     const portEl = pi ? `<rect class="h-port" x="${f1(pi.x - pi.w / 2)}" y="${f1(pi.y - 2)}" width="${f1(pi.w)}" height="4" rx="2"/>` : '';
     return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
