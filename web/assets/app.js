@@ -9,6 +9,7 @@ const DEFAULTS = { tech: '', stage: 'full', fb: '1', vdd: '', ver: '', q: '', vi
 const PAGE = 60;
 
 let CAT = null;                 // data/catalog.json
+let HIER_PRE = null;            // data/hierarchy.json (CI-precalculated optimized spline layouts)
 const COMPS = new Map();        // id -> component (loaded lazily)
 let S = {};                     // current route state
 let limit = PAGE;
@@ -414,6 +415,17 @@ function renderTabs() {
    widening organic rivers. Pointing at or focusing a block traces its links and spells them out in the caption
    under the drawing; the <details> list repeats everything as text. */
 const HIER = { ctx: null, font: '', avail: 0, info: new Map(), hint: '', quiet: false };
+/** Deterministic dual 32-bit FNV-1a hash matching tools/hierarchy_opt.py:sig_hash */
+function hierSigHash(sig) {
+  const b = new TextEncoder().encode(sig);
+  let h1 = 0x811c9dc5 >>> 0, h2 = 0x050c5d1f >>> 0;
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i];
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + 17), 0x01000193) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
 /** width the diagram may use without scrolling: #main minus the panel's padding and border */
 function hierAvail() {
   const m = $('#main');
@@ -616,8 +628,132 @@ function hierarchyHtml() {
     fn.who = used.length && used.length <= 3 ? `used by ${and(names(used))}` : '';
   }
 
-  /* ---- tiers and a crossing-minimised order (barycentre sweeps over the component edges) */
-  const R = Array.from({ length: L + 1 }, () => []);
+  const maxTierLv = Math.min(2, L);     // cap at IP (lv 2) so multi-level IP stacks (e.g. SerDes IPs -> SerDes Cores) stay in IP, not SoC
+  const avail = hierAvail();
+  HIER.avail = avail;
+  const byProv = new Map();
+  for (const e of E) { if (!byProv.has(e.b)) byProv.set(e.b, []); byProv.get(e.b).push(e); }
+  const provSpan = (pk) => {
+    const es = byProv.get(pk);
+    return [Math.min(...es.map((e) => byKey(e.a).t)), byKey(pk).t];
+  };
+  const fmtDateUS = (s) => {
+    if (!s) return '';
+    const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[2]}/${m[3]}/${m[1]}`;
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
+  };
+  const metaOf = (n) => {
+    const c0 = byId[n.ids[0]];
+    const sha = c0?.commit && c0.commit !== 'missing' ? String(c0.commit).slice(0, 7) : '';
+    const date = fmtDateUS(c0?.commit_date || c0?.generated);
+    return { sha, date, text: [sha, date].filter(Boolean).join(' · ') };
+  };
+  const subPairs = (n) => {
+    if (allTechs.length) {
+      const ps = allTechs.filter((t) => (n.byTech[t] || 0) > 0).map((t) => [`${techShort(t)}:`, plural(n.byTech[t], 'design')]);
+      if (ps.length) return ps;
+    }
+    return n.count ? [['', plural(n.count, 'design')]] : [];
+  };
+  const subLines = (n) => subPairs(n).map(([k, v]) => (k ? `${k} ${v}` : v));
+  const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  const slabBody = (n) => 36 + 17 * n;               // name line + n more lines
+  const cmpPair = (p, q) => (p.a < q.a ? -1 : p.a > q.a ? 1 : p.b < q.b ? -1 : p.b > q.b ? 1 : 0);
+  const nSig = [...N.keys()].sort().map((k) => `${k}:${subPairs(N.get(k)).length}`).join(',');
+  const ceSig = CE.slice().sort(cmpPair).map((e) => `${e.a}>${e.b}`).join(',');
+  const feSig = FE.slice().sort(cmpPair).map((e) => `${e.a}>${e.b}`).join(',');
+  const sigKey = hierSigHash(`N=${nSig}|CE=${ceSig}|FE=${feSig}`);
+  const pre = avail >= 900 && HIER_PRE?.views?.[sigKey] ? HIER_PRE.views[sigKey] : null;
+
+  const ALL_TOP_TIERS = [
+    { lv: 3, key: 'p:soc', name: 'SOC', desc: 'System-on-chip integration', meta: '0 generators · placeholder', boxName: 'SoC placeholder', boxSub: 'Full-chip mixed-signal SoC — no generators yet' },
+    { lv: 2, key: 'p:ip', name: 'IP', desc: 'Subsystem & macro IP cores', meta: '0 generators · placeholder', boxName: 'IP placeholder', boxSub: 'Multi-module analog/mixed-signal IP — no generators yet' },
+  ];
+  const filtered = !!(S.tech || S.vdd || S.ver || S.stage !== DEFAULTS.stage || S.fb !== DEFAULTS.fb);
+  const TOP_TIERS = filtered ? [] : ALL_TOP_TIERS.filter((tp) => tp.lv > L);
+
+  let R, band, P, W, sx0, sx1, stageW, gapTracks = [], gapSegs = [], rowTop = [], gapH = [], H = 0, topH = 0, emptyH = 54, topBandH = 82;
+
+  const fillSlabLines = () => {
+    for (const fn of F) {
+      const tw = fn.w - 32;
+      fn.lines = [];
+      fn.cntFits = hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 40 <= fn.w;
+      if (!fn.cntFits) fn.lines.push({ cls: 'h-fdesc', text: hierFit(fn.cnt, P.subFs, 400, tw) });
+      const pairs = dlines(fn).map((s) => {
+        const m = s.match(/^([^:]+:)\s*(.*)$/);
+        return m ? [m[1], m[2]] : ['', s];
+      });
+      const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
+      fn.colonX = kw ? fn.x + 16 + kw : 0;
+      for (const [k, v] of pairs) {
+        if (k && kw + 5 + 60 <= tw) {
+          const vw = tw - kw - 5;
+          const wrapped = hierTextW(v, P.subFs) <= vw ? [v] : hierWrap(v, P.subFs, 400, vw, 6);
+          wrapped.forEach((ws, i) => fn.lines.push({ cls: 'h-fdesc', k: i === 0 ? k : '', v: ws }));
+        } else {
+          const full = k ? `${k} ${v}` : v;
+          hierWrap(full, P.subFs, 400, tw, 6).forEach((ws) => fn.lines.push({ cls: 'h-fdesc', text: ws }));
+        }
+      }
+      if (fn.who) hierWrap(fn.who, P.subFs, 400, tw, 4).forEach((s) => fn.lines.push({ cls: 'h-fwho', text: s }));
+    }
+  };
+
+  if (pre) {
+    /* ---- fast O(1) path: consume CI-precalculated iteratively optimized layout & spline rivers */
+    P = {
+      wide: true, gut: pre.gut, padL: pre.padL, padR: pre.padR,
+      nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5,
+      minW: 114, maxW: 204, depth: 7, r: 8,
+      h: pre.nodeH.slice(), slabH: pre.slabH,
+    };
+    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 30 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 30, 2));
+    P.subW = (n) => {
+      const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierTextW(v, P.subFs)));
+      return { ps, lw, rw, w: lw ? lw + 4 + rw : rw };
+    };
+    R = [];
+    band = [];
+    pre.rows.forEach((rowObj, t) => {
+      const arr = [];
+      for (const nd of rowObj.nodes) {
+        const n = N.get(nd.key);
+        if (!n) continue;
+        n.t = t; n.x = nd.x; n.w = nd.w; n.cx = nd.cx;
+        arr.push(n);
+      }
+      R.push(arr);
+      band.push(rowObj.band);
+    });
+    RL = R.length - 1; FL = RL + 1; tiers = RL + 1 + (F.length ? 1 : 0);
+    const fByK = new Map(F.map((fn) => [fn.key, fn]));
+    const fOrd = [];
+    for (const sl of pre.slabs || []) {
+      const fn = fByK.get(sl.key);
+      if (!fn) continue;
+      fn.t = FL; fn.x = sl.x; fn.w = sl.w; fn.cx = sl.cx;
+      fOrd.push(fn);
+    }
+    if (fOrd.length === F.length) { F.length = 0; F.push(...fOrd); }
+    else F.forEach((fn) => { fn.t = FL; });
+    fillSlabLines();
+    let slabExtra = 0;
+    if (F.length) {
+      const needSlabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
+      if (needSlabH > P.slabH) { slabExtra = needSlabH - P.slabH; P.slabH = needSlabH; }
+    }
+    emptyH = 54; topBandH = emptyH + 28; topH = TOP_TIERS.length * topBandH;
+    W = pre.W;
+    sx0 = P.gut + P.padL; sx1 = W - P.padR; stageW = sx1 - sx0;
+    rowTop = pre.rowTop.map((v) => v + topH);
+    gapH = pre.gapH.slice();
+    H = Math.ceil(pre.H + topH + slabExtra);
+  } else {
+  /* ---- runtime fallback: tiers, crossing-minimised order, and runtime spline routing */
+  R = Array.from({ length: L + 1 }, () => []);
   for (const n of N.values()) { n.t = L - lvl.get(n.key); R[n.t].push(n); }
   R.forEach((row) => row.sort((a, b) => a.ord - b.ord));
   const linked = new Set(CE.flatMap((e) => [e.a, e.b]));
@@ -656,19 +792,10 @@ function hierarchyHtml() {
     iso.forEach((n, i) => (i % 2 ? core.unshift(n) : core.push(n)));
     R[t] = core;
   });
-  const maxTierLv = Math.min(2, L);     // cap at IP (lv 2) so multi-level IP stacks (e.g. SerDes IPs -> SerDes Cores) stay in IP, not SoC
-  const band = R.map((_, t) => maxTierLv - Math.min(2, L - t));      // row -> tier (the rows of a wrapped tier share one band)
+  band = R.map((_, t) => maxTierLv - Math.min(2, L - t));      // row -> tier (the rows of a wrapped tier share one band)
 
   /* ---- sizes: wide layout with a label gutter, or a compact one (rotated tier names) for phones */
-  const avail = hierAvail();
-  HIER.avail = avail;
   const span = (e) => [byKey(e.a).t, byKey(e.b).t];
-  const byProv = new Map();
-  for (const e of E) { if (!byProv.has(e.b)) byProv.set(e.b, []); byProv.get(e.b).push(e); }
-  const provSpan = (pk) => {
-    const es = byProv.get(pk);
-    return [Math.min(...es.map((e) => byKey(e.a).t)), byKey(pk).t];
-  };
   let pass = [];
   const relevel = () => {
     R.forEach((row, t) => row.forEach((n) => { n.t = t; }));
@@ -679,27 +806,6 @@ function hierarchyHtml() {
     for (const pk of byProv.keys()) { const [ta, tb] = provSpan(pk); for (let t = ta + 1; t < tb; t++) pass[t]++; }
   };
   relevel();
-  const fmtDateUS = (s) => {
-    if (!s) return '';
-    const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m) return `${m[2]}/${m[3]}/${m[1]}`;
-    const d = new Date(s);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' });
-  };
-  const metaOf = (n) => {
-    const c0 = byId[n.ids[0]];
-    const sha = c0?.commit && c0.commit !== 'missing' ? String(c0.commit).slice(0, 7) : '';
-    const date = fmtDateUS(c0?.commit_date || c0?.generated);
-    return { sha, date, text: [sha, date].filter(Boolean).join(' · ') };
-  };
-  const subPairs = (n) => {
-    if (allTechs.length) {
-      const ps = allTechs.filter((t) => (n.byTech[t] || 0) > 0).map((t) => [`${techShort(t)}:`, plural(n.byTech[t], 'design')]);
-      if (ps.length) return ps;
-    }
-    return n.count ? [['', plural(n.count, 'design')]] : [];
-  };
-  const subLines = (n) => subPairs(n).map(([k, v]) => (k ? `${k} ${v}` : v));
   const MODES = {
     wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 9.5, depth: 7, gapH: 38, r: 8 },
     medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 9.5, depth: 7, gapH: 36, r: 8 },
@@ -731,7 +837,6 @@ function hierarchyHtml() {
     // a slab fits its name and counts on one line and its description / users on one line each (wrapped beyond
     // that); when the libraries are what makes the stage too wide, the counts go under the name and the texts
     // wrap onto more lines instead, keeping all foundation slabs the same width
-    const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
     const slabDescW = (fn, wrapLines) => {
       const pairs = dlines(fn).map((s) => { const m = s.match(/^([^:]+:)\s*(.*)$/); return m ? [m[1], m[2]] : ['', s]; });
       const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
@@ -751,7 +856,7 @@ function hierarchyHtml() {
     P.W = P.gut + P.padL + P.need + P.padR;
     return P;
   };
-  let P = mk('wide');
+  P = mk('wide');
   if (P.W > avail) P = mk('medium');
   if (P.W > avail) { const c = mk('compact'); if (c.W <= avail) P = c; }      // smaller boxes, one row per tier
   // on a desktop a tier still too wide for the panel wraps onto two rows (bracketed as one tier in the gutter),
@@ -772,14 +877,14 @@ function hierarchyHtml() {
   }
   if (P.W > avail) P = mk('compact');
   if (P.W > avail && P.W - avail < 80) { const c = mk('compact', true); if (c.W <= avail) P = c; }
-  const W = Math.max(avail, Math.ceil(P.W));
-  const sx0 = P.gut + P.padL, sx1 = W - P.padR, S = sx1 - sx0;
+  W = Math.max(avail, Math.ceil(P.W));
+  sx0 = P.gut + P.padL; sx1 = W - P.padR; stageW = sx1 - sx0;
 
   /* ---- x: each tier centred in its band, gaps capped */
   R.forEach((row) => {
     const n = row.length, sw = row.reduce((a, nd) => a + P.nw(nd), 0);
-    const g = n > 1 ? Math.max(P.gapMin, Math.min(P.gapMax, (S - sw) / n)) : 0;
-    let x = sx0 + (S - (sw + (n - 1) * g)) / 2;
+    const g = n > 1 ? Math.max(P.gapMin, Math.min(P.gapMax, (stageW - sw) / n)) : 0;
+    let x = sx0 + (stageW - (sw + (n - 1) * g)) / 2;
     row.forEach((nd) => { nd.w = P.nw(nd); nd.x = x; nd.cx = x + nd.w / 2; x += nd.w + g; });
   });
   // foundation slabs: one platform across the stage; order and boundaries chosen so most links drop straight down
@@ -818,7 +923,7 @@ function hierarchyHtml() {
   const placeSlabs = () => {
     const gap = 16, k = F.length;
     const users = F.map((fn) => slabUsers(fn));
-    const wEach = (S - (k - 1) * gap) / k;
+    const wEach = (stageW - (k - 1) * gap) / k;
     const ws = F.map(() => wEach);
     const cost = (order) => {
       let x = sx0, c = 0;
@@ -904,7 +1009,7 @@ function hierarchyHtml() {
   };
   const clampF = (fn, x) => Math.min(fn.x + fn.w - 16, Math.max(fn.x + 16, x));
   const xs0 = new Map(E.map((e) => [e, { ...e.xs }]));      // pass-throughs only, before any port is placed
-  let gapTracks = [], gapSegs = [];
+  gapTracks = []; gapSegs = [];
   // a straight link (no run in a gap) crosses every run that spans it
   const straightCost = (segs) => {
     let c = 0;
@@ -1087,49 +1192,19 @@ function hierarchyHtml() {
   }
   if (order.size && route(order) > crossed) route();
   // slab text: name (+ counts when they fit beside it), description lines (one per PDK), users when only a few
-  const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
-  for (const fn of F) {
-    const tw = fn.w - 32;
-    fn.lines = [];
-    fn.cntFits = hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 40 <= fn.w;
-    if (!fn.cntFits) fn.lines.push({ cls: 'h-fdesc', text: hierFit(fn.cnt, P.subFs, 400, tw) });
-    const pairs = dlines(fn).map((s) => {
-      const m = s.match(/^([^:]+:)\s*(.*)$/);
-      return m ? [m[1], m[2]] : ['', s];
-    });
-    const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
-    fn.colonX = kw ? fn.x + 16 + kw : 0;
-    for (const [k, v] of pairs) {
-      if (k && kw + 5 + 60 <= tw) {
-        const vw = tw - kw - 5;
-        const wrapped = hierTextW(v, P.subFs) <= vw ? [v] : hierWrap(v, P.subFs, 400, vw, 6);
-        wrapped.forEach((ws, i) => fn.lines.push({ cls: 'h-fdesc', k: i === 0 ? k : '', v: ws }));
-      } else {
-        const full = k ? `${k} ${v}` : v;
-        hierWrap(full, P.subFs, 400, tw, 6).forEach((ws) => fn.lines.push({ cls: 'h-fdesc', text: ws }));
-      }
-    }
-    if (fn.who) hierWrap(fn.who, P.subFs, 400, tw, 4).forEach((s) => fn.lines.push({ cls: 'h-fwho', text: s }));
-  }
-  const slabBody = (n) => 36 + 17 * n;               // name line + n more lines
+  fillSlabLines();
   P.slabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
 
   /* ---- y: rows and the routing gaps between them */
-  const ALL_TOP_TIERS = [
-    { lv: 3, key: 'p:soc', name: 'SOC', desc: 'System-on-chip integration', meta: '0 generators · placeholder', boxName: 'SoC placeholder', boxSub: 'Full-chip mixed-signal SoC — no generators yet' },
-    { lv: 2, key: 'p:ip', name: 'IP', desc: 'Subsystem & macro IP cores', meta: '0 generators · placeholder', boxName: 'IP placeholder', boxSub: 'Multi-module analog/mixed-signal IP — no generators yet' },
-  ];
-  const filtered = !!(S.tech || S.vdd || S.ver || S.stage !== DEFAULTS.stage || S.fb !== DEFAULTS.fb);
-  const TOP_TIERS = filtered ? [] : ALL_TOP_TIERS.filter((tp) => tp.lv > L);
-  const emptyH = P.wide ? 54 : 50;
-  const topBandH = emptyH + 28;
-  const topH = TOP_TIERS.length * topBandH;
-  const rowH = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
+  emptyH = P.wide ? 54 : 50;
+  topBandH = emptyH + 28;
+  topH = TOP_TIERS.length * topBandH;
+  const rowHrt = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
   const top = topH + 14, bot = 14;
-  const rowTop = [], gapH = [];
+  rowTop = []; gapH = [];
   let y = top;
   for (let t = 0; t < tiers; t++) {
-    rowTop[t] = y; y += rowH(t);
+    rowTop[t] = y; y += rowHrt(t);
     if (t < tiers - 1) {
       const nl = gapTracks[t];
       const minG = P.wide ? 40 : 36, maxG = P.wide ? 68 : 60, step = P.wide ? 2.8 : 2.5;
@@ -1137,7 +1212,9 @@ function hierarchyHtml() {
       y += gapH[t];
     }
   }
-  const H = Math.ceil(y + bot);
+  H = Math.ceil(y + bot);
+  } /* end else runtime fallback */
+  const rowH = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
   const yIn = (k) => rowTop[byKey(k).t];
   const yOut = (n) => rowTop[n.t] + P.h[n.t] + (n.group ? 8 : 0);
 
@@ -1236,11 +1313,44 @@ function hierarchyHtml() {
   }
   gutter += `<line class="h-gline" x1="${P.gut - 0.5}" x2="${P.gut - 0.5}" y1="${P.wide ? 14 : 10}" y2="${H - (P.wide ? 14 : 10)}"/>`;
 
-  // per-provider categorical color palette (ordered spatially so horizontally adjacent boxes contrast cleanly)
-  const provColor = new Map();
+  // unified original color scheme: generator-built arrows in hub accent orange, foundation arrows in neutral slate
+  const portInfo = new Map();
+  let edgesSvg = '';
+  if (pre) {
+    const preTrunkSvg = (tr) => {
+      const pk = tr.pk, es = byProv.get(pk) || [], b = byKey(pk);
+      if (!b || !es.length) return '';
+      portInfo.set(pk, { x: tr.xe, y: tr.ye + topH, w: tr.portW });
+      const tid = `t:${pk}`;
+      const users = tr.users || [...new Set(es.map((e) => e.a))];
+      const who = users.map((k) => byKey(k)?.label || k);
+      if (es.length === 1) {
+        info.set(tid, `<b>${esc(byKey(es[0].a).label)}</b> · built from <b>${esc(b.label)}</b>: ${esc(why(es[0]))}`);
+      } else {
+        info.set(tid, `<b>${esc(and(who))}</b> are built from <b>${esc(b.label)}</b> (${es.length} blocks merged)<br>${items(es.map((e) => [byKey(e.a).label, cut(why(e), 110)]))}`);
+      }
+      const tip = es.length === 1
+        ? edgeTip(es[0])
+        : `${and(who)} are built from ${b.label} (${es.length} blocks merged)\n${es.map((e) => `• ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
+      const halos = tr.shapes.map((d) => `<path class="h-halo" d="${d}"/>`).join('') + `<path class="h-halo" d="${tr.ahD}"/>`;
+      const ribs = tr.shapes.map((d) => `<path class="h-rib" d="${d}"/>`).join('');
+      const pins = tr.pins.map(([px, py]) => `<circle class="h-pin" cx="${px}" cy="${py}" r="2.3"/>`).join('');
+      const hits = tr.hits.map((d) => `<path class="h-hit" d="${d}"/>`).join('');
+      return `<g class="h-trunk${tr.isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${esc(users.join('|'))}"><title>${esc(tip)}</title><g class="h-halos">${halos}</g><g class="h-paint">${ribs}${pins}<path class="h-ah" d="${tr.ahD}"/></g>${hits}</g>`;
+    };
+    const preEdgeSvg = (ed) => {
+      const e = EK.get(`${ed.a}>${ed.b}`);
+      if (!e) return '';
+      const a = byKey(ed.a), b = byKey(ed.b), tipY = ed.ye - 2.2;
+      const sw = ed.isF ? 1.6 : 2.1;
+      info.set(e.id, `<b>${esc(a.label)}</b> · built from <b>${esc(b.label)}</b>: ${esc(why(e))}`);
+      return `<g class="h-edge${ed.isF ? ' f' : ''}" data-id="${e.id}" data-a="${esc(ed.a)}" data-b="${esc(ed.b)}" style="--sw:${f1(sw)}px"><title>${esc(edgeTip(e))}</title>
+        <path class="h-halo" d="${ed.d}"/><path class="h-e" d="${ed.d}"/><circle class="h-pin" cx="${ed.x0}" cy="${ed.y0}" r="2.4"/>
+        <path class="h-ah" d="M${f1(ed.xe - 4)},${f1(tipY - 7.5)} Q${f1(ed.xe)},${f1(tipY - 5.8)} ${f1(ed.xe + 4)},${f1(tipY - 7.5)} L${f1(ed.xe)},${f1(tipY)} Z"/></g>`;
+    };
+    edgesSvg = `<g class="h-trunks">${(pre.trunks || []).map(preTrunkSvg).join('')}</g><g class="h-elinks">${(pre.edges || []).map(preEdgeSvg).join('')}</g>`;
+  } else {
   const compProvs = [...N.values()].filter((n) => byProv.has(n.key)).sort((a, b) => a.t - b.t || a.cx - b.cx);
-  compProvs.forEach((n, i) => provColor.set(n.key, `var(--hc${i % 12})`));
-  F.forEach((fn, i) => { if (byProv.has(fn.key)) provColor.set(fn.key, `var(--hf${i % 2})`); });
 
   // edges: smooth organic tapered cubic-Bézier spline rivers that merge tangentially per provider;
   // individual edge centerlines are recorded during trunk construction for crisp single-user highlighting
@@ -1341,7 +1451,6 @@ function hierarchyHtml() {
   const ribbonFromCubics = (cubics, halfWAt, segsPer = 6) => {
     const n = cubics.length;
     if (!n) return '';
-    const R = [], L = [];
     const eps = 1e-3;
     const sample = (ci, t) => {
       const s = (ci + t) / n;
@@ -1403,17 +1512,15 @@ function hierarchyHtml() {
     return d;
   };
 
-  const portInfo = new Map();
   const edgePaths = new Map();
   const edgeSvg = (e) => {
     const a = byKey(e.a), xe = e.xs[byKey(e.b).t], ye = yIn(e.b), tipY = ye - 2.2;
     const x0 = e.xs[a.t], y0 = yOut(a);
     const segs = edgePaths.get(e) || [];
     const d = segs.length ? `${segs.join(' ')} L${f1(xe)},${f1(tipY - 5.2)}` : `M${f1(x0)},${f1(y0)} L${f1(xe)},${f1(tipY - 5.2)}`;
-    const tc = provColor.get(e.b) || 'var(--accent)';
     const sw = e.kind === 'f' ? 1.6 : 2.1;
     info.set(e.id, `<b>${esc(a.label)}</b> · built from <b>${esc(byKey(e.b).label)}</b>: ${esc(why(e))}`);
-    return `<g class="h-edge${e.kind === 'f' ? ' f' : ''}" data-id="${e.id}" data-a="${esc(e.a)}" data-b="${esc(e.b)}" style="--tc:${tc};--sw:${f1(sw)}px"><title>${esc(edgeTip(e))}</title>
+    return `<g class="h-edge${e.kind === 'f' ? ' f' : ''}" data-id="${e.id}" data-a="${esc(e.a)}" data-b="${esc(e.b)}" style="--sw:${f1(sw)}px"><title>${esc(edgeTip(e))}</title>
       <path class="h-halo" d="${d}"/><path class="h-e" d="${d}"/><circle class="h-pin" cx="${f1(x0)}" cy="${f1(y0)}" r="2.4"/>
       <path class="h-ah" d="M${f1(xe - 4)},${f1(tipY - 7.5)} Q${f1(xe)},${f1(tipY - 5.8)} ${f1(xe + 4)},${f1(tipY - 7.5)} L${f1(xe)},${f1(tipY)} Z"/></g>`;
   };
@@ -1421,11 +1528,10 @@ function hierarchyHtml() {
     const es = byProv.get(pk);
     if (!es || !es.length) return '';
     const b = byKey(pk), isF = b.kind === 'f', [tMin, tb] = provSpan(pk);
-    const tc = provColor.get(pk) || 'var(--accent)';
     const xe = es[0].xs[tb], ye = yIn(pk), tipY = ye - 2.2;
     const swEnd = swOf(es.length, isF);
     const ahW = Math.max(4.0, swEnd * 1.15 + 2.0), ahH = Math.max(7.5, swEnd * 1.35 + 4.5), notch = Math.min(2.2, ahH * 0.24);
-    portInfo.set(pk, { x: xe, y: ye, w: Math.max(12, Math.min(28, ahW * 1.9)), color: tc });
+    portInfo.set(pk, { x: xe, y: ye, w: Math.max(12, Math.min(28, ahW * 1.9)) });
     const shapes = [], hits = [], pins = [];
     const addShape = (d, hitD) => {
       if (d) shapes.push(d);
@@ -1582,14 +1688,15 @@ function hierarchyHtml() {
     const ahD = `M${f1(xe - ahW)},${f1(tipY - ahH)} Q${f1(xe)},${f1(tipY - ahH + notch)} ${f1(xe + ahW)},${f1(tipY - ahH)} L${f1(xe)},${f1(tipY)} Z`;
     const halos = shapes.map((d) => `<path class="h-halo" d="${d}"/>`).join('') + `<path class="h-halo" d="${ahD}"/>`;
     const ribs = shapes.map((d) => `<path class="h-rib" d="${d}"/>`).join('');
-    return `<g class="h-trunk${isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${esc(users.join('|'))}" style="--tc:${tc}"><title>${esc(tip)}</title><g class="h-halos">${halos}</g><g class="h-paint">${ribs}${pins.join('')}<path class="h-ah" d="${ahD}"/></g>${hits.join('')}</g>`;
+    return `<g class="h-trunk${isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${esc(users.join('|'))}"><title>${esc(tip)}</title><g class="h-halos">${halos}</g><g class="h-paint">${ribs}${pins.join('')}<path class="h-ah" d="${ahD}"/></g>${hits.join('')}</g>`;
   };
   // paint foundation trunks underneath, then larger multi-user trunks, then compact local trunks on top
   const provOrder = [
     ...F.map((fn) => fn.key).filter((pk) => byProv.has(pk)),
     ...compProvs.map((n) => n.key).sort((a, b) => byProv.get(b).length - byProv.get(a).length),
   ];
-  const edgesSvg = `<g class="h-trunks">${provOrder.map(trunkSvg).join('')}</g><g class="h-elinks">${[...FE, ...CE].map(edgeSvg).join('')}</g>`;
+  edgesSvg = `<g class="h-trunks">${provOrder.map(trunkSvg).join('')}</g><g class="h-elinks">${[...FE, ...CE].map(edgeSvg).join('')}</g>`;
+  } /* end else runtime edgesSvg */
 
   // component nodes (links to their tab; a group opens its first member, the caption and list name them all)
   const outsOf = (k) => E.filter((e) => e.a === k);
@@ -1614,8 +1721,7 @@ function hierarchyHtml() {
     const { ps, lw, rw } = P.subW(n), colonX = n.cx + (lw - 4 - rw) / 2;
     const pi = portInfo.get(n.key);
     const portEl = pi ? `<rect class="h-port" x="${f1(pi.x - pi.w / 2)}" y="${f1(pi.y - 2)}" width="${f1(pi.w)}" height="4" rx="2"/>` : '';
-    const tcAttr = pi ? ` style="--tc:${pi.color}"` : '';
-    return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"${tcAttr}><title>${esc(tip)}</title>
+    return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
       <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8 + (n.group ? 8 : 0))}" height="${f1(h + 8 + (n.group ? 8 : 0))}" rx="12"/>${stack}
       <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${f1(h)}" rx="9"/>${portEl}
       ${nm.map((s, i) => `<text class="h-name" x="${f1(n.cx)}" y="${f1(ny + i * lh)}">${esc(hierFit(s, P.nameFs, 700, w - 18))}</text>`).join('')}
@@ -1644,16 +1750,15 @@ function hierarchyHtml() {
     }
     const pi = portInfo.get(fn.key);
     const portEl = pi ? `<rect class="h-port" x="${f1(pi.x - pi.w / 2)}" y="${f1(pi.y - 2)}" width="${f1(pi.w)}" height="4" rx="2"/>` : '';
-    const tcAttr = pi ? ` style="--tc:${pi.color}"` : '';
-    return `<g class="h-node h-found${used.length ? '' : ' unused'}" data-k="${esc(fn.key)}" tabindex="0" role="graphics-symbol" aria-label="${esc(aria)}"${tcAttr}><title>${esc(tip)}</title>
+    return `<g class="h-node h-found${used.length ? '' : ' unused'}" data-k="${esc(fn.key)}" tabindex="0" role="graphics-symbol" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
       <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8)}" height="${h + P.depth + 8}" rx="12"/>
       <rect class="h-slab-side" x="${f1(x)}" y="${f1(y0 + P.depth)}" width="${f1(w)}" height="${h}" rx="8"/>
       <rect class="h-slab" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="8"/>${portEl}${txt}</g>`;
   };
   const emptySvg = (tp, i) => {
     const h = emptyH, y0 = i * topBandH + (topBandH - h) / 2;
-    const w = Math.min(S - 20, Math.max(P.minW, hierTextW(tp.boxName, P.nameFs, 700) + 36, hierTextW(tp.boxSub, P.subFs) + 32));
-    const x = sx0 + (S - w) / 2, cx = x + w / 2, ny = y0 + h / 2 - 2, sy = ny + 16;
+    const w = Math.min(stageW - 20, Math.max(P.minW, hierTextW(tp.boxName, P.nameFs, 700) + 36, hierTextW(tp.boxSub, P.subFs) + 32));
+    const x = sx0 + (stageW - w) / 2, cx = x + w / 2, ny = y0 + h / 2 - 2, sy = ny + 16;
     const tip = `${tp.name} tier — ${tp.desc}\n${tp.boxSub}`;
     const aria = `${tp.name} tier (${tp.desc}): ${tp.boxSub}.`;
     info.set(tp.key, `<b>${esc(tp.name)} tier</b> · ${esc(tp.desc)} — ${esc(tp.boxSub)}`);
@@ -1689,10 +1794,12 @@ function hierarchyHtml() {
     (F.length ? `<li class="h-lt">Foundation<ul class="hlist">${F.map(listSlab).join('')}</ul></li>` : '');
   const label = `Block hierarchy diagram, ${TOP_TIERS.length + groups.length} tiers from top to bottom: ${TOP_TIERS.map((tp) => `${tp.name} (placeholder)`).join('; ')}; ${tierRows.map(([name, ns]) => `${name} (${ns.map((n) => n.label).join(', ')})`).join('; ')}${F.length ? `; Foundation (${F.map((f) => f.label).join(', ')})` : ''}. Arrows point from a block to what it is built from; focus a block for details.`;
   requestAnimationFrame(hierCaptionFit);        // once the section is on the page
-  return `<section class="panel hier"><div class="section-head"><h2>Block hierarchy</h2><span class="subtle h-legend">${legend}</span></div>
-    <div class="table-scroll h-scroll" style="scroll-padding-left:${P.gut}px"><div class="h-wrap" style="width:${W}px">
+  const edgeTf = pre && topH > 0 ? ` transform="translate(0,${f1(topH)})"` : '';
+  const wrapStyle = `width:${W}px${W < avail ? ';margin:0 auto' : ''}`;
+  return `<section class="panel hier" data-hier-mode="${pre ? 'precomputed' : 'runtime'}" data-hier-key="${esc(sigKey)}"><div class="section-head"><h2>Block hierarchy</h2><span class="subtle h-legend">${legend}</span></div>
+    <div class="table-scroll h-scroll" style="scroll-padding-left:${P.gut}px"><div class="h-wrap" style="${wrapStyle}">
       <svg class="h-gsvg${P.wide ? '' : ' compact'}" viewBox="0 0 ${P.gut} ${H}" width="${P.gut}" height="${H}" aria-hidden="true" focusable="false">${bands('g', false)}${gutter}</svg>
-      <svg class="hsvg${P.wide ? '' : ' compact'}" viewBox="${P.gut} 0 ${W - P.gut} ${H}" width="${W - P.gut}" height="${H}" role="group" aria-label="${esc(label)}">${bands('m', true)}<g class="h-edges">${edgesSvg}</g><g class="h-lit" aria-hidden="true"></g>${nodesSvg}</svg>
+      <svg class="hsvg${P.wide ? '' : ' compact'}" viewBox="${P.gut} 0 ${W - P.gut} ${H}" width="${W - P.gut}" height="${H}" role="group" aria-label="${esc(label)}">${bands('m', true)}<g class="h-edges"${edgeTf}>${edgesSvg}</g><g class="h-lit"${edgeTf} aria-hidden="true"></g>${nodesSvg}</svg>
     </div></div>
     <p class="h-info">${HIER.hint}</p>
     <details class="hmore h-more"><summary>Read the hierarchy as a list</summary>
@@ -2290,7 +2397,12 @@ async function render() {
   };
   try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (CAT && !document.documentElement.dataset.theme) render(); }); } catch (e) { /* old browsers */ }
   try {
-    CAT = await getJSON('data/catalog.json');
+    const [cat, hier] = await Promise.all([
+      getJSON('data/catalog.json'),
+      getJSON('data/hierarchy.json').catch(() => null),
+    ]);
+    CAT = cat;
+    HIER_PRE = hier;
   } catch (e) {
     $('#main').innerHTML = `<div class="empty-state">Could not load data/catalog.json — ${esc(e.message)}</div>`;
     return;

@@ -1090,6 +1090,15 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
 
     link_hierarchy(out, catalog)
     link_foundations(cfg, catalog)
+    sys.path.insert(0, str(HUB_ROOT / "tools"))
+    import hierarchy_opt  # noqa: E402
+    hier = hierarchy_opt.precompute_hierarchy(catalog, verbose=True, jobs=jobs)
+    (out / "data" / "hierarchy.json").write_text(json.dumps(hier, separators=(",", ":"), ensure_ascii=False))
+    build_info["hierarchy"] = {
+        "schema": hier.get("schema"),
+        "views": len(hier.get("views", {})),
+        "elapsed_s": hier.get("elapsed_s"),
+    }
     (out / "data" / "catalog.json").write_text(json.dumps(catalog, separators=(",", ":"), ensure_ascii=False))
     (out / "data" / "build.json").write_text(json.dumps(build_info, indent=1))
     budget = cfg.get("budget_mb", 1000)
@@ -1188,8 +1197,9 @@ def main(argv=None):
 
     if a.cmd == "serve":
         cat_file = a.out / "data" / "catalog.json"
+        hier_file = a.out / "data" / "hierarchy.json"
         cfg_file = a.config.resolve()
-        need_build = a.rebuild or not cat_file.is_file() or (cfg_file.is_file() and cfg_file.stat().st_mtime > cat_file.stat().st_mtime)
+        need_build = a.rebuild or not cat_file.is_file() or not hier_file.is_file() or (cfg_file.is_file() and cfg_file.stat().st_mtime > cat_file.stat().st_mtime)
         if need_build:
             sources = [(s, a.root.resolve() / s["repo"].split("/")[-1] / s.get("dir", "docs"))
                        for s in cfg["components"]]
