@@ -1502,7 +1502,7 @@ function hierarchyHtml() {
     const ahD = `M${f1(xe - ahW)},${f1(tipY - ahH)} Q${f1(xe)},${f1(tipY - ahH + notch)} ${f1(xe + ahW)},${f1(tipY - ahH)} L${f1(xe)},${f1(tipY)} Z`;
     const halos = shapes.map((d) => `<path class="h-halo" d="${d}"/>`).join('') + `<path class="h-halo" d="${ahD}"/>`;
     const ribs = shapes.map((d) => `<path class="h-rib" d="${d}"/>`).join('');
-    return `<g class="h-trunk${isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${users.map(esc).join(' ')}" style="--tc:${tc}"><title>${esc(tip)}</title><g class="h-halos">${halos}</g><g class="h-paint">${ribs}${pins.join('')}<path class="h-ah" d="${ahD}"/></g>${hits.join('')}</g>`;
+    return `<g class="h-trunk${isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${esc(users.join('|'))}" style="--tc:${tc}"><title>${esc(tip)}</title><g class="h-halos">${halos}</g><g class="h-paint">${ribs}${pins.join('')}<path class="h-ah" d="${ahD}"/></g>${hits.join('')}</g>`;
   };
   // paint foundation trunks underneath, then larger multi-user trunks, then compact local trunks on top
   const provOrder = [
@@ -1653,7 +1653,7 @@ function hierCaptionFit() {
       if (el.classList.contains('h-trunk')) {
         show.push(el);
         node(el.dataset.b)?.classList.add('nb');
-        (el.dataset.as || '').split(' ').filter(Boolean).forEach((k) => node(k)?.classList.add('nb'));
+        (el.dataset.as || '').split('|').filter(Boolean).forEach((k) => node(k)?.classList.add('nb'));
       } else if (el.classList.contains('h-edge')) {
         show.push(el);
         node(el.dataset.a)?.classList.add('nb');
@@ -1663,7 +1663,7 @@ function hierCaptionFit() {
         const inc = trunks.find((tr) => tr.dataset.b === k);
         if (inc) {
           show.push(inc);
-          (inc.dataset.as || '').split(' ').filter(Boolean).forEach((ak) => node(ak)?.classList.add('nb'));
+          (inc.dataset.as || '').split('|').filter(Boolean).forEach((ak) => node(ak)?.classList.add('nb'));
         }
         edges.forEach((g) => {
           if (g.dataset.a !== k) return;
