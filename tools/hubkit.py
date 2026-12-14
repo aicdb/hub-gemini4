@@ -583,6 +583,12 @@ def source_cache_key(cfg: dict, src: dict, commit: str | None, docs: Path | None
     return f"{src['id']}-{commit[:12]}-{hashlib.sha1(payload).hexdigest()[:12]}"
 
 
+def _shard_base(cfg: dict, src: dict, link: bool) -> str:
+    shard_id = src.get("shard") if not link else None
+    shard_cfg = (cfg.get("shards") or {}).get(shard_id) if shard_id else None
+    return shard_cfg.get("base", "") if shard_cfg else ""
+
+
 def _comp_dst(cfg: dict, src: dict, cid: str, out: Path, link: bool) -> Path:
     shard_id = src.get("shard") if not link else None
     shard_cfg = (cfg.get("shards") or {}).get(shard_id) if shard_id else None
@@ -717,9 +723,7 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
         if gha:
             print(f"::error title=hub component '{cid}' not published::" + " | ".join(rep.errors[:5]).replace("\n", " "))
         return False, 0, None
-    shard_id = src.get("shard") if not link else None
-    shard_cfg = (cfg.get("shards") or {}).get(shard_id) if shard_id else None
-    shard_base = shard_cfg.get("base", "") if shard_cfg else ""
+    shard_base = _shard_base(cfg, src, link)
     comp = normalize(ex, src, commit, shard_base=shard_base, commit_date=commit_date)
     dst = _comp_dst(cfg, src, cid, out, link)
     if dst.exists():
@@ -956,9 +960,16 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
         if not link and _is_shard_cached(cfg, src, use_skey, out):
             scf = _shard_cache_file(cfg, src, use_skey)
             data = json.loads(gzip.decompress(scf.read_bytes()))
+            shard_base = _shard_base(cfg, src, link)
             for e in data["entries"]:
                 sub_cid = e["cid"]
-                (out / "data" / "components" / f"{sub_cid}.json").write_text(data["components"][sub_cid])
+                c_txt = data["components"][sub_cid]
+                c_obj = json.loads(c_txt)
+                want_base = f"{shard_base}c/{sub_cid}/"
+                if c_obj.get("base") != want_base:
+                    c_obj["base"] = want_base
+                    c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
+                (out / "data" / "components" / f"{sub_cid}.json").write_text(c_txt)
                 catalog["components"].append(e["catalog_item"])
                 build_info["sources"][sub_cid] = e["build_info"]
                 total += e["size"]
@@ -972,6 +983,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
                 meta = json.loads((scache / "meta.json").read_text())
                 if not commit_date and not all(e.get("catalog_item", {}).get("commit_date") for e in meta["entries"]):
                     raise ValueError("missing commit_date in cache")
+                shard_base = _shard_base(cfg, src, link)
                 comps_map = {}
                 for e in meta["entries"]:
                     sub_cid = e["cid"]
@@ -980,12 +992,18 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
                         e["build_info"]["commit_date"] = commit_date
                     c_path = scache / "components" / f"{sub_cid}.json"
                     c_txt = c_path.read_text()
-                    if commit_date:
-                        c_obj = json.loads(c_txt)
-                        if not c_obj.get("commit_date"):
-                            c_obj["commit_date"] = commit_date
-                            c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
-                            c_path.write_text(c_txt)
+                    c_obj = json.loads(c_txt)
+                    changed = False
+                    want_base = f"{shard_base}c/{sub_cid}/"
+                    if c_obj.get("base") != want_base:
+                        c_obj["base"] = want_base
+                        changed = True
+                    if commit_date and not c_obj.get("commit_date"):
+                        c_obj["commit_date"] = commit_date
+                        changed = True
+                    if changed:
+                        c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
+                        c_path.write_text(c_txt)
                     comps_map[sub_cid] = c_txt
                     (out / "data" / "components" / f"{sub_cid}.json").write_text(c_txt)
                     _sync_dir(scache / "c" / sub_cid, _comp_dst(cfg, src, sub_cid, out, link))
@@ -1089,8 +1107,13 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
 
 def serve(directory: Path, port: int, host: str = "127.0.0.1", root: Path | None = None):
     cfg = json.loads((HUB_ROOT / "sources.json").read_text()) if (HUB_ROOT / "sources.json").is_file() else {}
-    shards = {s["base"]: (HUB_ROOT / s["path"]).resolve()
-              for s in (cfg.get("shards") or {}).values() if s.get("base") and s.get("path")}
+    shards = {}
+    for s in (cfg.get("shards") or {}).values():
+        if s.get("base") and s.get("path"):
+            bpath = urllib.parse.urlparse(s["base"]).path or s["base"]
+            if not bpath.startswith("/"):
+                bpath = "/" + bpath
+            shards[bpath] = (HUB_ROOT / s["path"]).resolve()
     repo_root = (root or HUB_ROOT.parent).resolve()
     site_dir = directory.resolve()
     if (site_dir / "data" / "catalog.json").is_file():

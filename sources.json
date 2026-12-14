@@ -88,7 +88,7 @@
     "assets-1": {
       "repo": "aicdb/hub-gemini4-assets-1",
       "path": "assets-1/site",
-      "base": "/hub-gemini4-assets-1/"
+      "base": "https://aicdb.github.io/hub-gemini4-assets-1/"
     }
   },
   "components": [

@@ -78,7 +78,7 @@ jobs:
           fi
           fp=$( (git rev-parse HEAD; cat sources.lock) | sha256sum | cut -c1-16)
           echo "fingerprint=${fp}" >> "$GITHUB_OUTPUT"
-          live=$(curl -fsS "https://aicdb.github.io/hub-gemini4/data/build.json" 2>/dev/null | jq -r '.fingerprint // ""' || true)
+          live=$(curl -fsSL "https://aicdb.dev/data/build.json" 2>/dev/null | jq -r '.fingerprint // ""' || true)
           echo "live fingerprint: '${live}'  new: '${fp}'"
           if [ "${EVENT}" = "schedule" ] && [ "${live}" = "${fp}" ]; then
             echo "Nothing changed since the last deploy; skipping."

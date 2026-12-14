@@ -116,10 +116,21 @@ async function loadComp(id) {
   }
   return COMPS.get(id);
 }
+const SHARD_ORIGIN = 'https://aicdb.github.io';
+const SHARD_PREFIX = '/hub-gemini4-assets-1/';
+const assetBase = (base) => {
+  if (!base) return '';
+  const local = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  if (local && base.startsWith(`${SHARD_ORIGIN}/`)) return base.slice(SHARD_ORIGIN.length);
+  if (!local && location.hostname !== 'aicdb.github.io' && base.startsWith(SHARD_PREFIX)) {
+    return SHARD_ORIGIN + base;
+  }
+  return base;
+};
 const asset = (c, p) => {
   if (!p) return '';
   if (c._packOf?.[p] !== undefined) return `#pack:${c.id}:${p}`;
-  return c.base + p.split('/').map(encodeURIComponent).join('/');
+  return assetBase(c.base) + p.split('/').map(encodeURIComponent).join('/');
 };
 const JSON_CACHE = new Map();
 const BLOB_CACHE = new Map();
