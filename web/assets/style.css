@@ -21,6 +21,10 @@
   --noevalbg: #fbf6f1;
   --shadow: 0 2px 10px rgba(120, 50, 30, 0.06);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --h-halo: #fffaf6;
+  --hc0: #c4372f; --hc1: #1d6fb8; --hc2: #1f8a5b; --hc3: #b85d0b; --hc4: #7c3aed; --hc5: #0e7c86;
+  --hc6: #be185d; --hc7: #4f46e5; --hc8: #657b12; --hc9: #9a3412; --hc10: #0284c7; --hc11: #86198f;
+  --hf0: #786d66; --hf1: #64748b;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -29,6 +33,10 @@
     --line: #4a332d; --accent: #ff8f6b; --accent-soft: #3d221d; --on-accent: #1a1210;
     --good: #86efac; --goodbg: #12301f; --warn: #fcd34d; --warnbg: #3a2e0d;
     --bad: #fca5a5; --badbg: #3b1515; --nonebg: #3a2b27; --noevalbg: #33241f; --shadow: none;
+    --h-halo: #241917;
+    --hc0: #ff7b61; --hc1: #60a5fa; --hc2: #34d399; --hc3: #fbbf24; --hc4: #c084fc; --hc5: #22d3ee;
+    --hc6: #f472b6; --hc7: #818cf8; --hc8: #a3e635; --hc9: #fb923c; --hc10: #38bdf8; --hc11: #e879f9;
+    --hf0: #a89b93; --hf1: #94a3b8;
   }
 }
 :root[data-theme="dark"] {
@@ -37,6 +45,10 @@
   --line: #4a332d; --accent: #ff8f6b; --accent-soft: #3d221d; --on-accent: #1a1210;
   --good: #86efac; --goodbg: #12301f; --warn: #fcd34d; --warnbg: #3a2e0d;
   --bad: #fca5a5; --badbg: #3b1515; --nonebg: #3a2b27; --noevalbg: #33241f; --shadow: none;
+  --h-halo: #241917;
+  --hc0: #ff7b61; --hc1: #60a5fa; --hc2: #34d399; --hc3: #fbbf24; --hc4: #c084fc; --hc5: #22d3ee;
+  --hc6: #f472b6; --hc7: #818cf8; --hc8: #a3e635; --hc9: #fb923c; --hc10: #38bdf8; --hc11: #e879f9;
+  --hf0: #a89b93; --hf1: #94a3b8;
 }
 
 * { box-sizing: border-box; }
@@ -390,16 +402,24 @@ nav.tabs a.grouped { padding-left: 8px; padding-right: 8px; }
 .h-edges { transition: opacity 0.15s; }
 .h-edges .h-elinks { display: none; }
 .h-lit { pointer-events: none; }
-.h-e { fill: none; stroke: var(--accent); stroke-width: var(--sw, 1.5px); stroke-linejoin: round; stroke-linecap: round; }
-.h-ah, .h-pin { fill: var(--accent); }
-.h-edge.f .h-e, .h-trunk.f .h-e, .h-key.f .h-e { stroke: var(--h-flink); }
-.h-edge.f .h-ah, .h-edge.f .h-pin, .h-trunk.f .h-ah, .h-trunk.f .h-pin, .h-key.f .h-ah, .h-key.f .h-pin { fill: var(--h-flink); }
+.h-e { fill: none; stroke: var(--tc, var(--accent)); stroke-width: var(--sw, 1.5px); stroke-linejoin: round; stroke-linecap: round; }
+.h-rib { fill: var(--tc, var(--accent)); stroke: none; }
+.h-ah, .h-pin, .h-port { fill: var(--tc, var(--accent)); }
+.h-port { stroke: var(--h-halo); stroke-width: 1; }
+.h-halo { fill: none; stroke: var(--h-halo); stroke-width: 3.2px; stroke-linejoin: round; stroke-linecap: round; opacity: 0.9; }
+.h-trunk .h-paint { opacity: 0.8; transition: opacity 0.15s; }
+.h-trunk.f .h-paint { opacity: 0.62; }
+.h-edge.f .h-e, .h-key.f .h-e { stroke: var(--tc, var(--h-flink)); }
+.h-edge.f .h-ah, .h-edge.f .h-pin, .h-key.f .h-ah, .h-key.f .h-pin { fill: var(--tc, var(--h-flink)); }
 .h-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
-.hsvg.hl .h-node:not(.on):not(.nb), .hsvg.hl .h-edges { opacity: 0.16; }   /* traced links: copies in .h-lit */
-.hsvg.hl .h-edge.on .h-e, .hsvg.hl .h-trunk.on .h-e { stroke-width: calc(var(--sw, 1.5px) + 0.5px); }
-.hsvg.hl .h-edge.f.on .h-e, .hsvg.hl .h-trunk.f.on .h-e { stroke: var(--ink); }
-.hsvg.hl .h-edge.f.on .h-ah, .hsvg.hl .h-edge.f.on .h-pin, .hsvg.hl .h-trunk.f.on .h-ah, .hsvg.hl .h-trunk.f.on .h-pin { fill: var(--ink); }
-.hsvg.hl .h-node.nb .h-box, .hsvg.hl .h-node.nb .h-slab { stroke: var(--accent); }
+.hsvg.hl .h-node:not(.on):not(.nb), .hsvg.hl .h-edges { opacity: 0.13; }   /* traced links: copies in .h-lit */
+.h-lit .h-trunk .h-paint { opacity: 1; }
+.h-lit .h-edge .h-e { stroke-width: calc(var(--sw, 1.8px) + 0.5px); }
+.h-lit .h-edge .h-halo { stroke-width: calc(var(--sw, 1.8px) + 3.8px); }
+.h-lit .h-edge.f .h-e { stroke: var(--ink); }
+.h-lit .h-edge.f .h-ah, .h-lit .h-edge.f .h-pin { fill: var(--ink); }
+.h-lit .h-trunk.f .h-rib, .h-lit .h-trunk.f .h-ah, .h-lit .h-trunk.f .h-pin { fill: var(--ink); }
+.hsvg.hl .h-node.nb .h-box, .hsvg.hl .h-node.nb .h-slab { stroke: var(--tc, var(--accent)); stroke-width: 1.4; }
 @media (prefers-reduced-motion: reduce) { .h-node, .h-edges { transition: none; } }
 .h-info { margin: 10px 2px 2px; min-height: 3em; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .h-info b { color: var(--ink); font-weight: 600; }

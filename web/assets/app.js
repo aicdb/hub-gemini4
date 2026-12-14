@@ -663,7 +663,8 @@ function hierarchyHtml() {
     iso.forEach((n, i) => (i % 2 ? core.unshift(n) : core.push(n)));
     R[t] = core;
   });
-  const band = R.map((_, t) => t);      // row -> tier (the rows of a wrapped tier share one band)
+  const maxTierLv = Math.min(2, L);     // cap at IP (lv 2) so multi-level IP stacks (e.g. SerDes IPs -> SerDes Cores) stay in IP, not SoC
+  const band = R.map((_, t) => maxTierLv - Math.min(2, L - t));      // row -> tier (the rows of a wrapped tier share one band)
 
   /* ---- sizes: wide layout with a label gutter, or a compact one (rotated tier names) for phones */
   const avail = hierAvail();
@@ -707,9 +708,9 @@ function hierarchyHtml() {
   };
   const subLines = (n) => subPairs(n).map(([k, v]) => (k ? `${k} ${v}` : v));
   const MODES = {
-    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 9, depth: 7, gapH: 38, r: 6 },
-    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 9, depth: 7, gapH: 36, r: 6 },
-    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 8, depth: 6, gapH: 34, r: 5 },
+    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 9.5, depth: 7, gapH: 38, r: 8 },
+    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 9.5, depth: 7, gapH: 36, r: 8 },
+    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 8.5, depth: 6, gapH: 34, r: 7 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
@@ -1147,7 +1148,7 @@ function hierarchyHtml() {
   const yOut = (n) => rowTop[n.t] + P.h[n.t] + (n.group ? 8 : 0);
 
   /* ---- texts shared by tooltips, the caption and the list */
-  const lvOf = (t) => L - band[t];
+  const lvOf = (t) => maxTierLv - band[t];
   const tierName = (t) => (t === FL ? 'Foundation' : L === 0 ? 'Generators' : lvOf(t) === 0 ? 'Building blocks' : lvOf(t) === 1 ? 'Module' : lvOf(t) === 2 ? 'IP' : 'SOC');
   const techs = [...new Set(F.flatMap((fn) => [fn.f.technology].flat()).filter(Boolean))].map((x) => techLabel(x).replace(/\s*\(.*\)\s*$/, '')).join(', ');
   const tierDesc = (t) => (t === FL ? 'Technology libraries' : L === 0 ? 'Standalone generators' : lvOf(t) === 0 ? 'Reusable analog cells' : lvOf(t) === 1 ? 'Built from blocks below' : lvOf(t) === 2 ? 'Subsystem & macro IP cores' : 'System-on-chip integration');
@@ -1247,11 +1248,105 @@ function hierarchyHtml() {
   }
   gutter += `<line class="h-gline" x1="${P.gut - 0.5}" x2="${P.gut - 0.5}" y1="${P.wide ? 14 : 10}" y2="${H - (P.wide ? 14 : 10)}"/>`;
 
-  // edges: links to the same provider gradually merge into one progressively-widening trunk on the way down;
+  // per-provider categorical color palette (ordered spatially so horizontally adjacent boxes contrast cleanly)
+  const provColor = new Map();
+  const compProvs = [...N.values()].filter((n) => byProv.has(n.key)).sort((a, b) => a.t - b.t || a.cx - b.cx);
+  compProvs.forEach((n, i) => provColor.set(n.key, `var(--hc${i % 12})`));
+  F.forEach((fn, i) => { if (byProv.has(fn.key)) provColor.set(fn.key, `var(--hf${i % 2})`); });
+
+  // edges: links to the same provider merge via smooth filled tapered Bézier ribbons with tangential fillets;
   // individual edge paths are kept in .h-elinks for crisp single-user highlighting on hover/focus
   const swOf = (cnt, isF) => (isF
-    ? Math.min(4.6, 1.0 + 0.75 * Math.sqrt(Math.max(0, cnt - 1)))
-    : Math.min(5.2, 1.25 + 1.15 * Math.sqrt(Math.max(0, cnt - 1))));
+    ? Math.min(4.6, 1.05 + 0.72 * Math.sqrt(Math.max(0, cnt - 1)))
+    : Math.min(5.0, 1.3 + 1.08 * Math.sqrt(Math.max(0, cnt - 1))));
+  const K = 0.58;
+  const hRibbon = (x1, x2, y, w1, w2) => {
+    const dx = x2 - x1, len = Math.abs(dx);
+    if (len < 0.15) return '';
+    const dir = dx >= 0 ? 1 : -1, h1 = w1 / 2, h2 = w2 / 2;
+    const L = Math.min(26, len), xm = x1 + dir * L, xc = x1 + dir * L * 0.5;
+    return `M${f1(x1)},${f1(y - h1)} C${f1(xc)},${f1(y - h1)} ${f1(xc)},${f1(y - h2)} ${f1(xm)},${f1(y - h2)} L${f1(x2)},${f1(y - h2)} L${f1(x2)},${f1(y + h2)} L${f1(xm)},${f1(y + h2)} C${f1(xc)},${f1(y + h2)} ${f1(xc)},${f1(y + h1)} ${f1(x1)},${f1(y + h1)} Z`;
+  };
+  const vRibbon = (x, y1, y2, w1, w2) => {
+    const len = y2 - y1;
+    if (len < 0.15) return '';
+    const h1 = w1 / 2, h2 = w2 / 2, L = Math.min(22, len * 0.65), ym = y1 + L, yc = y1 + L * 0.5;
+    return `M${f1(x - h1)},${f1(y1)} C${f1(x - h1)},${f1(yc)} ${f1(x - h2)},${f1(yc)} ${f1(x - h2)},${f1(ym)} L${f1(x - h2)},${f1(y2)} L${f1(x + h2)},${f1(y2)} L${f1(x + h2)},${f1(ym)} C${f1(x + h2)},${f1(yc)} ${f1(x + h1)},${f1(yc)} ${f1(x + h1)},${f1(y1)} Z`;
+  };
+  const elbowV2H = (x0, yTop, yB, dir, rx, ry, w) => {
+    const h = w / 2, rxIn = Math.max(0.5, rx - h), ryIn = Math.max(0.5, ry - h);
+    const xOut = x0 - dir * h, xIn = x0 + dir * h, xEnd = x0 + dir * rx;
+    const yStart = Math.max(yTop, yB - ry);
+    return `M${f1(xOut)},${f1(yTop)} L${f1(xOut)},${f1(yStart)} C${f1(xOut)},${f1(yStart + (yB + h - yStart) * K)} ${f1(xEnd - dir * (rx + h) * K)},${f1(yB + h)} ${f1(xEnd)},${f1(yB + h)} L${f1(xEnd)},${f1(yB - h)} C${f1(xEnd - dir * rxIn * K)},${f1(yB - h)} ${f1(xIn)},${f1(yStart + ryIn * K)} ${f1(xIn)},${f1(yStart)} L${f1(xIn)},${f1(yTop)} Z`;
+  };
+  const elbowH2V = (xDown, yB, yBot, dir, rx, ry, w) => {
+    const h = w / 2, rxIn = Math.max(0.5, rx - h), ryIn = Math.max(0.5, ry - h);
+    const xStart = xDown - dir * rx, xOut = xDown + dir * h, xIn = xDown - dir * h;
+    const yEnd = Math.min(yBot, yB + ry);
+    return `M${f1(xStart)},${f1(yB - h)} C${f1(xStart + dir * (rx + h) * K)},${f1(yB - h)} ${f1(xOut)},${f1(yEnd - (yEnd - (yB - h)) * K)} ${f1(xOut)},${f1(yEnd)} L${f1(xOut)},${f1(yBot)} L${f1(xIn)},${f1(yBot)} L${f1(xIn)},${f1(yEnd)} C${f1(xIn)},${f1(yEnd - ryIn * K)} ${f1(xStart + dir * rxIn * K)},${f1(yB + h)} ${f1(xStart)},${f1(yB + h)} Z`;
+  };
+  const mergeTrib = (x0, yTop, yB, dir, rx, ry, wU, wNext) => {
+    // tangential curved tributary sweeping smoothly into the top of the widening bus (zero 90° T-joint)
+    const hU = wU / 2, hN = wNext / 2;
+    const xOut = x0 - dir * hU, xIn = x0 + dir * hU, xEnd = x0 + dir * rx;
+    const yStart = Math.max(yTop, yB - ry);
+    const rxIn = Math.max(0.5, rx - hU), ryIn = Math.max(0.5, (yB - hN) - yStart);
+    const yOuterEnd = yB + Math.min(hN, hU) * 0.4;
+    return `M${f1(xOut)},${f1(yTop)} L${f1(xOut)},${f1(yStart)} C${f1(xOut)},${f1(yStart + (yOuterEnd - yStart) * K)} ${f1(xEnd - dir * (rx + hU) * K)},${f1(yOuterEnd)} ${f1(xEnd)},${f1(yOuterEnd)} L${f1(xEnd)},${f1(yB - hN)} C${f1(xEnd - dir * rxIn * K)},${f1(yB - hN)} ${f1(xIn)},${f1(yStart + ryIn * K)} ${f1(xIn)},${f1(yStart)} L${f1(xIn)},${f1(yTop)} Z`;
+  };
+  const sRibbon = (x1, y1, x2, y2, yMid, w1, w2) => {
+    // smooth vertical S-curve ribbon from (x1, y1) width w1 to (x2, y2) width w2 around inflection yMid
+    const h1 = w1 / 2, h2 = w2 / 2;
+    const ys = Math.max(y1, yMid - Math.min(14, (yMid - y1) * 0.7));
+    const ye = Math.min(y2, yMid + Math.min(14, (y2 - yMid) * 0.7));
+    const yc = (ys + ye) / 2;
+    return `M${f1(x1 - h1)},${f1(y1)} L${f1(x1 - h1)},${f1(ys)} C${f1(x1 - h1)},${f1(yc)} ${f1(x2 - h2)},${f1(yc)} ${f1(x2 - h2)},${f1(ye)} L${f1(x2 - h2)},${f1(y2)} L${f1(x2 + h2)},${f1(y2)} L${f1(x2 + h2)},${f1(ye)} C${f1(x2 + h2)},${f1(yc)} ${f1(x1 + h1)},${f1(yc)} ${f1(x1 + h1)},${f1(ys)} L${f1(x1 + h1)},${f1(y1)} Z`;
+  };
+  const confluence = (xDown, yB, yBot, rxL, rxR, ryTop, ryDown, wL, wR, wM, yTopM, wTotal) => {
+    // single closed C1-smooth polygon merging left/right horizontal buses + optional center stream into downward trunk
+    const hL = wL / 2, hR = wR / 2, hM = wM / 2, hT = wTotal / 2;
+    const rl = Math.max(hT + 1.5, rxL), rr = Math.max(hT + 1.5, rxR);
+    const xL = xDown - rl, xR = xDown + rr, yD = Math.min(yBot, yB + ryDown);
+    const yU = wM > 0 ? Math.max(yTopM, yB - ryTop) : yB;
+    const pts = [];
+    if (wL > 0 && wR > 0) {
+      if (wM > 0) {
+        const dyL = Math.max(0.5, (yB - hL) - yU), dyR = Math.max(0.5, (yB - hR) - yU);
+        pts.push(`M${f1(xL)},${f1(yB - hL)}`);
+        pts.push(`C${f1(xL + Math.max(0.5, rl - hM) * K)},${f1(yB - hL)} ${f1(xDown - hM)},${f1(yU + dyL * K)} ${f1(xDown - hM)},${f1(yU)}`);
+        pts.push(`L${f1(xDown - hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yU)}`);
+        pts.push(`C${f1(xDown + hM)},${f1(yU + dyR * K)} ${f1(xR - Math.max(0.5, rr - hM) * K)},${f1(yB - hR)} ${f1(xR)},${f1(yB - hR)}`);
+      } else {
+        pts.push(`M${f1(xL)},${f1(yB - hL)}`);
+        pts.push(`C${f1(xDown)},${f1(yB - hL)} ${f1(xDown)},${f1(yB - hR)} ${f1(xR)},${f1(yB - hR)}`);
+      }
+      pts.push(`L${f1(xR)},${f1(yB + hR)}`);
+      pts.push(`C${f1(xR - Math.max(0.5, rr - hT) * K)},${f1(yB + hR)} ${f1(xDown + hT)},${f1(yD - Math.max(0.5, yD - (yB + hR)) * K)} ${f1(xDown + hT)},${f1(yD)}`);
+      pts.push(`L${f1(xDown + hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yD)}`);
+      pts.push(`C${f1(xDown - hT)},${f1(yD - Math.max(0.5, yD - (yB + hL)) * K)} ${f1(xL + Math.max(0.5, rl - hT) * K)},${f1(yB + hL)} ${f1(xL)},${f1(yB + hL)} Z`);
+    } else if (wL > 0 && wM > 0) {
+      const dyL = Math.max(0.5, (yB - hL) - yU);
+      pts.push(`M${f1(xL)},${f1(yB - hL)}`);
+      pts.push(`C${f1(xL + Math.max(0.5, rl - hM) * K)},${f1(yB - hL)} ${f1(xDown - hM)},${f1(yU + dyL * K)} ${f1(xDown - hM)},${f1(yU)}`);
+      pts.push(`L${f1(xDown - hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yU)}`);
+      const ym = (yU + yD) / 2;
+      pts.push(`C${f1(xDown + hM)},${f1(ym)} ${f1(xDown + hT)},${f1(ym)} ${f1(xDown + hT)},${f1(yD)}`);
+      pts.push(`L${f1(xDown + hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yD)}`);
+      pts.push(`C${f1(xDown - hT)},${f1(yD - Math.max(0.5, yD - (yB + hL)) * K)} ${f1(xL + Math.max(0.5, rl - hT) * K)},${f1(yB + hL)} ${f1(xL)},${f1(yB + hL)} Z`);
+    } else if (wR > 0 && wM > 0) {
+      const dyR = Math.max(0.5, (yB - hR) - yU);
+      pts.push(`M${f1(xDown - hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yU)}`);
+      pts.push(`C${f1(xDown + hM)},${f1(yU + dyR * K)} ${f1(xR - Math.max(0.5, rr - hM) * K)},${f1(yB - hR)} ${f1(xR)},${f1(yB - hR)}`);
+      pts.push(`L${f1(xR)},${f1(yB + hR)}`);
+      pts.push(`C${f1(xR - Math.max(0.5, rr - hT) * K)},${f1(yB + hR)} ${f1(xDown + hT)},${f1(yD - Math.max(0.5, yD - (yB + hR)) * K)} ${f1(xDown + hT)},${f1(yD)}`);
+      pts.push(`L${f1(xDown + hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yD)}`);
+      const ym = (yU + yD) / 2;
+      pts.push(`C${f1(xDown - hT)},${f1(ym)} ${f1(xDown - hM)},${f1(ym)} ${f1(xDown - hM)},${f1(yU)} Z`);
+    }
+    return pts.join(' ');
+  };
+
+  const portInfo = new Map();
   const edgeSvg = (e) => {
     const [ta, tb] = span(e), a = byKey(e.a);
     const pts = [[e.xs[ta], yOut(a)]];
@@ -1259,26 +1354,29 @@ function hierarchyHtml() {
       const x1 = e.xs[t], x2 = e.xs[t + 1];
       if (Math.abs(x1 - x2) > 0.5) { const yy = trackY(t, e.lv[t] || 0); pts.push([x1, yy], [x2, yy]); }
     }
-    const xe = e.xs[tb], ye = yIn(e.b), d = hierPath([...pts, [xe, ye - 6.5]], P.r);
-    const sw = ` style="--sw:${f1(e.kind === 'f' ? 1.5 : 2.0)}px"`;
+    const xe = e.xs[tb], ye = yIn(e.b), tipY = ye - 2.2;
+    const d = hierPath([...pts, [xe, tipY - 6.2]], 13);
+    const tc = provColor.get(e.b) || 'var(--accent)';
+    const sw = e.kind === 'f' ? 1.6 : 2.1;
     info.set(e.id, `<b>${esc(a.label)}</b> · built from <b>${esc(byKey(e.b).label)}</b>: ${esc(why(e))}`);
-    return `<g class="h-edge${e.kind === 'f' ? ' f' : ''}" data-id="${e.id}" data-a="${esc(e.a)}" data-b="${esc(e.b)}"${sw}><title>${esc(edgeTip(e))}</title>
-      <path class="h-e" d="${d}"/><circle class="h-pin" cx="${f1(pts[0][0])}" cy="${f1(pts[0][1])}" r="2.3"/>
-      <path class="h-ah" d="M${f1(xe - 3.6)},${f1(ye - 7.5)} L${f1(xe + 3.6)},${f1(ye - 7.5)} L${f1(xe)},${f1(ye - 0.5)} Z"/></g>`;
+    return `<g class="h-edge${e.kind === 'f' ? ' f' : ''}" data-id="${e.id}" data-a="${esc(e.a)}" data-b="${esc(e.b)}" style="--tc:${tc};--sw:${f1(sw)}px"><title>${esc(edgeTip(e))}</title>
+      <path class="h-halo" d="${d}"/><path class="h-e" d="${d}"/><circle class="h-pin" cx="${f1(pts[0][0])}" cy="${f1(pts[0][1])}" r="2.4"/>
+      <path class="h-ah" d="M${f1(xe - 4)},${f1(tipY - 7.5)} Q${f1(xe)},${f1(tipY - 5.8)} ${f1(xe + 4)},${f1(tipY - 7.5)} L${f1(xe)},${f1(tipY)} Z"/></g>`;
   };
   const trunkSvg = (pk) => {
     const es = byProv.get(pk);
     if (!es || !es.length) return '';
     const b = byKey(pk), isF = b.kind === 'f', [tMin, tb] = provSpan(pk);
-    const xe = es[0].xs[tb], ye = yIn(pk);
+    const tc = provColor.get(pk) || 'var(--accent)';
+    const xe = es[0].xs[tb], ye = yIn(pk), tipY = ye - 2.2;
     const swEnd = swOf(es.length, isF);
-    const ahW = Math.max(3.6, swEnd * 1.15 + 1.8), ahH = Math.max(7.2, swEnd * 1.45 + 4.2);
-    const segsHtml = [], hitsHtml = [], pinsHtml = [];
-    const addSeg = (d, w) => {
-      segsHtml.push(`<path class="h-e" d="${d}" style="--sw:${f1(w)}px"/>`);
-      hitsHtml.push(`<path class="h-hit" d="${d}"/>`);
+    const ahW = Math.max(4.0, swEnd * 1.15 + 2.0), ahH = Math.max(7.5, swEnd * 1.35 + 4.5), notch = Math.min(2.2, ahH * 0.24);
+    portInfo.set(pk, { x: xe, y: ye, w: Math.max(12, Math.min(28, ahW * 1.9)), color: tc });
+    const shapes = [], hits = [], pins = [];
+    const addShape = (d, hitD) => {
+      if (d) shapes.push(d);
+      if (hitD) hits.push(`<path class="h-hit" d="${hitD}"/>`);
     };
-    const rad = (dx, dy) => Math.max(0, Math.min(P.r, Math.abs(dx) / 2, Math.abs(dy) / 2));
     for (let t = tMin; t < tb; t++) {
       const cont = es.filter((e) => byKey(e.a).t < t);
       const fresh = es.filter((e) => byKey(e.a).t === t);
@@ -1287,49 +1385,108 @@ function hierarchyHtml() {
       for (const e of fresh) {
         const y0 = yOut(byKey(e.a));
         raw.push({ x: e.xs[t], yTop: y0, w: 1 });
-        pinsHtml.push(`<circle class="h-pin" cx="${f1(e.xs[t])}" cy="${f1(y0)}" r="2.3"/>`);
+        pins.push(`<circle class="h-pin" cx="${f1(e.xs[t])}" cy="${f1(y0)}" r="2.3"/>`);
       }
-      // coalesce any streams sharing the same x
       const streams = [];
       for (const u of raw) {
         const ex = streams.find((q) => Math.abs(q.x - u.x) < 0.5);
         if (ex) { ex.w += u.w; ex.yTop = Math.min(ex.yTop, u.yTop); } else streams.push({ ...u });
       }
-      const totalW = cont.length + fresh.length;
+      const totalW = cont.length + fresh.length, wTot = swOf(totalW, isF);
       const xDown = (cont[0] || fresh[0]).xs[t + 1];
-      const yBot = t + 1 === tb ? ye - ahH + 0.8 : rowTop[t + 1];
+      const yBot = t + 1 === tb ? tipY - ahH + notch + 0.6 : rowTop[t + 1] + 0.4;
       const s = gapSegs[t].find((q) => q.key === `p:${pk}`);
       if (!s || s.lv === undefined) {
         const yTop = Math.min(...streams.map((u) => u.yTop));
-        addSeg(`M${f1(xDown)},${f1(yTop)} L${f1(xDown)},${f1(yBot)}`, swOf(totalW, isF));
+        const wTop = swOf(streams[0].w, isF);
+        addShape(vRibbon(xDown, yTop, yBot, wTop, wTot), `M${f1(xDown)},${f1(yTop)} L${f1(xDown)},${f1(yBot)}`);
         continue;
       }
       const yB = trackY(t, s.lv);
       const left = streams.filter((u) => u.x < xDown - 0.5).sort((a, q) => a.x - q.x);
       const right = streams.filter((u) => u.x > xDown + 0.5).sort((a, q) => q.x - a.x);
       const mid = streams.filter((u) => Math.abs(u.x - xDown) <= 0.5);
-      for (const u of mid) addSeg(`M${f1(xDown)},${f1(u.yTop)} L${f1(xDown)},${f1(yB)}`, swOf(u.w, isF));
+      const wM = mid.length ? swOf(mid.reduce((a, u) => a + u.w, 0), isF) : 0;
+      const yTopM = mid.length ? Math.min(...mid.map((u) => u.yTop)) : yB;
       const onlyL = left.length > 0 && !right.length && !mid.length;
       const onlyR = right.length > 0 && !left.length && !mid.length;
-      const drawSide = (side, dir, only) => {
-        let cum = 0;
+      const availDown = Math.max(2, yBot - yB);
+      const ryDown = Math.min(15, Math.max(wTot * 0.55 + 1.5, availDown * 0.65), availDown - 0.3);
+
+      const buildSide = (side, dir, isOnly) => {
+        if (!side.length) return { cumW: 0, rxEnd: 0 };
+        // Single stream very close to xDown: use one smooth S-curve ribbon instead of two cramped elbows
+        if (isOnly && side.length === 1 && Math.abs(xDown - side[0].x) < 18) {
+          const u = side[0], wU = swOf(u.w, isF);
+          addShape(sRibbon(u.x, u.yTop, xDown, yBot, yB, wU, wTot), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(xDown)} V${f1(yBot)}`);
+          return { cumW: wU, rxEnd: 0 };
+        }
+        let cum = 0, wPrev = 0, curX = side[0].x;
         for (let i = 0; i < side.length; i++) {
-          const u = side[i], nextX = i + 1 < side.length ? side[i + 1].x : xDown;
-          const r1 = rad(nextX - u.x, yB - u.yTop);
-          const xBend = u.x + dir * r1;
-          addSeg(`M${f1(u.x)},${f1(u.yTop)} L${f1(u.x)},${f1(yB - r1)} Q${f1(u.x)},${f1(yB)} ${f1(xBend)},${f1(yB)}`, swOf(u.w, isF));
-          cum += u.w;
-          if (i === side.length - 1 && only) {
-            const r2 = rad(xDown - xBend, yBot - yB);
-            addSeg(`M${f1(xBend)},${f1(yB)} L${f1(xDown - dir * r2)},${f1(yB)} Q${f1(xDown)},${f1(yB)} ${f1(xDown)},${f1(yB + r2)} L${f1(xDown)},${f1(yBot)}`, swOf(cum, isF));
+          const u = side[i], wU = swOf(u.w, isF);
+          const isLast = i === side.length - 1;
+          const nextX = isLast ? xDown : side[i + 1].x;
+          const spanX = Math.abs(nextX - u.x);
+          const availUp = Math.max(2, yB - u.yTop);
+          const cumNext = cum + u.w, wNext = swOf(cumNext, isF);
+          // When the last tributary sits right next to xDown (< 10px), sweep it directly into (xDown, yB+ryDown) via S-curve
+          if (isLast && spanX < 10) {
+            if (i > 0) {
+              const rxEnd = Math.min(16, Math.max(wTot * 0.5 + 1.5, Math.abs(xDown - curX) * 0.72), Math.abs(xDown - curX));
+              const xStop = xDown - dir * rxEnd;
+              if ((xStop - curX) * dir > 0.2) addShape(hRibbon(curX - dir * 0.35, xStop + dir * 0.35, yB, wPrev, wPrev), null);
+              addShape(sRibbon(u.x, u.yTop, xDown, Math.min(yBot, yB + ryDown + 1), yB, wU, wU), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(xDown)}`);
+              if (isOnly) {
+                addShape(elbowH2V(xDown, yB, yBot, dir, Math.max(wPrev * 0.5 + 1.2, rxEnd), ryDown, wPrev), `M${f1(xStop)},${f1(yB)} H${f1(xDown)} V${f1(yBot)}`);
+                addShape(vRibbon(xDown, yB + ryDown * 0.3, yBot, Math.max(wPrev, wU), wTot), null);
+              }
+              return { cumW: wPrev, rxEnd: Math.max(wTot * 0.5 + 1.5, rxEnd) };
+            }
+            addShape(sRibbon(u.x, u.yTop, xDown, Math.min(yBot, yB + ryDown + 1), yB, wU, wU), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(xDown)}`);
+            return { cumW: 0, rxEnd: 0, nearW: wU };
+          }
+          const rxMax = isLast ? Math.min(16, spanX * 0.45) : Math.min(16, spanX * 0.58);
+          const rx = Math.max(Math.min(spanX * 0.45, wNext * 0.5 + 1.5), rxMax);
+          const ry = Math.min(15, Math.max(wU * 0.5 + 1.2, availUp * 0.74), availUp);
+          const xBend = u.x + dir * rx;
+          if (i === 0) {
+            addShape(elbowV2H(u.x, u.yTop, yB, dir, rx, ry, wU), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(nextX)}`);
           } else {
-            addSeg(`M${f1(xBend)},${f1(yB)} L${f1(nextX)},${f1(yB)}`, swOf(cum, isF));
+            const rxBack = Math.min(6, Math.abs(u.x - curX) * 0.4);
+            const xTapStart = u.x - dir * rxBack;
+            if ((xTapStart - curX) * dir > 0.2) addShape(hRibbon(curX - dir * 0.35, xTapStart + dir * 0.35, yB, wPrev, wPrev), null);
+            addShape(hRibbon(xTapStart - dir * 0.3, xBend + dir * 0.35, yB, wPrev, wNext), null);
+            addShape(mergeTrib(u.x, u.yTop, yB, dir, rx, ry, wU, wNext), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(nextX)}`);
+          }
+          cum = cumNext; wPrev = wNext; curX = xBend;
+          if (isLast) {
+            const rem = Math.abs(xDown - curX);
+            const rxEnd = Math.min(16, Math.max(wTot * 0.5 + 1.5, rem * 0.72), rem);
+            const xStop = xDown - dir * rxEnd;
+            if ((xStop - curX) * dir > 0.2) addShape(hRibbon(curX - dir * 0.35, xStop + dir * 0.35, yB, wPrev, wPrev), null);
+            if (isOnly) {
+              addShape(elbowH2V(xDown, yB, yBot, dir, Math.max(wPrev * 0.5 + 1.2, rxEnd), ryDown, wPrev), `M${f1(xStop)},${f1(yB)} H${f1(xDown)} V${f1(yBot)}`);
+            }
+            return { cumW: wPrev, rxEnd: Math.max(wTot * 0.5 + 1.5, rxEnd) };
           }
         }
+        return { cumW: wPrev, rxEnd: 0 };
       };
-      drawSide(left, 1, onlyL);
-      drawSide(right, -1, onlyR);
-      if (!onlyL && !onlyR) addSeg(`M${f1(xDown)},${f1(yB)} L${f1(xDown)},${f1(yBot)}`, swOf(totalW, isF));
+
+      const resL = buildSide(left, 1, onlyL);
+      const resR = buildSide(right, -1, onlyR);
+      if (!onlyL && !onlyR) {
+        const ryTop = mid.length ? Math.min(14, Math.max(wM * 0.5 + 1.2, (yB - yTopM) * 0.7), Math.max(1, yB - yTopM)) : 0;
+        const cf = confluence(xDown, yB, yBot, resL.rxEnd, resR.rxEnd, ryTop, ryDown, resL.cumW, resR.cumW, wM, yTopM, wTot);
+        if (cf) {
+          addShape(cf, `M${f1(xDown)},${f1(mid.length ? yTopM : yB)} V${f1(yBot)}`);
+        } else {
+          // fallback if one/both sides were <10px near-streams that swept straight into (xDown, yB+ryDown)
+          if (resL.cumW > 0) addShape(elbowH2V(xDown, yB, yBot, 1, resL.rxEnd, ryDown, resL.cumW), null);
+          if (resR.cumW > 0) addShape(elbowH2V(xDown, yB, yBot, -1, resR.rxEnd, ryDown, resR.cumW), null);
+          addShape(vRibbon(xDown, mid.length ? yTopM : yB, yBot, Math.max(wM, resL.cumW, resR.cumW, resL.nearW || 0, resR.nearW || 0), wTot), `M${f1(xDown)},${f1(mid.length ? yTopM : yB)} V${f1(yBot)}`);
+        }
+      }
     }
     const tid = `t:${pk}`;
     const users = [...new Set(es.map((e) => e.a))];
@@ -1342,10 +1499,16 @@ function hierarchyHtml() {
     const tip = es.length === 1
       ? edgeTip(es[0])
       : `${and(who)} are built from ${b.label} (${es.length} blocks merged)\n${es.map((e) => `• ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
-    const ah = `<path class="h-ah" d="M${f1(xe - ahW)},${f1(ye - ahH)} L${f1(xe + ahW)},${f1(ye - ahH)} L${f1(xe)},${f1(ye - 0.5)} Z"/>`;
-    return `<g class="h-trunk${isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${users.map(esc).join(' ')}"><title>${esc(tip)}</title>${hitsHtml.join('')}${segsHtml.join('')}${pinsHtml.join('')}${ah}</g>`;
+    const ahD = `M${f1(xe - ahW)},${f1(tipY - ahH)} Q${f1(xe)},${f1(tipY - ahH + notch)} ${f1(xe + ahW)},${f1(tipY - ahH)} L${f1(xe)},${f1(tipY)} Z`;
+    const halos = shapes.map((d) => `<path class="h-halo" d="${d}"/>`).join('') + `<path class="h-halo" d="${ahD}"/>`;
+    const ribs = shapes.map((d) => `<path class="h-rib" d="${d}"/>`).join('');
+    return `<g class="h-trunk${isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${users.map(esc).join(' ')}" style="--tc:${tc}"><title>${esc(tip)}</title><g class="h-halos">${halos}</g><g class="h-paint">${ribs}${pins.join('')}<path class="h-ah" d="${ahD}"/></g>${hits.join('')}</g>`;
   };
-  const provOrder = [...F.map((fn) => fn.key), ...[...N.values()].map((n) => n.key)].filter((pk) => byProv.has(pk));
+  // paint foundation trunks underneath, then larger multi-user trunks, then compact local trunks on top
+  const provOrder = [
+    ...F.map((fn) => fn.key).filter((pk) => byProv.has(pk)),
+    ...compProvs.map((n) => n.key).sort((a, b) => byProv.get(b).length - byProv.get(a).length),
+  ];
   const edgesSvg = `<g class="h-trunks">${provOrder.map(trunkSvg).join('')}</g><g class="h-elinks">${[...FE, ...CE].map(edgeSvg).join('')}</g>`;
 
   // component nodes (links to their tab; a group opens its first member, the caption and list name them all)
@@ -1369,9 +1532,12 @@ function hierarchyHtml() {
     const textSpan = (nm.length - 1) * lh + gap1 + Math.max(0, subs.length - 1) * slh + (m.text ? gap2 : 0);
     const ny = y0 + h / 2 - textSpan / 2 + 3.85, sy = ny + (nm.length - 1) * lh + gap1, my = sy + Math.max(0, subs.length - 1) * slh + gap2;
     const { ps, lw, rw } = P.subW(n), colonX = n.cx + (lw - 4 - rw) / 2;
-    return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
+    const pi = portInfo.get(n.key);
+    const portEl = pi ? `<rect class="h-port" x="${f1(pi.x - pi.w / 2)}" y="${f1(pi.y - 2)}" width="${f1(pi.w)}" height="4" rx="2"/>` : '';
+    const tcAttr = pi ? ` style="--tc:${pi.color}"` : '';
+    return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"${tcAttr}><title>${esc(tip)}</title>
       <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8 + (n.group ? 8 : 0))}" height="${f1(h + 8 + (n.group ? 8 : 0))}" rx="12"/>${stack}
-      <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${f1(h)}" rx="9"/>
+      <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${f1(h)}" rx="9"/>${portEl}
       ${nm.map((s, i) => `<text class="h-name" x="${f1(n.cx)}" y="${f1(ny + i * lh)}">${esc(hierFit(s, P.nameFs, 700, w - 18))}</text>`).join('')}
       ${ps.map(([k, v], i) => (k ? `<text class="h-sub-k" x="${f1(colonX)}" y="${f1(sy + i * slh)}">${esc(k)}</text><text class="h-sub-v" x="${f1(colonX + 4)}" y="${f1(sy + i * slh)}">${esc(v)}</text>` : `<text class="h-sub" x="${f1(n.cx)}" y="${f1(sy + i * slh)}">${esc(hierFit(v, P.subFs, 400, w - 16))}</text>`)).join('')}
       ${m.text ? `<text class="h-meta" x="${f1(n.cx)}" y="${f1(my)}">${esc(hierFit(m.text, P.metaFs, 400, w - 14))}</text>` : ''}</a>`;
@@ -1396,10 +1562,13 @@ function hierarchyHtml() {
         txt += `<text class="${ln.cls}" x="${f1(x + 16)}" y="${f1(yy)}">${esc(ln.text)}</text>`;
       }
     }
-    return `<g class="h-node h-found${used.length ? '' : ' unused'}" data-k="${esc(fn.key)}" tabindex="0" role="graphics-symbol" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
+    const pi = portInfo.get(fn.key);
+    const portEl = pi ? `<rect class="h-port" x="${f1(pi.x - pi.w / 2)}" y="${f1(pi.y - 2)}" width="${f1(pi.w)}" height="4" rx="2"/>` : '';
+    const tcAttr = pi ? ` style="--tc:${pi.color}"` : '';
+    return `<g class="h-node h-found${used.length ? '' : ' unused'}" data-k="${esc(fn.key)}" tabindex="0" role="graphics-symbol" aria-label="${esc(aria)}"${tcAttr}><title>${esc(tip)}</title>
       <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8)}" height="${h + P.depth + 8}" rx="12"/>
       <rect class="h-slab-side" x="${f1(x)}" y="${f1(y0 + P.depth)}" width="${f1(w)}" height="${h}" rx="8"/>
-      <rect class="h-slab" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="8"/>${txt}</g>`;
+      <rect class="h-slab" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="8"/>${portEl}${txt}</g>`;
   };
   const emptySvg = (tp, i) => {
     const h = emptyH, y0 = i * topBandH + (topBandH - h) / 2;
