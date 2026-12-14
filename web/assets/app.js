@@ -650,15 +650,23 @@ function hierarchyHtml() {
     const date = fmtDateUS(c0?.commit_date || c0?.generated);
     return { sha, date, text: [sha, date].filter(Boolean).join(' · ') };
   };
+  const abbrTech = (s) => String(s).replace(/GF180MCU-D/g, 'GF180-D').replace(/SkyWater SKY130/g, 'SKY130');
+  const hierTechShort = (t) => abbrTech(techShort(t));
   const subPairs = (n) => {
     if (allTechs.length) {
-      const ps = allTechs.filter((t) => (n.byTech[t] || 0) > 0).map((t) => [`${techShort(t)}:`, plural(n.byTech[t], 'design')]);
+      const ps = allTechs.filter((t) => (n.byTech[t] || 0) > 0).map((t) => [`${hierTechShort(t)}:`, fmtN(n.byTech[t])]);
       if (ps.length) return ps;
     }
-    return n.count ? [['', plural(n.count, 'design')]] : [];
+    return n.count ? [['', fmtN(n.count)]] : [];
   };
-  const subLines = (n) => subPairs(n).map(([k, v]) => (k ? `${k} ${v}` : v));
-  const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  const subLines = (n) => {
+    if (allTechs.length) {
+      const ps = allTechs.filter((t) => (n.byTech[t] || 0) > 0).map((t) => `${hierTechShort(t)}: ${plural(n.byTech[t], 'design')}`);
+      if (ps.length) return ps;
+    }
+    return n.count ? [plural(n.count, 'design')] : [];
+  };
+  const dlines = (fn) => String(fn.desc || '').split('\n').map((s) => abbrTech(s.trim())).filter(Boolean);
   const slabBody = (n) => 36 + 17 * n;               // name line + n more lines
   const cmpPair = (p, q) => (p.a < q.a ? -1 : p.a > q.a ? 1 : p.b < q.b ? -1 : p.b > q.b ? 1 : 0);
   const nSig = [...N.keys()].sort().map((k) => `${k}:${subPairs(N.get(k)).length}`).join(',');
@@ -678,7 +686,7 @@ function hierarchyHtml() {
 
   const fillSlabLines = () => {
     for (const fn of F) {
-      const tw = fn.w - 32;
+      const tw = fn.w - 38;
       fn.lines = [];
       fn.cntFits = hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 40 <= fn.w;
       if (!fn.cntFits) fn.lines.push({ cls: 'h-fdesc', text: hierFit(fn.cnt, P.subFs, 400, tw) });
@@ -707,10 +715,10 @@ function hierarchyHtml() {
     P = {
       wide: true, gut: pre.gut, padL: pre.padL, padR: pre.padR,
       nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5,
-      minW: 114, maxW: 204, depth: 7, r: 8,
+      minW: 96, maxW: 192, depth: 7, r: 8,
       h: pre.nodeH.slice(), slabH: pre.slabH,
     };
-    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 30 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 30, 2));
+    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 24 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 24, 2));
     P.subW = (n) => {
       const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierTextW(v, P.subFs)));
       return { ps, lw, rw, w: lw ? lw + 4 + rw : rw };
@@ -807,27 +815,29 @@ function hierarchyHtml() {
   };
   relevel();
   const MODES = {
-    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 9.5, depth: 7, gapH: 38, r: 8 },
-    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 9.5, depth: 7, gapH: 36, r: 8 },
-    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 8.5, depth: 6, gapH: 34, r: 7 },
+    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 96, maxW: 192, gapMin: 34, gapMax: 144, pitch: 11.5, depth: 7, gapH: 38, r: 8 },
+    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 92, maxW: 184, gapMin: 28, gapMax: 124, pitch: 11.0, depth: 7, gapH: 36, r: 8 },
+    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 84, maxW: 164, gapMin: 24, gapMax: 92, pitch: 9.5, depth: 6, gapH: 34, r: 7 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
-    if (tight) Object.assign(P, { padL: 8, padR: 8, gapMin: P.gapMin - 8, minW: P.minW - 8 });   // to avoid a short scroll
+    if (tight) Object.assign(P, { padL: 8, padR: 8, gapMin: P.gapMin - 6, minW: P.minW - 6 });   // to avoid a short scroll
     const room = avail - P.gut - P.padL - P.padR;
     // a name too long for the widest box wraps onto two lines (and makes its tier's boxes taller)
-    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 30 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 30, 2));
+    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 24 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 24, 2));
     P.subW = (n) => {
       const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierTextW(v, P.subFs)));
       return { ps, lw, rw, w: lw ? lw + 4 + rw : rw };
     };
-    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 30), P.subW(n).w + 24, hierTextW(metaOf(n).text, P.metaFs) + 24));
+    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 24), P.subW(n).w + 20, hierTextW(metaOf(n).text, P.metaFs) + 18));
     const needH = (n) => P.nodeH + Math.max(0, subPairs(n).length - 1) * P.subLh + (P.names(n).length > 1 ? P.nameFs + 2.5 : 0);
     P.h = R.map((row) => Math.max(P.nodeH, ...row.map(needH)));
-    // one width per tier (tidy columns) when the tier fits that way, else each box its own width;
-    // a collapsed group sizes itself (its subtitle is longer)
+    // unify row widths only when boxes are already similar in width (<=22px spread) so saved width goes to routing channels
     P.w = R.map((row) => Math.max(P.minW, ...row.filter((n) => !n.group).map(need)));
-    P.uni = R.map(() => true);
+    P.uni = R.map((row) => {
+      const ws = row.filter((n) => !n.group).map(need);
+      return ws.length > 0 && (Math.max(...ws) - Math.min(...ws) <= 22);
+    });
     P.nw = (n) => (!P.uni[n.t] ? need(n) : n.group ? Math.max(P.w[n.t], need(n)) : P.w[n.t]);
     const stack = (row) => (row.some((n) => n.group) ? 8 : 0);
     const capMin = Math.floor((P.gapMin - 20) / P.pitch) + 1;
@@ -880,12 +890,12 @@ function hierarchyHtml() {
   W = Math.max(avail, Math.ceil(P.W));
   sx0 = P.gut + P.padL; sx1 = W - P.padR; stageW = sx1 - sx0;
 
-  /* ---- x: each tier centred in its band, gaps capped */
+  /* ---- x: turn saved horizontal block width into wider inter-node routing channels */
   R.forEach((row) => {
-    const n = row.length, sw = row.reduce((a, nd) => a + P.nw(nd), 0);
-    const g = n > 1 ? Math.max(P.gapMin, Math.min(P.gapMax, (stageW - sw) / n)) : 0;
+    const n = row.length, sw = row.reduce((a, nd) => a + P.nw(nd) + (nd.group ? 8 : 0), 0);
+    const g = n > 1 ? Math.max(P.gapMin, Math.min(P.gapMax, (stageW - sw) / Math.max(1, n - 0.35))) : 0;
     let x = sx0 + (stageW - (sw + (n - 1) * g)) / 2;
-    row.forEach((nd) => { nd.w = P.nw(nd); nd.x = x; nd.cx = x + nd.w / 2; x += nd.w + g; });
+    row.forEach((nd) => { nd.w = P.nw(nd); nd.x = x; nd.cx = x + nd.w / 2; x += nd.w + (nd.group ? 8 : 0) + g; });
   });
   // foundation slabs: one platform across the stage; order and boundaries chosen so most links drop straight down
   // cost of one slab: sideways jogs (a link arriving beside it; any jog costs, a small one looks like a mistake),
@@ -957,9 +967,14 @@ function hierarchyHtml() {
   for (let t = 1; t <= RL; t++) {
     const row = R[t];
     const gaps = (PG[t] = []);
-    let l = sx0 - P.padL + 10;
-    for (const nd of row) { gaps.push({ l, r: nd.x - 10, used: [], inner: gaps.length > 0 }); l = nd.x + nd.w + (nd.group ? 8 : 0) + 10; }
-    gaps.push({ l, r: sx1 + P.padR - 10, used: [], inner: false });
+    let prevR = sx0 - P.padL;
+    row.forEach((nd, idx) => {
+      const rawW = nd.x - prevR;
+      const clr = idx > 0 ? Math.min(15, Math.max(10, rawW * 0.2)) : 10;
+      gaps.push({ l: prevR + clr, r: nd.x - clr, used: [], inner: idx > 0 });
+      prevR = nd.x + nd.w + (nd.group ? 8 : 0);
+    });
+    gaps.push({ l: prevR + 10, r: sx1 + P.padR - 10, used: [], inner: false });
     gaps.forEach((g) => { g.cap = Math.max(0, Math.floor((g.r - g.l) / P.pitch) + 1); });
     const items = [];
     for (const [pk, es] of byProv) {
@@ -994,8 +1009,18 @@ function hierarchyHtml() {
       // left to right in the order of where they head (a trunk bound for a slab on the left passes left of one
       // bound for a slab further right, so the two do not cross under the gap)
       const u = g.used.map((it) => ({ it, x: at(it) })).sort((p, q) => p.it.aim - q.it.aim || p.x - q.x || p.it.want - q.it.want || p.it.o - q.it.o);
-      for (let i = 1; i < u.length; i++) u[i].x = Math.max(u[i].x, u[i - 1].x + P.pitch);
-      if (u[u.length - 1].x > g.r) { u[u.length - 1].x = g.r; for (let i = u.length - 2; i >= 0; i--) u[i].x = Math.min(u[i].x, u[i + 1].x - P.pitch); }
+      const mU = u.length, spanG = Math.max(0, g.r - g.l);
+      let effPitch = mU > 1 ? Math.min(18, Math.max(P.pitch, spanG / (mU + 0.5))) : P.pitch;
+      if (mU > 1 && (mU - 1) * effPitch > spanG) effPitch = spanG / (mU - 1);
+      if (mU > 1 && g.inner) {
+        const bundleW = (mU - 1) * effPitch, meanAim = u.reduce((a, p) => a + p.x, 0) / mU, chanMid = (g.l + g.r) / 2;
+        const ctr = 0.55 * meanAim + 0.45 * chanMid;
+        const x0b = Math.max(g.l, Math.min(g.r - bundleW, ctr - bundleW / 2));
+        u.forEach((p, i) => { p.x = x0b + i * effPitch; });
+      } else {
+        for (let i = 1; i < mU; i++) u[i].x = Math.max(u[i].x, u[i - 1].x + effPitch);
+        if (u[mU - 1].x > g.r) { u[mU - 1].x = g.r; for (let i = mU - 2; i >= 0; i--) u[i].x = Math.min(u[i].x, u[i + 1].x - effPitch); }
+      }
       u.forEach(({ it, x }) => it.es.forEach((e) => { e.xs[t] = x; }));
     }
   }
@@ -1207,8 +1232,8 @@ function hierarchyHtml() {
     rowTop[t] = y; y += rowHrt(t);
     if (t < tiers - 1) {
       const nl = gapTracks[t];
-      const minG = P.wide ? 62 : 50, maxG = P.wide ? 132 : 102, step = P.wide ? 9.0 : 6.5;
-      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 52 : 44) + Math.max(0, nl - 1) * step));
+      const minG = P.wide ? 40 : 36, maxG = P.wide ? 68 : 60, step = P.wide ? 2.8 : 2.5;
+      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 33 : 30) + Math.max(0, nl - 1) * step));
       y += gapH[t];
     }
   }
@@ -1221,7 +1246,7 @@ function hierarchyHtml() {
   /* ---- texts shared by tooltips, the caption and the list */
   const lvOf = (t) => maxTierLv - band[t];
   const tierName = (t) => (t === FL ? 'Foundation' : L === 0 ? 'Generators' : lvOf(t) === 0 ? 'Building blocks' : lvOf(t) === 1 ? 'Module' : lvOf(t) === 2 ? 'IP' : 'SOC');
-  const techs = [...new Set(F.flatMap((fn) => [fn.f.technology].flat()).filter(Boolean))].map((x) => techLabel(x).replace(/\s*\(.*\)\s*$/, '')).join(', ');
+  const techs = [...new Set(F.flatMap((fn) => [fn.f.technology].flat()).filter(Boolean))].map(hierTechShort).join(', ');
   const tierDesc = (t) => (t === FL ? 'Technology libraries' : L === 0 ? 'Standalone generators' : lvOf(t) === 0 ? 'Reusable analog cells' : lvOf(t) === 1 ? 'Built from blocks below' : lvOf(t) === 2 ? 'Subsystem & macro IP cores' : 'System-on-chip integration');
   const tierMeta = (t) => {
     if (t === FL) return `${techs ? `${techs} · ` : ''}${plural(F.length, 'library', 'libraries')}`;
@@ -1379,100 +1404,35 @@ function hierarchyHtml() {
     const e = lp(a, b), f = lp(b, d), g = lp(e, f);
     return { left: [p0, a, e, g], right: [g, f, d, p3] };
   };
-  const SQRT3 = Math.sqrt(3), INV_SQRT3 = 1 / SQRT3;
-  const straightCubic = (p0, p1) => [p0, [p0[0] + (p1[0] - p0[0]) / 3, p0[1] + (p1[1] - p0[1]) / 3],
-    [p0[0] + 2 * (p1[0] - p0[0]) / 3, p0[1] + 2 * (p1[1] - p0[1]) / 3], p1];
-  const roundHexPolyline = (pts, radius = 18) => {
-    const clean = [];
-    for (const p of pts) if (!clean.length || Math.hypot(p[0] - clean[clean.length - 1][0], p[1] - clean[clean.length - 1][1]) > 0.45) clean.push(p);
-    if (clean.length < 2) return [[pts[0], pts[0], pts[0], pts[0]]];
-    const simp = [clean[0]];
-    for (let i = 1; i < clean.length - 1; i++) {
-      const a = simp[simp.length - 1], b = clean[i], c = clean[i + 1];
-      const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]), l2 = Math.hypot(c[0] - b[0], c[1] - b[1]);
-      if (l1 < 1e-4 || l2 < 1e-4) continue;
-      if (((b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1])) / (l1 * l2) > 0.9995) continue;
-      simp.push(b);
-    }
-    simp.push(clean[clean.length - 1]);
-    const m = simp.length - 1;
-    if (m === 1) return [straightCubic(simp[0], simp[1])];
-    const lens = [], units = [];
-    for (let k = 0; k < m; k++) {
-      const dx = simp[k + 1][0] - simp[k][0], dy = simp[k + 1][1] - simp[k][1], l = Math.hypot(dx, dy);
-      lens.push(l); units.push([dx / l, dy / l]);
-    }
-    const phis = Array(m + 1).fill(0), cuts = Array(m + 1).fill(0);
-    for (let k = 1; k < m; k++) {
-      const dot = Math.max(-0.9999, Math.min(0.9999, units[k - 1][0] * units[k][0] + units[k - 1][1] * units[k][1]));
-      phis[k] = Math.acos(dot);
-      cuts[k] = phis[k] > 1e-3 ? radius * Math.tan(0.5 * phis[k]) : 0;
-    }
-    if (m >= 2) { cuts[1] = Math.min(cuts[1], 0.92 * lens[0]); cuts[m - 1] = Math.min(cuts[m - 1], 0.92 * lens[m - 1]); }
-    for (let k = 1; k < m - 1; k++) {
-      const tot = cuts[k] + cuts[k + 1], cap = 0.96 * lens[k];
-      if (tot > cap && tot > 1e-6) { const sc = cap / tot; cuts[k] *= sc; cuts[k + 1] *= sc; }
-    }
-    const cubics = [];
-    let cur = simp[0];
-    for (let k = 1; k < m; k++) {
-      const dk = cuts[k], phi = phis[k], pk = simp[k], uIn = units[k - 1], uOut = units[k];
-      if (dk < 0.4 || phi < 1e-3) {
-        if (Math.hypot(pk[0] - cur[0], pk[1] - cur[1]) > 0.35) cubics.push(straightCubic(cur, pk));
-        cur = pk; continue;
-      }
-      const q0 = [pk[0] - dk * uIn[0], pk[1] - dk * uIn[1]];
-      const q3 = [pk[0] + dk * uOut[0], pk[1] + dk * uOut[1]];
-      if (Math.hypot(q0[0] - cur[0], q0[1] - cur[1]) > 0.35) cubics.push(straightCubic(cur, q0));
-      const h = (4 / 3) * dk * Math.tan(0.25 * phi) / Math.tan(0.5 * phi);
-      cubics.push([q0, [q0[0] + h * uIn[0], q0[1] + h * uIn[1]], [q3[0] - h * uOut[0], q3[1] - h * uOut[1]], q3]);
-      cur = q3;
-    }
-    if (Math.hypot(simp[m][0] - cur[0], simp[m][1] - cur[1]) > 0.35) cubics.push(straightCubic(cur, simp[m]));
-    return cubics.length ? cubics : [straightCubic(simp[0], simp[m])];
-  };
-  /** build a C1-smooth vertical-in / vertical-out spline aligned to the 30° hexagonal grid */
-  const makeSpine = (x0, y0, x1, y1, u, yClear = y0) => {
+  /** build a C1-smooth vertical-in / vertical-out organic S-spline from (x0,y0) to (x1,y1) with vertical bias u in (0,1).
+      Uses a 2-cubic glide through the inflection point for wide sweeps so the turning radius stays generous (>= 4px)
+      and the middle flows gently diagonally rather than flattening into a rigid horizontal rail. */
+  const makeSpine = (x0, y0, x1, y1, u, yClear = y0, converge = false) => {
     const dx = x1 - x0, adx = Math.abs(dx), dy = y1 - y0;
-    if (dy <= 0.5 || adx <= 0.6) return [straightCubic([x0, y0], [x1, y1])];
-    if (adx < 10 && dy > 14) {
-      const h1 = Math.min(dy * 0.72, Math.max(yClear - y0 + 2, dy * 0.46));
-      const h2 = Math.min(dy * 0.72, dy * 0.46);
-      return [[[x0, y0], [x0, y0 + h1], [x1, y1 - h2], [x1, y1]]];
+    if (dy <= 0.5) return [[[x0, y0], [x0, y0], [x1, y1], [x1, y1]]];
+    const pad = Math.min(13, dy * 0.28);
+    const ym = Math.max(Math.min(y1 - pad, Math.max(yClear + 4, y0 + pad)), Math.min(y1 - pad, y0 + u * dy));
+    if (adx < 28) {
+      const y1c = Math.max(yClear, y0 + (ym - y0) * 0.85);
+      const y2c = y1 - (y1 - ym) * (converge ? 0.55 : 0.85);
+      return [[[x0, y0], [x0, y1c], [x1, y2c], [x1, y1]]];
     }
-    const dir = dx >= 0 ? 1 : -1, radius = 26;
-    const ang60 = adx <= dy * INV_SQRT3 * 0.95;
-    const tanA = ang60 ? SQRT3 : INV_SQRT3, cotA = ang60 ? INV_SQRT3 : SQRT3;
-    const sinA = ang60 ? 0.5 * SQRT3 : 0.5;
-    const tanH1 = Math.tan(((ang60 ? 30 : 60) * Math.PI) / 360);
-    const tanH2 = Math.tan(((ang60 ? 60 : 30) * Math.PI) / 360);
-    const yTopClear = Math.max(y0 + 1.8, yClear);
-    const yBotClear = Math.max(yTopClear + 2, y1 - 1.5);
-    const availDy = yBotClear - yTopClear;
-    const dyDiag = adx * tanA;
-    if (availDy > 4 && dyDiag <= availDy - 3) {
-      const lDiag = Math.hypot(adx, dyDiag), slack = availDy - dyDiag;
-      const rFit = Math.min(radius, (0.46 * lDiag) / tanH1, (0.48 * slack) / tanH1);
-      const dk = rFit * tanH1, freeSlack = Math.max(0, slack - 2 * dk);
-      const yS = yTopClear + dk + Math.max(0, Math.min(1, u)) * freeSlack;
-      return roundHexPolyline([[x0, y0], [x0, yS], [x1, yS + dyDiag], [x1, y1]], Math.max(2, rFit));
-    }
-    const pad = Math.min(16, availDy * 0.28);
-    const ymLo = yTopClear + pad, ymHi = yBotClear - pad;
-    const ym = ymLo <= ymHi ? Math.max(ymLo, Math.min(ymHi, y0 + u * dy)) : (yTopClear + yBotClear) / 2;
-    const dy1 = Math.max(3, ym - yTopClear), dy2 = Math.max(3, yBotClear - ym);
-    let rUse = Math.max(2, Math.min(radius, 0.9 * dy1, 0.9 * dy2));
-    const d1Req = rUse * tanH1, d2Req = rUse * tanH2;
-    const vMin = rUse * (tanH1 + tanH2) * sinA;
-    let v1 = Math.max(vMin, dy1 - d1Req), v2 = Math.max(vMin, dy2 - d1Req);
-    let hx1 = v1 * cotA, hx2 = v2 * cotA;
-    const maxHx = Math.max(2, adx - 2 * d2Req - 1);
-    if (hx1 + hx2 > maxHx) {
-      const sc = Math.max(0.08, maxHx / Math.max(1e-6, hx1 + hx2));
-      v1 *= sc; v2 *= sc; hx1 *= sc; hx2 *= sc;
-      rUse = Math.max(2, Math.min(rUse, Math.min(v1, v2) / Math.max(1e-6, (tanH1 + tanH2) * sinA)));
-    }
-    return roundHexPolyline([[x0, y0], [x0, ym - v1], [x0 + dir * hx1, ym], [x1 - dir * hx2, ym], [x1, ym + v2], [x1, y1]], rUse);
+    const dir = dx >= 0 ? 1 : -1;
+    const xm = (x0 + x1) / 2, halfX = adx / 2;
+    const topDrop = Math.max(4, ym - y0), botDrop = Math.max(4, y1 - ym);
+    const y1c = Math.max(yClear, y0 + topDrop * 0.70);
+    const y2c = y1 - botDrop * (converge ? 0.50 : 0.70);
+    const turn1 = Math.min(halfX * 0.48, Math.max(13, (y1c - y0) * 1.4));
+    const turn2 = Math.min(halfX * 0.48, Math.max(12, (y1 - y2c) * (converge ? 1.15 : 1.4)));
+    const tx1 = halfX - turn1, tx2 = halfX - turn2;
+    const slope = (dy * 0.42) / Math.max(adx, 1);
+    const ty1 = Math.min((ym - y1c) * 0.8 + 3, topDrop * 0.46, tx1 * slope);
+    const ty2 = tx1 > 1e-4 ? Math.min(botDrop * 0.46, tx2 * (ty1 / tx1)) : ty1;
+    const ty1Adj = tx2 > 1e-4 ? tx1 * (ty2 / tx2) : ty1;
+    return [
+      [[x0, y0], [x0, y1c], [xm - dir * tx1, ym - ty1Adj], [xm, ym]],
+      [[xm, ym], [xm + dir * tx2, ym + ty2], [x1, y2c], [x1, y1]],
+    ];
   };
   const evalSpline = (cubics, s) => {
     const n = cubics.length;
@@ -1500,46 +1460,16 @@ function hierarchyHtml() {
     }
     return hi;
   };
-  /** smooth hex-aligned tributary leaving (x0,y0) vertically, gliding on 30°/60° hex diagonal, arriving tangent to (ux,uy) at J */
+  /** smooth cubic tributary leaving (x0,y0) vertically and arriving strictly tangent to unit vector (ux,uy) at J */
   const makeTribCubic = (x0, y0, J, ux, uy, yClear = y0) => {
-    const dx = J[0] - x0, dy = J[1] - y0, adx = Math.abs(dx);
+    const dx = J[0] - x0, dy = J[1] - y0;
     const dist = Math.hypot(dx, dy);
-    if (dist < 0.5 || dy <= 0.5) return [[[x0, y0], [x0, y0], J, J]];
-    const dir = dx >= 0 ? 1 : -1, yTopClear = Math.max(y0 + 1.8, yClear), dyAvail = J[1] - yTopClear;
-    if (dyAvail > 4) {
-      const rUse = Math.max(2, Math.min(20, 0.88 * dyAvail));
-      const d1Req = rUse * Math.tan(Math.PI / 6), d2Req = rUse * Math.tan(Math.PI / 12);
-      const yTurnMin = yTopClear + d1Req;
-      if (Math.abs(uy) < 0.14 && ux * dir > 0.85) {
-        const lead = Math.min(adx * 0.4, Math.max(d2Req + 1, 4));
-        const availX = adx - lead;
-        if (availX >= 3) {
-          const yTurn = J[1] - availX * INV_SQRT3;
-          if (yTurn >= yTurnMin) return roundHexPolyline([[x0, y0], [x0, yTurn], [J[0] - dir * lead, J[1]], J], rUse);
-          const hx = Math.max(2, (J[1] - yTurnMin) * SQRT3);
-          if (hx <= adx - d2Req - 0.5) return roundHexPolyline([[x0, y0], [x0, yTurnMin], [x0 + dir * hx, J[1]], J], rUse);
-        }
-      }
-      const ex = dir * 0.5 * SQRT3, ey = 0.5, det = ex * uy - ey * ux;
-      if (Math.abs(det) > 0.18) {
-        const yTurn = Math.min(J[1] - 4, Math.max(yTurnMin, y0 + Math.min(10, dy * 0.3)));
-        if (yTurn >= yTurnMin && yTurn < J[1] - 3) {
-          const rx = J[0] - x0, ry = J[1] - yTurn;
-          const tRay = (rx * uy - ry * ux) / det, sBack = (rx * ey - ry * ex) / det;
-          if (tRay > 3 && sBack > 3) {
-            const vx = x0 + tRay * ex, vy = yTurn + tRay * ey;
-            if (vy > yTurn && vy < J[1] && (vx - x0) * dir > 1.5 && (J[0] - vx) * dir > 1.5) {
-              return roundHexPolyline([[x0, y0], [x0, yTurn], [vx, vy], J], rUse);
-            }
-          }
-        }
-      }
-    }
+    if (dist < 0.5 || dy <= 0.5) return [[x0, y0], [x0, y0], J, J];
     const d1 = Math.max(yClear - y0, Math.min(dy * 0.62, dist * 0.44));
     let d2 = Math.min(dist * 0.46, dy * 0.72 / Math.max(0.28, uy));
-    if (Math.abs(ux) > 1e-4) d2 = Math.min(d2, (adx * 0.85) / Math.abs(ux));
+    if (Math.abs(ux) > 1e-4) d2 = Math.min(d2, (Math.abs(dx) * 0.85) / Math.abs(ux));
     if (uy > 1e-4) d2 = Math.min(d2, (dy * 0.85) / uy);
-    return [[[x0, y0], [x0, y0 + d1], [J[0] - d2 * ux, J[1] - d2 * uy], J]];
+    return [[x0, y0], [x0, y0 + d1], [J[0] - d2 * ux, J[1] - d2 * uy], J];
   };
   /** convert a sequence of cubics + smoothly varying half-width h(s) (with derivative dh/ds) into a closed C1 Hermite
       filled ribbon outline using exact analytical normal offsets (preserving true perpendicular thickness everywhere) */
@@ -1669,8 +1599,8 @@ function hierarchyHtml() {
       const s = gapSegs[t].find((q) => q.key === `p:${pk}`);
       const nl = gapTracks[t] || 1;
       const lv = s && s.lv !== undefined ? s.lv : (nl - 1) / 2;
-      // spread horizontal tracks generously across [0.18, 0.82] according to crossing-minimized lv
-      const uFlex = nl <= 1 ? 0.5 : 0.5 + (lv / (nl - 1) - 0.5) * Math.min(0.64, 0.14 * (nl - 1));
+      // spread inflection vertically across [0.27, 0.73] according to crossing-minimized lv; symmetric 0.5 when uncrowded
+      const uFlex = nl <= 1 ? 0.5 : 0.5 + (lv / (nl - 1) - 0.5) * Math.min(0.46, 0.14 * (nl - 1));
 
       // pure vertical drop (single aligned stream)
       if (streams.length === 1 && Math.abs(streams[0].x - xDown) <= 0.5) {
@@ -1723,7 +1653,7 @@ function hierarchyHtml() {
           const ux = jp.dx / jLen, uy = jp.dy / jLen;
           const tribC = sJoin >= 0.98
             ? makeSpine(u.x, u.yTop, xTarget, yMerge, Math.min(0.73, uFlex + 0.08), gapTop, true)
-            : makeTribCubic(u.x, u.yTop, [jp.x, jp.y], ux, uy, gapTop);
+            : [makeTribCubic(u.x, u.yTop, [jp.x, jp.y], ux, uy, gapTop)];
           const hStart = wU / 2, hEnd = Math.min(wU, wNext) / 2;
           const tribRib = ribbonFromCubics(tribC, (s) => hStart + (hEnd - hStart) * smoothstep(0.15, 0.95, s), 6);
           const tribD = cubicsToD(tribC);
