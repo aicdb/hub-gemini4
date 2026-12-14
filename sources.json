@@ -20,26 +20,26 @@
       "technology": ["gf180mcuD", "sky130A", "ihp130", "icsprout55", "asap7"],
       "title": "GF180MCU-D: 3.3V/6V/native MOSFETs, MIM/MOM caps, poly/diff res, varactors, BJTs\nSkyWater SKY130: 1.8V (LVT/SVT/HVT) & 5V MOSFETs, MIM/VPP caps, high-R poly res, BJTs\nIHP SG13G2: 1.2V/3.3V MOSFETs (sg13_lv/hv), SiGe HBTs, MIM caps (cap_cmim), poly res (rhigh/rsil)\nICsprout55: 1.2V (SVT/LVT/HVT) & 2.5V/3.3V MOSFETs, MIM/MOM caps, poly res, BJTs\nASAP7: 0.7V FinFETs (RVT/LVT/SLVT/SRAM), MOM caps, gate/LI resistors — laid out with gLayout primitives or drawn by the generator on the PDK layers",
       "used_by": {
-        "switch": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs (native, deep-n-well), MIM caps (gLayout primitives)",
-        "sa": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs (native, deep n-well, drawn with klayout.db)",
-        "ls": "GF180, SKY130, ICsprout55 & ASAP7 7 nm FinFET (RVT/LVT/SLVT) MOSFETs, MIM/MOM caps, poly resistors (gLayout + drawn)",
+        "switch": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs (native, deep-n-well), MIM caps (gLayout primitives)",
+        "sa": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs (native, deep n-well, drawn with klayout.db)",
+        "ls": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 7 nm FinFET (RVT/LVT/SLVT) MOSFETs, MIM/MOM caps, poly resistors (gLayout + drawn)",
         "opa": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM/MOM caps, high-R poly resistors (gLayout primitives)",
-        "aux": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, laid out with gLayout",
-        "aux-ro": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM load caps, high-R poly / triode-PMOS loads, MOS varactor (gLayout)",
-        "aux-tcap": "GF180, SKY130, ICsprout55 & ASAP7 switch MOSFETs/FinFETs, MIM/MOM caps, MOS varactors (gLayout)",
-        "aux-tres": "GF180, SKY130, ICsprout55 & ASAP7 NMOS switches, triode-MOS and poly/diff resistors (gLayout)",
-        "aux-cm_idac": "GF180, SKY130, ICsprout55 & ASAP7 MOSFET/FinFET mirrors and current DACs (gLayout finger_sequence_cell)",
-        "aux-dco_vco": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM caps, MOS varactors, PMOS / high-R poly loads (gLayout)",
-        "aux-clk_div": "GF180, SKY130, ICsprout55 & ASAP7 MOSFET/FinFET TSPC/C2MOS/CML logic, high-R poly loads (gLayout)",
-        "aux-vref_2t": "GF180, SKY130, ICsprout55 & ASAP7 low-Vt/high-Vt and native MOSFETs/FinFETs (generator-drawn gLayout cells)",
-        "aux-bm_iref": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, ppolyf_u_1k / pplus_u resistors (gLayout)",
-        "aux-delay_line": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM load caps, high-R poly resistors (gLayout)",
-        "aux-static_dac": "GF180, SKY130, ICsprout55 & ASAP7 MOSFETs/FinFETs, MOS diode strings, R-string / R-2R ladders (gLayout)",
+        "aux": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, laid out with gLayout",
+        "aux-ro": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM load caps, high-R poly / triode-PMOS loads, MOS varactor (gLayout)",
+        "aux-tcap": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 switch MOSFETs/FinFETs, MIM/MOM caps, MOS varactors (gLayout)",
+        "aux-tres": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 NMOS switches, triode-MOS and poly/diff resistors (gLayout)",
+        "aux-cm_idac": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFET/FinFET mirrors and current DACs (gLayout finger_sequence_cell)",
+        "aux-dco_vco": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM caps, MOS varactors, PMOS / high-R poly loads (gLayout)",
+        "aux-clk_div": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFET/FinFET TSPC/C2MOS/CML logic, high-R poly loads (gLayout)",
+        "aux-vref_2t": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 low-Vt/high-Vt and native MOSFETs/FinFETs (generator-drawn gLayout cells)",
+        "aux-bm_iref": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, ppolyf_u_1k / pplus_u resistors (gLayout)",
+        "aux-delay_line": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, MIM load caps, high-R poly resistors (gLayout)",
+        "aux-static_dac": "GF180, SKY130, IHP SG13G2, ICsprout55 & ASAP7 MOSFETs/FinFETs, MOS diode strings, R-string / R-2R ladders (gLayout)",
         "ldo": "3.3 V MOSFETs, MIM caps, ppolyf_u_1k resistors (gLayout primitives)",
         "ecg": "3.3 V MOSFETs, MIM caps, ppolyf_u_1k resistors (gLayout primitives)",
         "sar": "3.3/6 V MOSFETs, MIM and MOM finger caps (CDAC drawn with gdstk)",
         "sdm": "3.3 V MOSFETs, MIM and MOM caps (cap array drawn with gdstk)",
-        "pll": "3.3 V MOSFETs, MIM caps, poly resistors, MOS varactors (gLayout)",
+        "pll": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, MIM caps, poly resistors, MOS varactors (gLayout)",
         "ti": "3.3 V & deep-N-well MOSFETs, MIM/MOM sampling caps, poly resistors (gLayout)",
         "ecg-top": "3.3 V MOSFETs, source-bootstrapped PMOS pseudo-resistors, MIM/MOM caps, ppolyf_u_1k resistors (gLayout + gdstk)",
         "ble-tx": "3.3 V MOSFETs, MIM caps, ppolyf_u_1k resistors (gLayout + klayout.db, zero on-chip inductors)",
@@ -48,7 +48,14 @@
         "cap-array": "GF180MCU-D & ICsprout55 Option-B MIM and MOM finger capacitor arrays, CDACs, and SC integrator ratio banks (gLayout + gdstk)",
         "cml-cells": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs and ppolyf_u_1k / poly resistors (inductorless GHz CML leaf cells)",
         "cp-pfd": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, cascode/replica charge pumps, PFDs, and SSPDs (gLayout)",
-        "rf-pa": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, Option-B MIM caps, poly resistors (inductorless BLE SCPA & 55 nm SST/CML FFE TX drivers)"
+        "rf-pa": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, Option-B MIM caps, poly resistors (inductorless BLE SCPA & 55 nm SST/CML FFE TX drivers)",
+        "flash": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, ppolyf_u_1k reference ladders, Option-B MIM tap decaps (gLayout)",
+        "hstx": "GF180MCU-D 1.8/3.3 V MOSFETs and ppolyf_u_1k 50 Ω termination resistors (inductorless gLayout output stages)",
+        "lna": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM/MOM coupling caps (inductorless RF gLayout)",
+        "serdes-core": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM caps (gLayout HS SerDes cores)",
+        "serdes-core-rx": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM caps (inductorless CDR RX cores)",
+        "serdes-core-tx": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM caps (inductorless serializer & FFE TX cores)",
+        "serdes-top": "ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM/MOM caps (inductorless hierarchical SerDes transceivers)"
       }
     },
     {
@@ -62,7 +69,12 @@
         "pll": "TDC/PI digital loop filter, AFC FSM, MMD & MASH 1-1-1 ΔΣ (Yosys + OpenROAD)",
         "ti": "ti_cal_mux_m2..m16 background offset/gain/skew cal & deserializer (Yosys + OpenROAD)",
         "ecg-top": "ecg_dig_ctrl_8b/10b/12b closed-loop auto-calibration FSM & boxcar chopper-notch decimator (Yosys + OpenROAD)",
-        "ble-tx": "ble_bb_mod GFSK BT=0.5 packet modulator, KVCO cal & PA ramp controller (Yosys + OpenROAD)"
+        "ble-tx": "ble_bb_mod GFSK BT=0.5 packet modulator, KVCO cal & PA ramp controller (Yosys + OpenROAD)",
+        "flash": "flash_t2b_{2..6}b bubble-tolerant Wallace-tree encoder (gf180mcu_fd_sc_mcu7t5v0 via OpenROAD)",
+        "serdes-core": "serdes_rx_dig / serdes_tx_dig CDR & serializer digital controllers (Yosys + OpenROAD)",
+        "serdes-core-rx": "serdes_rx_dig bang-bang / PI CDR & DFE loop digital controller (Yosys + OpenROAD)",
+        "serdes-core-tx": "serdes_tx_dig serializer & 3-tap FFE digital controller (Yosys + OpenROAD)",
+        "serdes-top": "serdes_phy_top synchronous parallel digital PHY & CTLE trainer (ics55_LLSC_H7CR/H7CL via Yosys + OpenROAD)"
       }
     }
   ],
@@ -125,14 +137,14 @@
     {
       "id": "ecg",
       "repo": "aicdb/ecg-gen-gemini4",
-      "branch": "main",
+      "branch": "compact",
       "dir": "docs",
       "shard": "assets-1"
     },
     {
       "id": "sar",
       "repo": "aicdb/sar-gen-gemini4",
-      "branch": "main",
+      "branch": "compact",
       "dir": "docs",
       "shard": "assets-1"
     },
@@ -161,7 +173,7 @@
     {
       "id": "ecg-top",
       "repo": "aicdb/ecg-top-gen-gemini4",
-      "branch": "main",
+      "branch": "compact",
       "dir": "docs",
       "shard": "assets-1"
     },
@@ -210,6 +222,41 @@
     {
       "id": "rf-pa",
       "repo": "aicdb/rf-pa-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "flash",
+      "repo": "aicdb/flash-adc-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "hstx",
+      "repo": "aicdb/hstx-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "lna",
+      "repo": "aicdb/lna-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "serdes-core",
+      "repo": "aicdb/serdes-core-gen-gemini4",
+      "branch": "main",
+      "dir": "docs",
+      "shard": "assets-1"
+    },
+    {
+      "id": "serdes-top",
+      "repo": "aicdb/serdes-top-gen-gemini4",
       "branch": "main",
       "dir": "docs",
       "shard": "assets-1"

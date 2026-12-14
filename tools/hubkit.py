@@ -780,11 +780,21 @@ def link_hierarchy(out: Path, catalog: dict):
         for b in comp.get("builds_on") or []:
             if b.get("id") in aliases:
                 b["id"] = aliases[b["id"]]
+    titles = {cid: {d["id"]: d["title"] for d in comp["designs"]} for cid, (_, comp) in comps.items()}
+    for cid, (_, comp) in comps.items():
         for d in comp["designs"]:
             for u in d.get("uses") or []:
                 if u.get("component") in aliases:
                     u["component"] = aliases[u["component"]]
-    titles = {cid: {d["id"]: d["title"] for d in comp["designs"]} for cid, (_, comp) in comps.items()}
+                to = u.get("component")
+                if to not in comps and to in groups:
+                    tid = u.get("design")
+                    matches = [sub for sub in groups[to] if tid in titles[sub]]
+                    if len(matches) == 1:
+                        u["component"] = matches[0]
+                    elif len(matches) > 1:
+                        print(f"  [warn] {cid}/{d['id']}: uses collection {to}/{tid} matching multiple sub-components {matches}; picking {matches[0]}")
+                        u["component"] = matches[0]
     edges = {}   # (from, to) -> {roles:set, users:set, targets:set, declared:bool}
     dangling = 0
     for cid, (_, comp) in comps.items():
