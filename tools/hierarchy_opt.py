@@ -1376,7 +1376,8 @@ class HierarchyOptimizer:
             gap_segs.append(segs)
             total_crossings += cross
 
-        # Vertical coordinates (relative to topH = 0)
+        # Vertical coordinates (relative to topH = 0): keep intra-tier rows compact while adding
+        # clear extra vertical breathing room across inter-tier boundaries
         def row_h_fn(t: int) -> float:
             if t == FL:
                 return self.slabH + P["depth"]
@@ -1384,16 +1385,18 @@ class HierarchyOptimizer:
 
         row_top: list[float] = []
         gap_h: list[float] = []
-        y = 14.0
+        y = 24.0
         for t in range(tiers):
             row_top.append(y)
             y += row_h_fn(t)
             if t < tiers - 1:
                 nl = gap_tracks[t]
-                gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
+                is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
+                base_gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
+                gh = base_gh + (32.0 if is_inter else 0.0)
                 gap_h.append(gh)
                 y += gh
-        H_body = int(math.ceil(y + 14.0))
+        H_body = int(math.ceil(y + 24.0))
 
         # Box AABBs for exact collision checking
         all_boxes = []
@@ -1830,7 +1833,7 @@ class HierarchyOptimizer:
         row_of: dict[str, int] = {}
         cx: dict[str, float] = {}
         ry = [0.0] * (FL + 1)
-        y = 14.0
+        y = 24.0
         for t, row in enumerate(rows):
             ws = self._row_box_widths(row)
             n = len(row)
@@ -1859,7 +1862,8 @@ class HierarchyOptimizer:
                 cx[k] = x + 0.5 * wk
                 x += wk + g
             ry[t] = y
-            y += nh + (8.0 if has_g else 0.0) + 52.0
+            is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
+            y += nh + (8.0 if has_g else 0.0) + (84.0 if is_inter else 52.0)
         slab_w = 0.0
         if f_order:
             slab_w = (S - (len(f_order) - 1) * 16.0) / len(f_order)

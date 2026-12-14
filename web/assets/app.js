@@ -753,7 +753,7 @@ function hierarchyHtml() {
       const needSlabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
       if (needSlabH > P.slabH) { slabExtra = needSlabH - P.slabH; P.slabH = needSlabH; }
     }
-    emptyH = 54; topBandH = emptyH + 28; topH = TOP_TIERS.length * topBandH;
+    emptyH = 54; topBandH = emptyH + 56; topH = TOP_TIERS.length * topBandH;
     W = pre.W;
     sx0 = P.gut + P.padL; sx1 = W - P.padR; stageW = sx1 - sx0;
     rowTop = pre.rowTop.map((v) => v + topH);
@@ -817,7 +817,7 @@ function hierarchyHtml() {
   const MODES = {
     wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 96, maxW: 192, gapMin: 34, gapMax: 144, pitch: 11.5, depth: 7, gapH: 38, r: 8 },
     medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 92, maxW: 184, gapMin: 28, gapMax: 124, pitch: 11.0, depth: 7, gapH: 36, r: 8 },
-    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 84, maxW: 164, gapMin: 24, gapMax: 92, pitch: 9.5, depth: 6, gapH: 34, r: 7 },
+    compact: { wide: false, gut: 34, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 84, maxW: 164, gapMin: 24, gapMax: 92, pitch: 9.5, depth: 6, gapH: 34, r: 7 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
@@ -1220,12 +1220,12 @@ function hierarchyHtml() {
   fillSlabLines();
   P.slabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
 
-  /* ---- y: rows and the routing gaps between them */
+  /* ---- y: rows and the routing gaps between them (compact intra-tier, extra breathing room inter-tier) */
   emptyH = P.wide ? 54 : 50;
-  topBandH = emptyH + 28;
+  topBandH = P.wide ? emptyH + 56 : emptyH + 28;
   topH = TOP_TIERS.length * topBandH;
   const rowHrt = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
-  const top = topH + 14, bot = 14;
+  const top = topH + (P.wide ? 24 : 16), bot = P.wide ? 24 : 16;
   rowTop = []; gapH = [];
   let y = top;
   for (let t = 0; t < tiers; t++) {
@@ -1233,7 +1233,9 @@ function hierarchyHtml() {
     if (t < tiers - 1) {
       const nl = gapTracks[t];
       const minG = P.wide ? 40 : 36, maxG = P.wide ? 68 : 60, step = P.wide ? 2.8 : 2.5;
-      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 33 : 30) + Math.max(0, nl - 1) * step));
+      const isInter = t + 1 === FL || band[t] !== band[t + 1];
+      const interExtra = isInter ? (P.wide ? 32 : 24) : 0;
+      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 33 : 30) + Math.max(0, nl - 1) * step)) + interExtra;
       y += gapH[t];
     }
   }
@@ -1245,6 +1247,7 @@ function hierarchyHtml() {
 
   /* ---- texts shared by tooltips, the caption and the list */
   const lvOf = (t) => maxTierLv - band[t];
+  const tierNum = (t) => (t === FL ? 0 : lvOf(t) + 1);
   const tierName = (t) => (t === FL ? 'Foundation' : L === 0 ? 'Generators' : lvOf(t) === 0 ? 'Building blocks' : lvOf(t) === 1 ? 'Module' : lvOf(t) === 2 ? 'IP' : 'SOC');
   const techs = [...new Set(F.flatMap((fn) => [fn.f.technology].flat()).filter(Boolean))].map(hierTechShort).join(', ');
   const tierDesc = (t) => (t === FL ? 'Technology libraries' : L === 0 ? 'Standalone generators' : lvOf(t) === 0 ? 'Reusable analog cells' : lvOf(t) === 1 ? 'Built from blocks below' : lvOf(t) === 2 ? 'Subsystem & macro IP cores' : 'System-on-chip integration');
@@ -1310,26 +1313,44 @@ function hierarchyHtml() {
     });
     return s;
   };
-  const gutterBlock = (y0, y1, cy, name, descStr, meta) => {
+  const gutterBlock = (y0, y1, cy, tNum, name, descStr, meta) => {
+    const tLabel = `TIER ${tNum}`;
     if (P.wide) {
-      const gw = P.gut - 34;
+      const gw = P.gut - 32;
       const desc = hierWrap(descStr, 12, 400, gw, 2);
       const metas = hierTextW(meta, 11) <= gw ? [meta] : meta.split(' · ').map((m) => hierFit(m, 11, 400, gw));
-      const lines = [[hierFit(name, 11, 700, gw - 12), 'h-tier'], ...desc.map((d) => [d, 'h-tdesc']), ...metas.map((m) => [m, 'h-tmeta'])];
-      const lh = (l) => (l[1] === 'h-tier' ? 17 : 15);
-      let yy = cy - lines.reduce((a, l) => a + lh(l), 0) / 2 + 11;
-      return lines.map((l) => { const s = `<text class="${l[1]}" x="20" y="${f1(yy)}">${esc(l[0])}</text>`; yy += lh(l); return s; }).join('');
+      const lines = [
+        [tLabel, 'h-tnum'],
+        [hierFit(name, 11, 700, gw - 10), 'h-tier'],
+        ...desc.map((d) => [d, 'h-tdesc']),
+        ...metas.map((m) => [m, 'h-tmeta']),
+      ];
+      const step = (cls) => (cls === 'h-tnum' ? 16 : cls === 'h-tier' ? 17 : 15);
+      let span = 0;
+      for (let i = 0; i < lines.length - 1; i++) span += step(lines[i][1]);
+      const visH = span + 13;
+      const pad = 8;
+      const maxTop = y1 - pad - visH;
+      const visTop = maxTop >= y0 + pad
+        ? Math.max(y0 + pad, Math.min(maxTop, cy - visH / 2))
+        : (y0 + y1 - visH) / 2;
+      let yy = visTop + 10.5;
+      return lines.map((l) => { const s = `<text class="${l[1]}" x="20" y="${f1(yy)}">${esc(l[0])}</text>`; yy += step(l[1]); return s; }).join('');
     }
-    return `<text class="h-tier" transform="translate(${P.gut / 2 + 4},${f1((y0 + y1) / 2)}) rotate(-90)" text-anchor="middle">${esc(hierFit(name, 10.5, 700, y1 - y0 - 12))}</text>`;
+    const sep = ' · ';
+    const availLen = Math.max(24, y1 - y0 - 12);
+    const prefixW = hierTextW(tLabel, 12, 800) * 1.08 + hierTextW(sep, 10.5, 700);
+    const fitName = availLen - prefixW > 20 ? hierFit(name, 10.5, 700, (availLen - prefixW) * 0.9) : '';
+    return `<text class="h-tier" transform="translate(${P.gut / 2 + 4},${f1((y0 + y1) / 2)}) rotate(-90)" text-anchor="middle"><tspan class="h-tnum">${tLabel}</tspan>${fitName ? `${esc(sep)}${esc(fitName)}` : ''}</text>`;
   };
   let gutter = '';
   TOP_TIERS.forEach((tp, i) => {
     const y0 = i * topBandH, y1 = (i + 1) * topBandH;
-    gutter += gutterBlock(y0, y1, (y0 + y1) / 2, tp.name, tp.desc, tp.meta);
+    gutter += gutterBlock(y0, y1, (y0 + y1) / 2, tp.lv + 1, tp.name, tp.desc, tp.meta);
   });
   for (const [t, t1] of groups) {
     const y0 = bandTop(t), y1 = bandBot(t1), cy = (rowTop[t] + rowTop[t1] + (t === FL ? P.slabH : P.h[t1])) / 2;
-    gutter += gutterBlock(y0, y1, cy, tierName(t), tierDesc(t), tierMeta(t));
+    gutter += gutterBlock(y0, y1, cy, tierNum(t), tierName(t), tierDesc(t), tierMeta(t));
     // a tier wrapped onto several rows: a bracket spans its rows, so the lower one does not read as a deeper tier
     if (t1 > t && t !== FL) {
       const bx = P.wide ? 9 : 5, b0 = rowTop[t] - 2, b1 = rowTop[t1] + rowH(t1) + 2;
@@ -1818,11 +1839,11 @@ function hierarchyHtml() {
   const listSlab = (fn) => `<li><b>${esc(fn.label)}</b>${dlines(fn).length ? `<div>${dlines(fn).map(esc).join('<br>')}</div>` : ''}` +
     `<div>${fn.use.size ? `used by ${plural(fn.use.size, 'generator')} (${plural(fn.designs, 'design')}):` : 'not used by any generator yet'}</div>` +
     (fn.use.size ? `<ul>${[...byRole(fn.use)].map(([r, ids]) => `<li>${ids.map((id) => `<a href="${tabHref(id)}">${esc(byId[id]?.name || id)}</a>`).join(', ')}: ${esc(r)}</li>`).join('')}</ul>` : '') + '</li>';
-  const tierRows = groups.filter(([t]) => t !== FL).map(([t, t1]) => [tierName(t), R.slice(t, t1 + 1).flat()]);
-  const list = TOP_TIERS.map((tp) => `<li class="h-lt">${esc(tp.name)}<ul class="hlist"><li class="subtle">${esc(tp.boxSub)}</li></ul></li>`).join('') +
-    tierRows.map(([name, ns]) => `<li class="h-lt">${name}<ul class="hlist">${ns.map(listNode).join('')}</ul></li>`).join('') +
-    (F.length ? `<li class="h-lt">Foundation<ul class="hlist">${F.map(listSlab).join('')}</ul></li>` : '');
-  const label = `Block hierarchy diagram, ${TOP_TIERS.length + groups.length} tiers from top to bottom: ${TOP_TIERS.map((tp) => `${tp.name} (placeholder)`).join('; ')}; ${tierRows.map(([name, ns]) => `${name} (${ns.map((n) => n.label).join(', ')})`).join('; ')}${F.length ? `; Foundation (${F.map((f) => f.label).join(', ')})` : ''}. Arrows point from a block to what it is built from; focus a block for details.`;
+  const tierRows = groups.filter(([t]) => t !== FL).map(([t, t1]) => [tierNum(t), tierName(t), R.slice(t, t1 + 1).flat()]);
+  const list = TOP_TIERS.map((tp) => `<li class="h-lt"><span class="h-tnum-i">Tier ${tp.lv + 1}</span> · ${esc(tp.name)}<ul class="hlist"><li class="subtle">${esc(tp.boxSub)}</li></ul></li>`).join('') +
+    tierRows.map(([tn, name, ns]) => `<li class="h-lt"><span class="h-tnum-i">Tier ${tn}</span> · ${name}<ul class="hlist">${ns.map(listNode).join('')}</ul></li>`).join('') +
+    (F.length ? `<li class="h-lt"><span class="h-tnum-i">Tier 0</span> · Foundation<ul class="hlist">${F.map(listSlab).join('')}</ul></li>` : '');
+  const label = `Block hierarchy diagram, ${TOP_TIERS.length + groups.length} tiers from top to bottom: ${TOP_TIERS.map((tp) => `Tier ${tp.lv + 1} ${tp.name} (placeholder)`).join('; ')}; ${tierRows.map(([tn, name, ns]) => `Tier ${tn} ${name} (${ns.map((n) => n.label).join(', ')})`).join('; ')}${F.length ? `; Tier 0 Foundation (${F.map((f) => f.label).join(', ')})` : ''}. Arrows point from a block to what it is built from; focus a block for details.`;
   requestAnimationFrame(hierCaptionFit);        // once the section is on the page
   const edgeTf = pre && topH > 0 ? ` transform="translate(0,${f1(topH)})"` : '';
   const wrapStyle = `width:${W}px${W < avail ? ';margin:0 auto' : ''}`;

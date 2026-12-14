@@ -354,6 +354,8 @@ nav.tabs a.grouped { padding-left: 8px; padding-right: 8px; }
 .h-band.base { fill: var(--soft); }
 .h-hatch path { stroke: color-mix(in srgb, var(--line) 75%, transparent); stroke-width: 1; }
 .h-sep, .h-gline { stroke: var(--line); stroke-width: 1; }
+.h-tnum { fill: var(--accent); font-size: 14px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.compact .h-tnum { font-size: 12px; letter-spacing: 0.05em; }
 .h-tier { fill: var(--ink); font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; }
 .compact .h-tier { font-size: 10.5px; fill: var(--muted); }
 .h-tdesc { fill: var(--muted); font-size: 12px; }
@@ -420,6 +422,7 @@ nav.tabs a.grouped { padding-left: 8px; padding-right: 8px; }
 .h-note { margin: 6px 0 0; font-size: 12.5px; }
 ul.h-list { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
 ul.h-list > li.h-lt { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-top: 8px; }
+ul.h-list > li.h-lt .h-tnum-i { color: var(--accent); font-weight: 800; font-size: 12px; }
 ul.h-list > li.h-lt > ul { text-transform: none; letter-spacing: normal; font-weight: 400; color: var(--ink); font-size: 13px; }
 ul.h-list ul.hlist > li { margin: 4px 0 8px; }
 ul.h-list ul.hlist ul { margin: 2px 0 0; padding-left: 18px; color: var(--muted); }
