@@ -388,16 +388,17 @@ nav.tabs a.grouped { padding-left: 8px; padding-right: 8px; }
 .h-fwho { fill: var(--ink); }
 .compact .h-fcount, .compact .h-fdesc, .compact .h-fwho { font-size: 11px; }
 .h-edges { transition: opacity 0.15s; }
+.h-edges .h-elinks { display: none; }
 .h-lit { pointer-events: none; }
-.h-e { fill: none; stroke: var(--accent); stroke-width: var(--sw, 1.5px); stroke-linejoin: round; }
+.h-e { fill: none; stroke: var(--accent); stroke-width: var(--sw, 1.5px); stroke-linejoin: round; stroke-linecap: round; }
 .h-ah, .h-pin { fill: var(--accent); }
-.h-edge.f .h-e, .h-key.f .h-e { stroke: var(--h-flink); stroke-width: 1px; }
-.h-edge.f .h-ah, .h-edge.f .h-pin, .h-key.f .h-ah, .h-key.f .h-pin { fill: var(--h-flink); }
-.h-hit { fill: none; stroke: transparent; stroke-width: 9; pointer-events: stroke; }
-.hsvg.hl .h-node:not(.on):not(.nb), .hsvg.hl .h-edges { opacity: 0.2; }   /* traced links: copies in .h-lit */
-.hsvg.hl .h-edge.on .h-e { stroke-width: calc(var(--sw, 1.5px) + 0.75px); }
-.hsvg.hl .h-edge.f.on .h-e { stroke: var(--ink); stroke-width: 1.75px; }
-.hsvg.hl .h-edge.f.on .h-ah, .hsvg.hl .h-edge.f.on .h-pin { fill: var(--ink); }
+.h-edge.f .h-e, .h-trunk.f .h-e, .h-key.f .h-e { stroke: var(--h-flink); }
+.h-edge.f .h-ah, .h-edge.f .h-pin, .h-trunk.f .h-ah, .h-trunk.f .h-pin, .h-key.f .h-ah, .h-key.f .h-pin { fill: var(--h-flink); }
+.h-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+.hsvg.hl .h-node:not(.on):not(.nb), .hsvg.hl .h-edges { opacity: 0.16; }   /* traced links: copies in .h-lit */
+.hsvg.hl .h-edge.on .h-e, .hsvg.hl .h-trunk.on .h-e { stroke-width: calc(var(--sw, 1.5px) + 0.5px); }
+.hsvg.hl .h-edge.f.on .h-e, .hsvg.hl .h-trunk.f.on .h-e { stroke: var(--ink); }
+.hsvg.hl .h-edge.f.on .h-ah, .hsvg.hl .h-edge.f.on .h-pin, .hsvg.hl .h-trunk.f.on .h-ah, .hsvg.hl .h-trunk.f.on .h-pin { fill: var(--ink); }
 .hsvg.hl .h-node.nb .h-box, .hsvg.hl .h-node.nb .h-slab { stroke: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .h-node, .h-edges { transition: none; } }
 .h-info { margin: 10px 2px 2px; min-height: 3em; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }

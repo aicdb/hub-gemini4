@@ -669,17 +669,20 @@ function hierarchyHtml() {
   const avail = hierAvail();
   HIER.avail = avail;
   const span = (e) => [byKey(e.a).t, byKey(e.b).t];
-  const trunkAt = (fn, t) => FE.filter((e) => e.b === fn.key && e.bun && byKey(e.a).t < t);   // links in fn's trunk at tier t
+  const byProv = new Map();
+  for (const e of E) { if (!byProv.has(e.b)) byProv.set(e.b, []); byProv.get(e.b).push(e); }
+  const provSpan = (pk) => {
+    const es = byProv.get(pk);
+    return [Math.min(...es.map((e) => byKey(e.a).t)), byKey(pk).t];
+  };
   let pass = [];
   const relevel = () => {
     R.forEach((row, t) => row.forEach((n) => { n.t = t; }));
     RL = R.length - 1; FL = RL + 1; tiers = RL + 1 + (F.length ? 1 : 0);
     F.forEach((fn) => { fn.t = FL; });
-    // a library link that skips a row joins its library's trunk (one line per library through each row)
     for (const e of FE) e.bun = byKey(e.a).t < RL;
-    pass = Array(tiers).fill(0);        // links that cross each row
-    for (const e of CE) { const [ta, tb] = span(e); for (let t = ta + 1; t < tb; t++) pass[t]++; }
-    for (const fn of F) for (let t = 1; t <= RL; t++) if (trunkAt(fn, t).length) pass[t]++;
+    pass = Array(tiers).fill(0);        // one merged trunk per provider crosses each intermediate row
+    for (const pk of byProv.keys()) { const [ta, tb] = provSpan(pk); for (let t = ta + 1; t < tb; t++) pass[t]++; }
   };
   relevel();
   const fmtDateUS = (s) => {
@@ -704,9 +707,9 @@ function hierarchyHtml() {
   };
   const subLines = (n) => subPairs(n).map(([k, v]) => (k ? `${k} ${v}` : v));
   const MODES = {
-    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 8, depth: 7, gapH: 46, r: 6 },
-    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 8, depth: 7, gapH: 44, r: 6 },
-    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 7, depth: 6, gapH: 40, r: 5 },
+    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 132, maxW: 220, gapMin: 40, gapMax: 132, pitch: 9, depth: 7, gapH: 38, r: 6 },
+    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 118, maxW: 200, gapMin: 30, gapMax: 110, pitch: 9, depth: 7, gapH: 36, r: 6 },
+    compact: { wide: false, gut: 30, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 104, maxW: 172, gapMin: 30, gapMax: 84, pitch: 8, depth: 6, gapH: 34, r: 5 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
@@ -850,9 +853,8 @@ function hierarchyHtml() {
     row.forEach((nd) => { nd.x += bestD; nd.cx += bestD; });
   };
   if (F.length) for (let round = 0; round < 2; round++) { placeSlabs(); slideRow(); }
-  // a link that skips a tier crosses it through a free gap, on the way to its target and near its source;
-  // the links of several blocks to one library share one trunk there (placed over that library's slab)
-  const PG = [];                         // row -> its gaps, with the pass-throughs placed in each
+  // a link that skips a tier joins its provider's shared trunk (one pass-through per provider per skipped row)
+  const PG = [];                         // row -> its gaps, with one pass-through per provider trunk
   for (let t = 1; t <= RL; t++) {
     const row = R[t];
     const gaps = (PG[t] = []);
@@ -860,16 +862,19 @@ function hierarchyHtml() {
     for (const nd of row) { gaps.push({ l, r: nd.x - 10, used: [], inner: gaps.length > 0 }); l = nd.x + nd.w + (nd.group ? 8 : 0) + 10; }
     gaps.push({ l, r: sx1 + P.padR - 10, used: [], inner: false });
     gaps.forEach((g) => { g.cap = Math.max(0, Math.floor((g.r - g.l) / P.pitch) + 1); });
-    const items = CE.filter((e) => { const [ta, tb] = span(e); return ta < t && t < tb; }).map((e) => {
-      const [ta, tb] = span(e), a = byKey(e.a), b = byKey(e.b);
-      const w = a.cx + ((b.cx - a.cx) * (t - ta)) / (tb - ta);
-      return { es: [e], want: w, lo: w, hi: w, o: a.ord + b.ord / 100 };
-    });
-    for (const fn of F) {
-      const es = trunkAt(fn, t);
-      if (!es.length) continue;
-      const from = [...new Set(es.map((e) => (byKey(e.a).t === t - 1 ? byKey(e.a).cx : e.xs[t - 1])))];
-      items.push({ es, want: from.reduce((a, b) => a + b, 0) / from.length, lo: fn.x + 22, hi: fn.x + fn.w - 22, o: 100 + fn.ord });
+    const items = [];
+    for (const [pk, es] of byProv) {
+      const [ta, tb] = provSpan(pk);
+      if (!(ta < t && t < tb)) continue;
+      const b = byKey(pk), active = es.filter((e) => byKey(e.a).t < t);
+      const from = [...new Set(active.map((e) => (byKey(e.a).t === t - 1 ? byKey(e.a).cx : e.xs[t - 1])))];
+      const avgFrom = from.reduce((a, v) => a + v, 0) / from.length;
+      if (b.kind === 'f') {
+        items.push({ es: active, want: avgFrom, lo: b.x + 22, hi: b.x + b.w - 22, o: 100 + b.ord });
+      } else {
+        const w = avgFrom + (b.cx - avgFrom) / (tb - (t - 1));
+        items.push({ es: active, want: w, lo: b.cx - 8, hi: b.cx + 8, o: b.ord });
+      }
     }
     items.forEach((it) => { it.aim = Math.min(it.hi, Math.max(it.lo, it.want)); });
     items.sort((p, q) => p.want - q.want || p.aim - q.aim || p.o - q.o);
@@ -929,8 +934,8 @@ function hierarchyHtml() {
       spread(outs, n, 16);
     }
     for (const n of N.values()) {
-      const ins = E.filter((e) => e.b === n.key).map((e) => ({ e, k: e.xs[n.t - 1], o: byKey(e.a).ord })).sort((p, q) => p.k - q.k || p.o - q.o);
-      spread(ins, n, 18);
+      const ins = byProv.get(n.key);
+      if (ins) ins.forEach((e) => { e.xs[n.t] = n.cx; });
     }
     // a pass-through must not run on top of another link's leg: keep it a pitch away from the legs that come down
     // to the gap right above it (ports of the tier above, other pass-throughs) and go on from the gap right below
@@ -966,25 +971,15 @@ function hierarchyHtml() {
         if (place(its, 1) || place(its.slice().reverse(), -1)) its.forEach((u) => u.it.es.forEach((e) => { e.xs[t] = u.nx; }));
       }
     }
-    // a library port sits right under the arriving line whenever that is over the slab (no jog; a trunk is one port);
-    // a link arriving beside the slab lands at the nearest free spot, never pushing a straight one aside
+    // each foundation slab receives one merged trunk aligned with its arriving trunk (or avg user x)
     for (const fn of F) {
-      const lo = fn.x + 16, hi = fn.x + fn.w - 16, routes = new Map();
-      for (const e of FE.filter((x) => x.b === fn.key)) {
-        const k = e.bun ? 'trunk' : e.id;
-        if (!routes.has(k)) routes.set(k, { x: e.xs[RL], es: [] });
-        routes.get(k).es.push(e);
-      }
-      const rs = [...routes.values()], taken = [];
-      const free = (x, m) => taken.every((t) => Math.abs(t - x) >= m);
-      for (const r of rs.filter((q) => q.x >= lo && q.x <= hi)) { r.p = r.x; taken.push(r.x); }
-      for (const r of rs.filter((q) => q.p === undefined).sort((p, q) => Math.abs(p.x - fn.cx) - Math.abs(q.x - fn.cx))) {
-        const t = Math.min(hi, Math.max(lo, r.x)), dir = r.x > hi ? -1 : 1;
-        r.p = t;
-        for (let x = t; x >= lo && x <= hi; x += 2 * dir) if (free(x, 16)) { r.p = x; break; }
-        taken.push(r.p);
-      }
-      rs.forEach((r) => r.es.forEach((e) => { e.xs[FL] = r.p; }));
+      const es = byProv.get(fn.key) || [];
+      if (!es.length) continue;
+      const lo = fn.x + 24, hi = fn.x + fn.w - 24;
+      const upper = es.filter((e) => byKey(e.a).t < RL);
+      const aim = upper.length ? upper[0].xs[RL] : es.reduce((s, e) => s + e.xs[RL], 0) / es.length;
+      const p = Math.min(hi, Math.max(lo, aim));
+      es.forEach((e) => { e.xs[FL] = p; });
     }
     // a link arriving on a block must not run down right beside another link leaving the tier above (the two read
     // as one line that seems to flow into the wrong block): slide the block's ports along its top, together if that
@@ -1004,7 +999,7 @@ function hierarchyHtml() {
         ports.sort((a, b) => a.x - b.x);
         for (const p of ports) {
           p.deps = thru.filter((e) => !p.es.includes(e)).map((e) => e.xs[t]);
-          p.own = p.es[0].xs[t];
+          p.own = p.es.length === 1 ? p.es[0].xs[t] : p.x;
         }
         const clear = (p, x) => p.deps.every((d) => Math.abs(d - x) >= P.pitch);
         const snap = (p) => Math.abs(p.own - p.x) < P.pitch && clear(p, p.own);
@@ -1039,11 +1034,11 @@ function hierarchyHtml() {
     }
     gapTracks = []; gapSegs = [];
     for (let t = 0; t < tiers - 1; t++) {
-      const groups = new Map();          // one run per link, or per library trunk
+      const groups = new Map();          // one shared collector bus per provider per gap
       for (const e of E) {
         const [ta, tb] = span(e);
         if (ta > t || tb < t + 1) continue;
-        const k = e.bun ? `b${e.b}` : e.id;
+        const k = `p:${e.b}`;
         if (!groups.has(k)) groups.set(k, { key: k, es: [], ups: [], downs: [], src: new Map(), dst: new Map() });
         const g = groups.get(k);
         g.es.push(e);
@@ -1075,6 +1070,7 @@ function hierarchyHtml() {
         const s0 = segOf.get(e);
         if (!mod.has(s0)) mod.set(s0, { ...s0, ups: s0.ups.slice(), src: new Map(s0.src) });
         const m = mod.get(s0), j = m.ups.findIndex((x) => Math.abs(x - e.xs[t]) < 0.5);
+        if (j < 0) return;
         m.src.delete(m.ups[j]); m.ups[j] = slots[i]; m.src.set(slots[i], n.key);
       });
       mod.forEach(hierSpan);
@@ -1135,7 +1131,7 @@ function hierarchyHtml() {
   const topBandH = emptyH + 28;
   const topH = TOP_TIERS.length * topBandH;
   const rowH = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
-  const top = topH + 22, bot = 22, padT = 18, padB = 24;
+  const top = topH + 18, bot = 18, padT = 14, padB = 18;
   const rowTop = [], gapH = [];
   let y = top;
   for (let t = 0; t < tiers; t++) {
@@ -1251,8 +1247,11 @@ function hierarchyHtml() {
   }
   gutter += `<line class="h-gline" x1="${P.gut - 0.5}" x2="${P.gut - 0.5}" y1="${P.wide ? 14 : 10}" y2="${H - (P.wide ? 14 : 10)}"/>`;
 
-  // edges: library links underneath, generator links on top (stroke width grows with the designs that reuse the block)
-  const maxU = Math.max(1, ...CE.map((e) => e.users));
+  // edges: links to the same provider gradually merge into one progressively-widening trunk on the way down;
+  // individual edge paths are kept in .h-elinks for crisp single-user highlighting on hover/focus
+  const swOf = (cnt, isF) => (isF
+    ? Math.min(4.6, 1.0 + 0.75 * Math.sqrt(Math.max(0, cnt - 1)))
+    : Math.min(5.2, 1.25 + 1.15 * Math.sqrt(Math.max(0, cnt - 1))));
   const edgeSvg = (e) => {
     const [ta, tb] = span(e), a = byKey(e.a);
     const pts = [[e.xs[ta], yOut(a)]];
@@ -1261,35 +1260,93 @@ function hierarchyHtml() {
       if (Math.abs(x1 - x2) > 0.5) { const yy = trackY(t, e.lv[t] || 0); pts.push([x1, yy], [x2, yy]); }
     }
     const xe = e.xs[tb], ye = yIn(e.b), d = hierPath([...pts, [xe, ye - 6.5]], P.r);
-    const sw = e.kind === 'c' ? ` style="--sw:${f1(1.25 + Math.sqrt(e.users / maxU))}px"` : '';
+    const sw = ` style="--sw:${f1(e.kind === 'f' ? 1.5 : 2.0)}px"`;
     info.set(e.id, `<b>${esc(a.label)}</b> · built from <b>${esc(byKey(e.b).label)}</b>: ${esc(why(e))}`);
     return `<g class="h-edge${e.kind === 'f' ? ' f' : ''}" data-id="${e.id}" data-a="${esc(e.a)}" data-b="${esc(e.b)}"${sw}><title>${esc(edgeTip(e))}</title>
-      <path class="h-hit" d="${d}"/><path class="h-e" d="${d}"/><circle class="h-pin" cx="${f1(pts[0][0])}" cy="${f1(pts[0][1])}" r="2.3"/>
+      <path class="h-e" d="${d}"/><circle class="h-pin" cx="${f1(pts[0][0])}" cy="${f1(pts[0][1])}" r="2.3"/>
       <path class="h-ah" d="M${f1(xe - 3.6)},${f1(ye - 7.5)} L${f1(xe + 3.6)},${f1(ye - 7.5)} L${f1(xe)},${f1(ye - 0.5)} Z"/></g>`;
   };
-  // a library trunk: pointing at the shared part traces every link in it
-  const trunkSvg = (fn) => {
-    const es = FE.filter((e) => e.b === fn.key && e.bun);
-    if (es.length < 2) return '';
-    const t0 = Math.min(...es.map((e) => byKey(e.a).t)), seg = (t) => gapSegs[t].find((s) => s.key === `b${fn.key}`);
-    const runs = [];
-    let s = seg(t0), yy = s.lv !== undefined ? trackY(t0, s.lv) : rowTop[t0] + rowH(t0);
-    if (s.lv !== undefined) runs.push(`M${f1(s.lo)},${f1(yy)} H${f1(s.hi)}`);
-    const pts = [[s.downs[0], yy]];
-    for (let t = t0 + 1; t <= RL; t++) {
-      s = seg(t);
-      if (s.lv === undefined) continue;
-      yy = trackY(t, s.lv);
-      runs.push(`M${f1(s.lo)},${f1(yy)} H${f1(s.hi)}`);
-      pts.push([pts[pts.length - 1][0], yy], [s.downs[0], yy]);
+  const trunkSvg = (pk) => {
+    const es = byProv.get(pk);
+    if (!es || !es.length) return '';
+    const b = byKey(pk), isF = b.kind === 'f', [tMin, tb] = provSpan(pk);
+    const xe = es[0].xs[tb], ye = yIn(pk);
+    const swEnd = swOf(es.length, isF);
+    const ahW = Math.max(3.6, swEnd * 1.15 + 1.8), ahH = Math.max(7.2, swEnd * 1.45 + 4.2);
+    const segsHtml = [], hitsHtml = [], pinsHtml = [];
+    const addSeg = (d, w) => {
+      segsHtml.push(`<path class="h-e" d="${d}" style="--sw:${f1(w)}px"/>`);
+      hitsHtml.push(`<path class="h-hit" d="${d}"/>`);
+    };
+    const rad = (dx, dy) => Math.max(0, Math.min(P.r, Math.abs(dx) / 2, Math.abs(dy) / 2));
+    for (let t = tMin; t < tb; t++) {
+      const cont = es.filter((e) => byKey(e.a).t < t);
+      const fresh = es.filter((e) => byKey(e.a).t === t);
+      const raw = [];
+      if (cont.length) raw.push({ x: cont[0].xs[t], yTop: rowTop[t], w: cont.length });
+      for (const e of fresh) {
+        const y0 = yOut(byKey(e.a));
+        raw.push({ x: e.xs[t], yTop: y0, w: 1 });
+        pinsHtml.push(`<circle class="h-pin" cx="${f1(e.xs[t])}" cy="${f1(y0)}" r="2.3"/>`);
+      }
+      // coalesce any streams sharing the same x
+      const streams = [];
+      for (const u of raw) {
+        const ex = streams.find((q) => Math.abs(q.x - u.x) < 0.5);
+        if (ex) { ex.w += u.w; ex.yTop = Math.min(ex.yTop, u.yTop); } else streams.push({ ...u });
+      }
+      const totalW = cont.length + fresh.length;
+      const xDown = (cont[0] || fresh[0]).xs[t + 1];
+      const yBot = t + 1 === tb ? ye - ahH + 0.8 : rowTop[t + 1];
+      const s = gapSegs[t].find((q) => q.key === `p:${pk}`);
+      if (!s || s.lv === undefined) {
+        const yTop = Math.min(...streams.map((u) => u.yTop));
+        addSeg(`M${f1(xDown)},${f1(yTop)} L${f1(xDown)},${f1(yBot)}`, swOf(totalW, isF));
+        continue;
+      }
+      const yB = trackY(t, s.lv);
+      const left = streams.filter((u) => u.x < xDown - 0.5).sort((a, q) => a.x - q.x);
+      const right = streams.filter((u) => u.x > xDown + 0.5).sort((a, q) => q.x - a.x);
+      const mid = streams.filter((u) => Math.abs(u.x - xDown) <= 0.5);
+      for (const u of mid) addSeg(`M${f1(xDown)},${f1(u.yTop)} L${f1(xDown)},${f1(yB)}`, swOf(u.w, isF));
+      const onlyL = left.length > 0 && !right.length && !mid.length;
+      const onlyR = right.length > 0 && !left.length && !mid.length;
+      const drawSide = (side, dir, only) => {
+        let cum = 0;
+        for (let i = 0; i < side.length; i++) {
+          const u = side[i], nextX = i + 1 < side.length ? side[i + 1].x : xDown;
+          const r1 = rad(nextX - u.x, yB - u.yTop);
+          const xBend = u.x + dir * r1;
+          addSeg(`M${f1(u.x)},${f1(u.yTop)} L${f1(u.x)},${f1(yB - r1)} Q${f1(u.x)},${f1(yB)} ${f1(xBend)},${f1(yB)}`, swOf(u.w, isF));
+          cum += u.w;
+          if (i === side.length - 1 && only) {
+            const r2 = rad(xDown - xBend, yBot - yB);
+            addSeg(`M${f1(xBend)},${f1(yB)} L${f1(xDown - dir * r2)},${f1(yB)} Q${f1(xDown)},${f1(yB)} ${f1(xDown)},${f1(yB + r2)} L${f1(xDown)},${f1(yBot)}`, swOf(cum, isF));
+          } else {
+            addSeg(`M${f1(xBend)},${f1(yB)} L${f1(nextX)},${f1(yB)}`, swOf(cum, isF));
+          }
+        }
+      };
+      drawSide(left, 1, onlyL);
+      drawSide(right, -1, onlyR);
+      if (!onlyL && !onlyR) addSeg(`M${f1(xDown)},${f1(yB)} L${f1(xDown)},${f1(yBot)}`, swOf(totalW, isF));
     }
-    pts.push([es[0].xs[FL], rowTop[FL] - 6.5]);
-    const who = es.map((e) => byKey(e.a).label);
-    info.set(`b${fn.key}`, `<b>${esc(and(who))}</b> are built from <b>${esc(fn.label)}</b> (one shared trunk)<br>${items(es.map((e) => [byKey(e.a).label, cut(why(e), 110)]))}`);
-    const tip = `${and(who)} are built from ${fn.label} (one shared trunk)\n${es.map((e) => `• ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
-    return `<g class="h-bun" data-id="b${esc(fn.key)}" data-es="${es.map((e) => e.id).join(' ')}"><title>${esc(tip)}</title><path class="h-hit" d="${runs.join(' ')} ${hierPath(pts, P.r)}"/></g>`;
+    const tid = `t:${pk}`;
+    const users = [...new Set(es.map((e) => e.a))];
+    const who = users.map((k) => byKey(k).label);
+    if (es.length === 1) {
+      info.set(tid, `<b>${esc(byKey(es[0].a).label)}</b> · built from <b>${esc(b.label)}</b>: ${esc(why(es[0]))}`);
+    } else {
+      info.set(tid, `<b>${esc(and(who))}</b> are built from <b>${esc(b.label)}</b> (${es.length} blocks merged)<br>${items(es.map((e) => [byKey(e.a).label, cut(why(e), 110)]))}`);
+    }
+    const tip = es.length === 1
+      ? edgeTip(es[0])
+      : `${and(who)} are built from ${b.label} (${es.length} blocks merged)\n${es.map((e) => `• ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
+    const ah = `<path class="h-ah" d="M${f1(xe - ahW)},${f1(ye - ahH)} L${f1(xe + ahW)},${f1(ye - ahH)} L${f1(xe)},${f1(ye - 0.5)} Z"/>`;
+    return `<g class="h-trunk${isF ? ' f' : ''}" data-id="${esc(tid)}" data-b="${esc(pk)}" data-as="${users.map(esc).join(' ')}"><title>${esc(tip)}</title>${hitsHtml.join('')}${segsHtml.join('')}${pinsHtml.join('')}${ah}</g>`;
   };
-  const edgesSvg = [...FE, ...CE].map(edgeSvg).join('') + F.map(trunkSvg).join('');
+  const provOrder = [...F.map((fn) => fn.key), ...[...N.values()].map((n) => n.key)].filter((pk) => byProv.has(pk));
+  const edgesSvg = `<g class="h-trunks">${provOrder.map(trunkSvg).join('')}</g><g class="h-elinks">${[...FE, ...CE].map(edgeSvg).join('')}</g>`;
 
   // component nodes (links to their tab; a group opens its first member, the caption and list name them all)
   const outsOf = (k) => E.filter((e) => e.a === k);
@@ -1361,9 +1418,9 @@ function hierarchyHtml() {
 
   /* ---- legend, caption and the same content as a list */
   const key = (cls) => `<svg class="h-key${cls}" viewBox="0 0 30 10" width="30" height="10" aria-hidden="true"><path class="h-e" d="M3,5 H22"/><circle class="h-pin" cx="3" cy="5" r="2.3"/><path class="h-ah" d="M22,1.4 L29,5 L22,8.6 Z"/></svg>`;
-  const widths = `<svg class="h-key" viewBox="0 0 30 10" width="30" height="10" aria-hidden="true"><path class="h-e" d="M1,2.5 H29" style="--sw:1.25px"/><path class="h-e" d="M1,7.5 H29" style="--sw:2.25px"/></svg>`;
+  const widths = `<svg class="h-key${CE.length ? '' : ' f'}" viewBox="0 0 30 10" width="30" height="10" aria-hidden="true"><path class="h-e" d="M2,2.5 H28" style="--sw:1.25px"/><path class="h-e" d="M2,7.5 H28" style="--sw:3.25px"/></svg>`;
   const legend = (CE.length ? `<span>${key('')}built from a generator</span>` : '') +
-    (CE.length > 1 && new Set(CE.map((e) => e.users)).size > 1 ? `<span>${widths}thicker: more designs reuse it</span>` : '') +
+    ([...byProv.values()].some((es) => es.length > 1) ? `<span>${widths}wider: more blocks merged</span>` : '') +
     (FE.length ? `<span>${key(' f')}built from a foundation library</span>` : '');
   HIER.hint = `${W > avail + 1 ? 'Scroll sideways for the whole diagram. ' : ''}Point at a block or a link, or Tab to a block, to trace it and read how it is built here; click a block to open its tab. Design counts follow the global options${CE.length ? '; reuse counts on links cover the whole catalog' : ''}.`;
   const lnk = (n) => (n.kind === 'f' ? `<b>${esc(n.label)}</b>` : `<a href="${tabHref(n.ids[0])}">${esc(n.label)}</a>`);
@@ -1409,7 +1466,7 @@ function hierCaptionFit() {
    re-layout on width changes */
 (function hierInit() {
   let hov = null, foc = null;
-  const pick = (el) => (el && el.closest ? el.closest('svg.hsvg .h-node, svg.hsvg .h-edge, svg.hsvg .h-bun') : null);
+  const pick = (el) => (el && el.closest ? el.closest('svg.hsvg .h-node, svg.hsvg .h-trunk, svg.hsvg .h-edge') : null);
   const paint = () => {
     for (const svg of document.querySelectorAll('svg.hsvg')) {
       const el = hov && svg.contains(hov) ? hov : foc && svg.contains(foc) ? foc : null;
@@ -1420,23 +1477,35 @@ function hierCaptionFit() {
       top?.replaceChildren();
       if (!el) continue;
       el.classList.add('on');
-      const edges = [...svg.querySelectorAll('.h-edges .h-edge')];
+      const edges = [...svg.querySelectorAll('.h-edges .h-elinks .h-edge')];
+      const trunks = [...svg.querySelectorAll('.h-edges .h-trunks .h-trunk')];
       const node = (k) => svg.querySelector(`.h-node[data-k="${CSS.escape(k)}"]`);
-      const lit = (g) => { if (!g) return; g.classList.add('on'); node(g.dataset.a)?.classList.add('nb'); node(g.dataset.b)?.classList.add('nb'); };
-      if (el.classList.contains('h-bun')) { const ids = el.dataset.es.split(' '); edges.filter((g) => ids.includes(g.dataset.id)).forEach(lit); }
-      else if (el.classList.contains('h-edge')) lit(el);
-      else {
+      const show = [];
+      if (el.classList.contains('h-trunk')) {
+        show.push(el);
+        node(el.dataset.b)?.classList.add('nb');
+        (el.dataset.as || '').split(' ').filter(Boolean).forEach((k) => node(k)?.classList.add('nb'));
+      } else if (el.classList.contains('h-edge')) {
+        show.push(el);
+        node(el.dataset.a)?.classList.add('nb');
+        node(el.dataset.b)?.classList.add('nb');
+      } else {
         const k = el.dataset.k;
+        const inc = trunks.find((tr) => tr.dataset.b === k);
+        if (inc) {
+          show.push(inc);
+          (inc.dataset.as || '').split(' ').filter(Boolean).forEach((ak) => node(ak)?.classList.add('nb'));
+        }
         edges.forEach((g) => {
-          if (g.dataset.a !== k && g.dataset.b !== k) return;
-          g.classList.add('on');
-          node(g.dataset.a === k ? g.dataset.b : g.dataset.a)?.classList.add('nb');
+          if (g.dataset.a !== k) return;
+          show.push(g);
+          node(g.dataset.b)?.classList.add('nb');
         });
       }
-      // the whole link layer dims at once (a trunk drawn by several links fades like one line) and the traced
-      // links are drawn again on top of it
-      top?.replaceChildren(...edges.filter((g) => g.classList.contains('on')).map((g) => {
+      // the whole link layer dims at once and the traced trunks/paths are drawn cleanly on top of it
+      top?.replaceChildren(...show.map((g) => {
         const c = g.cloneNode(true);
+        c.classList.add('on');
         c.querySelectorAll('title, .h-hit').forEach((x) => x.remove());
         return c;
       }));
