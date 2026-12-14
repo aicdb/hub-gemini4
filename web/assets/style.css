@@ -407,6 +407,7 @@ nav.tabs a.grouped { padding-left: 8px; padding-right: 8px; }
 .h-ah, .h-pin, .h-port { fill: var(--tc, var(--accent)); }
 .h-port { stroke: var(--h-halo); stroke-width: 1; }
 .h-halo { fill: none; stroke: var(--h-halo); stroke-width: 3.2px; stroke-linejoin: round; stroke-linecap: round; opacity: 0.9; }
+.h-trunk .h-halo { fill: var(--h-halo); }
 .h-trunk .h-paint { opacity: 0.8; transition: opacity 0.15s; }
 .h-trunk.f .h-paint { opacity: 0.62; }
 .h-edge.f .h-e, .h-key.f .h-e { stroke: var(--tc, var(--h-flink)); }

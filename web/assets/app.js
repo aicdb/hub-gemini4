@@ -398,10 +398,10 @@ function renderTabs() {
 /* ------------------------------------------------------------------ block hierarchy (overview) */
 /* Layered stack: one full-width band per tier (systems … building blocks) above the foundation tier, the
    technology libraries (PDK PCells, standard cells) drawn as a platform. An arrow A → B means "A is built
-   from B". Connectors are orthogonal, leave and enter on ports spread along the boxes and run on
-   crossing-minimised tracks; a link that skips a tier passes through a free gap of it, and the links of
-   several blocks to one library merge into one trunk. Pointing at or focusing a block traces its links
-   and spells them out in the caption under the drawing; the <details> list repeats everything as text. */
+   from B". Connectors are smooth flowing splines that leave and enter vertically on ports spread along the
+   boxes, weave through free gaps when skipping a tier, and merge tangentially per provider into progressively
+   widening organic rivers. Pointing at or focusing a block traces its links and spells them out in the caption
+   under the drawing; the <details> list repeats everything as text. */
 const HIER = { ctx: null, font: '', avail: 0, info: new Map(), hint: '', quiet: false };
 /** width the diagram may use without scrolling: #main minus the panel's padding and border */
 function hierAvail() {
@@ -510,24 +510,6 @@ function hierTracks(segs) {
   for (const st of starts) { const o = improve(st), sc = total(o) * 100 + pack(o); if (sc < score) { score = sc; ord = o; } }
   segs.cost = total(ord);
   return pack(ord);
-}
-/** orthogonal polyline with rounded corners */
-function hierPath(pts, r) {
-  const P = [];
-  for (const p of pts) { const q = P[P.length - 1]; if (!q || Math.abs(q[0] - p[0]) > 0.01 || Math.abs(q[1] - p[1]) > 0.01) P.push(p); }
-  for (let i = P.length - 2; i > 0; i--) {
-    const [a, b, c] = [P[i - 1], P[i], P[i + 1]];
-    if ((Math.abs(a[0] - b[0]) < 0.01 && Math.abs(b[0] - c[0]) < 0.01) || (Math.abs(a[1] - b[1]) < 0.01 && Math.abs(b[1] - c[1]) < 0.01)) P.splice(i, 1);
-  }
-  const f = (v) => +v.toFixed(1);
-  let d = `M${f(P[0][0])},${f(P[0][1])}`;
-  for (let i = 1; i < P.length - 1; i++) {
-    const [x0, y0] = P[i - 1], [x1, y1] = P[i], [x2, y2] = P[i + 1];
-    const l1 = Math.hypot(x1 - x0, y1 - y0), l2 = Math.hypot(x2 - x1, y2 - y1), rr = Math.min(r, l1 / 2, l2 / 2);
-    d += ` L${f(x1 - ((x1 - x0) / l1) * rr)},${f(y1 - ((y1 - y0) / l1) * rr)} Q${f(x1)},${f(y1)} ${f(x1 + ((x2 - x1) / l2) * rr)},${f(y1 + ((y2 - y1) / l2) * rr)}`;
-  }
-  const z = P[P.length - 1];
-  return `${d} L${f(z[0])},${f(z[1])}`;
 }
 
 function hierarchyHtml() {
@@ -1132,18 +1114,19 @@ function hierarchyHtml() {
   const topBandH = emptyH + 28;
   const topH = TOP_TIERS.length * topBandH;
   const rowH = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
-  const top = topH + 18, bot = 18, padT = 14, padB = 18;
+  const top = topH + 14, bot = 14;
   const rowTop = [], gapH = [];
   let y = top;
   for (let t = 0; t < tiers; t++) {
     rowTop[t] = y; y += rowH(t);
-    if (t < tiers - 1) { const nl = gapTracks[t]; gapH[t] = Math.max(P.gapH, padT + padB + Math.max(0, nl - 1) * P.pitch); y += gapH[t]; }
+    if (t < tiers - 1) {
+      const nl = gapTracks[t];
+      const minG = P.wide ? 40 : 36, maxG = P.wide ? 68 : 60, step = P.wide ? 2.8 : 2.5;
+      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 33 : 30) + Math.max(0, nl - 1) * step));
+      y += gapH[t];
+    }
   }
   const H = Math.ceil(y + bot);
-  const trackY = (t, lv) => {
-    const nl = gapTracks[t], free = gapH[t] - (nl - 1) * P.pitch;
-    return rowTop[t] + rowH(t) + (free * padT) / (padT + padB) + lv * P.pitch;
-  };
   const yIn = (k) => rowTop[byKey(k).t];
   const yOut = (n) => rowTop[n.t] + P.h[n.t] + (n.group ? 8 : 0);
 
@@ -1191,13 +1174,7 @@ function hierarchyHtml() {
   };
 
   /* ---- markup: bands and tier labels (the gutter is its own SVG, pinned while the panel scrolls sideways) */
-  const edgeY = (t) => {      // band boundary: mid-gap, nudged so it falls between two routing tracks rather than on one
-    const mid = rowTop[t] + rowH(t) + gapH[t] / 2, nl = gapTracks[t];
-    if (!nl) return mid;
-    let b = mid, d = Infinity;
-    for (let i = -1; i < nl; i++) { const yy = trackY(t, i) + P.pitch / 2; if (Math.abs(yy - mid) < d) { d = Math.abs(yy - mid); b = yy; } }
-    return Math.abs(trackY(t, 0) - mid) < P.pitch / 2 || Math.abs(trackY(t, nl - 1) - mid) < P.pitch / 2 || (trackY(t, 0) < mid && trackY(t, nl - 1) > mid) ? b : mid;
-  };
+  const edgeY = (t) => rowTop[t] + rowH(t) + gapH[t] / 2;
   const bandTop = (t) => (t === 0 ? topH : edgeY(t - 1));
   const bandBot = (t) => (t === tiers - 1 ? H : edgeY(t));
   const groups = [];                    // bands: [first row, last row] of each tier
@@ -1254,113 +1231,179 @@ function hierarchyHtml() {
   compProvs.forEach((n, i) => provColor.set(n.key, `var(--hc${i % 12})`));
   F.forEach((fn, i) => { if (byProv.has(fn.key)) provColor.set(fn.key, `var(--hf${i % 2})`); });
 
-  // edges: links to the same provider merge via smooth filled tapered Bézier ribbons with tangential fillets;
-  // individual edge paths are kept in .h-elinks for crisp single-user highlighting on hover/focus
+  // edges: smooth organic tapered cubic-Bézier spline rivers that merge tangentially per provider;
+  // individual edge centerlines are recorded during trunk construction for crisp single-user highlighting
   const swOf = (cnt, isF) => (isF
     ? Math.min(4.6, 1.05 + 0.72 * Math.sqrt(Math.max(0, cnt - 1)))
     : Math.min(5.0, 1.3 + 1.08 * Math.sqrt(Math.max(0, cnt - 1))));
-  const K = 0.58;
-  const hRibbon = (x1, x2, y, w1, w2) => {
-    const dx = x2 - x1, len = Math.abs(dx);
-    if (len < 0.15) return '';
-    const dir = dx >= 0 ? 1 : -1, h1 = w1 / 2, h2 = w2 / 2;
-    const L = Math.min(26, len), xm = x1 + dir * L, xc = x1 + dir * L * 0.5;
-    return `M${f1(x1)},${f1(y - h1)} C${f1(xc)},${f1(y - h1)} ${f1(xc)},${f1(y - h2)} ${f1(xm)},${f1(y - h2)} L${f1(x2)},${f1(y - h2)} L${f1(x2)},${f1(y + h2)} L${f1(xm)},${f1(y + h2)} C${f1(xc)},${f1(y + h2)} ${f1(xc)},${f1(y + h1)} ${f1(x1)},${f1(y + h1)} Z`;
+  const smoothstep = (e0, e1, x) => {
+    if (e1 <= e0) return x >= e1 ? 1 : 0;
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  const cubicEval = (c, t) => {
+    const [p0, p1, p2, p3] = c, mt = 1 - t, mt2 = mt * mt, t2 = t * t;
+    const x = mt2 * mt * p0[0] + 3 * mt2 * t * p1[0] + 3 * mt * t2 * p2[0] + t2 * t * p3[0];
+    const y = mt2 * mt * p0[1] + 3 * mt2 * t * p1[1] + 3 * mt * t2 * p2[1] + t2 * t * p3[1];
+    const dx = 3 * mt2 * (p1[0] - p0[0]) + 6 * mt * t * (p2[0] - p1[0]) + 3 * t2 * (p3[0] - p2[0]);
+    const dy = 3 * mt2 * (p1[1] - p0[1]) + 6 * mt * t * (p2[1] - p1[1]) + 3 * t2 * (p3[1] - p2[1]);
+    const ddx = 6 * mt * (p2[0] - 2 * p1[0] + p0[0]) + 6 * t * (p3[0] - 2 * p2[0] + p1[0]);
+    const ddy = 6 * mt * (p2[1] - 2 * p1[1] + p0[1]) + 6 * t * (p3[1] - 2 * p2[1] + p1[1]);
+    return { x, y, dx, dy, ddx, ddy };
+  };
+  const splitCubic = (c, t) => {
+    const [p0, p1, p2, p3] = c;
+    const lp = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const a = lp(p0, p1), b = lp(p1, p2), d = lp(p2, p3);
+    const e = lp(a, b), f = lp(b, d), g = lp(e, f);
+    return { left: [p0, a, e, g], right: [g, f, d, p3] };
+  };
+  /** build a C1-smooth vertical-in / vertical-out organic S-spline from (x0,y0) to (x1,y1) with vertical bias u in (0,1).
+      Uses a 2-cubic glide through the inflection point for wide sweeps so the turning radius stays generous (>= 4px)
+      and the middle flows gently diagonally rather than flattening into a rigid horizontal rail. */
+  const makeSpine = (x0, y0, x1, y1, u, yClear = y0, converge = false) => {
+    const dx = x1 - x0, adx = Math.abs(dx), dy = y1 - y0;
+    if (dy <= 0.5) return [[[x0, y0], [x0, y0], [x1, y1], [x1, y1]]];
+    const pad = Math.min(13, dy * 0.28);
+    const ym = Math.max(Math.min(y1 - pad, Math.max(yClear + 4, y0 + pad)), Math.min(y1 - pad, y0 + u * dy));
+    if (adx < 28) {
+      const y1c = Math.max(yClear, y0 + (ym - y0) * 0.85);
+      const y2c = y1 - (y1 - ym) * (converge ? 0.55 : 0.85);
+      return [[[x0, y0], [x0, y1c], [x1, y2c], [x1, y1]]];
+    }
+    const dir = dx >= 0 ? 1 : -1;
+    const xm = (x0 + x1) / 2, halfX = adx / 2;
+    const topDrop = Math.max(4, ym - y0), botDrop = Math.max(4, y1 - ym);
+    const y1c = Math.max(yClear, y0 + topDrop * 0.70);
+    const y2c = y1 - botDrop * (converge ? 0.50 : 0.70);
+    const turn1 = Math.min(halfX * 0.48, Math.max(13, (y1c - y0) * 1.4));
+    const turn2 = Math.min(halfX * 0.48, Math.max(12, (y1 - y2c) * (converge ? 1.15 : 1.4)));
+    const tx1 = halfX - turn1, tx2 = halfX - turn2;
+    const slope = (dy * 0.42) / Math.max(adx, 1);
+    const ty1 = Math.min((ym - y1c) * 0.8 + 3, topDrop * 0.46, tx1 * slope);
+    const ty2 = tx1 > 1e-4 ? Math.min(botDrop * 0.46, tx2 * (ty1 / tx1)) : ty1;
+    const ty1Adj = tx2 > 1e-4 ? tx1 * (ty2 / tx2) : ty1;
+    return [
+      [[x0, y0], [x0, y1c], [xm - dir * tx1, ym - ty1Adj], [xm, ym]],
+      [[xm, ym], [xm + dir * tx2, ym + ty2], [x1, y2c], [x1, y1]],
+    ];
+  };
+  const evalSpline = (cubics, s) => {
+    const n = cubics.length;
+    const scaled = Math.max(0, Math.min(n, s * n));
+    const idx = Math.min(n - 1, Math.floor(scaled));
+    const t = scaled - idx;
+    return { idx, t, ...cubicEval(cubics[idx], t) };
+  };
+  const tailSpline = (cubics, s) => {
+    const n = cubics.length;
+    if (s >= 1 - 1e-4) return [];
+    if (s <= 1e-4) return cubics.slice();
+    const scaled = s * n, idx = Math.min(n - 1, Math.floor(scaled)), t = scaled - idx;
+    const out = [splitCubic(cubics[idx], t).right];
+    for (let i = idx + 1; i < n; i++) out.push(cubics[i]);
+    return out;
+  };
+  /** find parameter s on spine where x has moved past targetX in direction dir AND y >= minY */
+  const findSpineJoin = (cubics, targetX, minY, dir) => {
+    let lo = 0, hi = 1;
+    for (let it = 0; it < 14; it++) {
+      const mid = (lo + hi) / 2;
+      const p = evalSpline(cubics, mid);
+      if ((p.x - targetX) * dir >= 0 && p.y >= minY) hi = mid; else lo = mid;
+    }
+    return hi;
+  };
+  /** smooth cubic tributary leaving (x0,y0) vertically and arriving strictly tangent to unit vector (ux,uy) at J */
+  const makeTribCubic = (x0, y0, J, ux, uy, yClear = y0) => {
+    const dx = J[0] - x0, dy = J[1] - y0;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.5 || dy <= 0.5) return [[x0, y0], [x0, y0], J, J];
+    const d1 = Math.max(yClear - y0, Math.min(dy * 0.62, dist * 0.44));
+    let d2 = Math.min(dist * 0.46, dy * 0.72 / Math.max(0.28, uy));
+    if (Math.abs(ux) > 1e-4) d2 = Math.min(d2, (Math.abs(dx) * 0.85) / Math.abs(ux));
+    if (uy > 1e-4) d2 = Math.min(d2, (dy * 0.85) / uy);
+    return [[x0, y0], [x0, y0 + d1], [J[0] - d2 * ux, J[1] - d2 * uy], J];
+  };
+  /** convert a sequence of cubics + smoothly varying half-width h(s) (with derivative dh/ds) into a closed C1 Hermite
+      filled ribbon outline using exact analytical normal offsets (preserving true perpendicular thickness everywhere) */
+  const ribbonFromCubics = (cubics, halfWAt, segsPer = 6) => {
+    const n = cubics.length;
+    if (!n) return '';
+    const R = [], L = [];
+    const eps = 1e-3;
+    const sample = (ci, t) => {
+      const s = (ci + t) / n;
+      const p = cubicEval(cubics[ci], t);
+      const len = Math.hypot(p.dx, p.dy) || 1e-6;
+      const ux = p.dx / len, uy = p.dy / len;
+      const nx = uy, ny = -ux;
+      // derivative of unit normal wrt cubic local t
+      const adot = p.ddx * ux + p.ddy * uy;
+      const dux = (p.ddx - adot * ux) / len, duy = (p.ddy - adot * uy) / len;
+      const dnx = duy, dny = -dux;
+      const h = halfWAt(s);
+      const dhds = (halfWAt(Math.min(1, s + eps)) - halfWAt(Math.max(0, s - eps))) / (Math.min(1, s + eps) - Math.max(0, s - eps) || 1);
+      const dhdt = dhds / n;
+      // right & left points and tangents wrt local t (clamped along flow so tight bends never self-intersect)
+      const rx = p.x + h * nx, ry = p.y + h * ny;
+      const lx = p.x - h * nx, ly = p.y - h * ny;
+      const clampTan = (tx, ty) => {
+        const fwd = tx * ux + ty * uy, lat = tx * nx + ty * ny;
+        const mf = Math.max(fwd, len * 0.28);
+        return [mf * ux + lat * nx, mf * uy + lat * ny];
+      };
+      const [rdx, rdy] = clampTan(p.dx + dhdt * nx + h * dnx, p.dy + dhdt * ny + h * dny);
+      const [ldx, ldy] = clampTan(p.dx - dhdt * nx - h * dnx, p.dy - dhdt * ny - h * dny);
+      return { rx, ry, rdx, rdy, lx, ly, ldx, ldy };
+    };
+    const rSegs = [], lSegs = [];
+    for (let ci = 0; ci < n; ci++) {
+      const dt = 1 / segsPer;
+      const pts = [];
+      for (let k = 0; k <= segsPer; k++) pts.push(sample(ci, k * dt));
+      for (let k = 0; k < segsPer; k++) {
+        const a = pts[k], b = pts[k + 1], f = dt / 3;
+        rSegs.push([[a.rx, a.ry], [a.rx + a.rdx * f, a.ry + a.rdy * f], [b.rx - b.rdx * f, b.ry - b.rdy * f], [b.rx, b.ry]]);
+        lSegs.push([[b.lx, b.ly], [b.lx - b.ldx * f, b.ly - b.ldy * f], [a.lx + a.ldx * f, a.ly + a.ldy * f], [a.lx, a.ly]]);
+      }
+    }
+    lSegs.reverse();
+    let d = `M${f1(rSegs[0][0][0])},${f1(rSegs[0][0][1])}`;
+    for (const [, c1, c2, p3] of rSegs) d += ` C${f1(c1[0])},${f1(c1[1])} ${f1(c2[0])},${f1(c2[1])} ${f1(p3[0])},${f1(p3[1])}`;
+    d += ` L${f1(lSegs[0][0][0])},${f1(lSegs[0][0][1])}`;
+    for (const [, c1, c2, p3] of lSegs) d += ` C${f1(c1[0])},${f1(c1[1])} ${f1(c2[0])},${f1(c2[1])} ${f1(p3[0])},${f1(p3[1])}`;
+    return `${d} Z`;
   };
   const vRibbon = (x, y1, y2, w1, w2) => {
     const len = y2 - y1;
     if (len < 0.15) return '';
-    const h1 = w1 / 2, h2 = w2 / 2, L = Math.min(22, len * 0.65), ym = y1 + L, yc = y1 + L * 0.5;
-    return `M${f1(x - h1)},${f1(y1)} C${f1(x - h1)},${f1(yc)} ${f1(x - h2)},${f1(yc)} ${f1(x - h2)},${f1(ym)} L${f1(x - h2)},${f1(y2)} L${f1(x + h2)},${f1(y2)} L${f1(x + h2)},${f1(ym)} C${f1(x + h2)},${f1(yc)} ${f1(x + h1)},${f1(yc)} ${f1(x + h1)},${f1(y1)} Z`;
-  };
-  const elbowV2H = (x0, yTop, yB, dir, rx, ry, w) => {
-    const h = w / 2, rxIn = Math.max(0.5, rx - h), ryIn = Math.max(0.5, ry - h);
-    const xOut = x0 - dir * h, xIn = x0 + dir * h, xEnd = x0 + dir * rx;
-    const yStart = Math.max(yTop, yB - ry);
-    return `M${f1(xOut)},${f1(yTop)} L${f1(xOut)},${f1(yStart)} C${f1(xOut)},${f1(yStart + (yB + h - yStart) * K)} ${f1(xEnd - dir * (rx + h) * K)},${f1(yB + h)} ${f1(xEnd)},${f1(yB + h)} L${f1(xEnd)},${f1(yB - h)} C${f1(xEnd - dir * rxIn * K)},${f1(yB - h)} ${f1(xIn)},${f1(yStart + ryIn * K)} ${f1(xIn)},${f1(yStart)} L${f1(xIn)},${f1(yTop)} Z`;
-  };
-  const elbowH2V = (xDown, yB, yBot, dir, rx, ry, w) => {
-    const h = w / 2, rxIn = Math.max(0.5, rx - h), ryIn = Math.max(0.5, ry - h);
-    const xStart = xDown - dir * rx, xOut = xDown + dir * h, xIn = xDown - dir * h;
-    const yEnd = Math.min(yBot, yB + ry);
-    return `M${f1(xStart)},${f1(yB - h)} C${f1(xStart + dir * (rx + h) * K)},${f1(yB - h)} ${f1(xOut)},${f1(yEnd - (yEnd - (yB - h)) * K)} ${f1(xOut)},${f1(yEnd)} L${f1(xOut)},${f1(yBot)} L${f1(xIn)},${f1(yBot)} L${f1(xIn)},${f1(yEnd)} C${f1(xIn)},${f1(yEnd - ryIn * K)} ${f1(xStart + dir * rxIn * K)},${f1(yB + h)} ${f1(xStart)},${f1(yB + h)} Z`;
-  };
-  const mergeTrib = (x0, yTop, yB, dir, rx, ry, wU, wNext) => {
-    // tangential curved tributary sweeping smoothly into the top of the widening bus (zero 90° T-joint)
-    const hU = wU / 2, hN = wNext / 2;
-    const xOut = x0 - dir * hU, xIn = x0 + dir * hU, xEnd = x0 + dir * rx;
-    const yStart = Math.max(yTop, yB - ry);
-    const rxIn = Math.max(0.5, rx - hU), ryIn = Math.max(0.5, (yB - hN) - yStart);
-    const yOuterEnd = yB + Math.min(hN, hU) * 0.4;
-    return `M${f1(xOut)},${f1(yTop)} L${f1(xOut)},${f1(yStart)} C${f1(xOut)},${f1(yStart + (yOuterEnd - yStart) * K)} ${f1(xEnd - dir * (rx + hU) * K)},${f1(yOuterEnd)} ${f1(xEnd)},${f1(yOuterEnd)} L${f1(xEnd)},${f1(yB - hN)} C${f1(xEnd - dir * rxIn * K)},${f1(yB - hN)} ${f1(xIn)},${f1(yStart + ryIn * K)} ${f1(xIn)},${f1(yStart)} L${f1(xIn)},${f1(yTop)} Z`;
-  };
-  const sRibbon = (x1, y1, x2, y2, yMid, w1, w2) => {
-    // smooth vertical S-curve ribbon from (x1, y1) width w1 to (x2, y2) width w2 around inflection yMid
     const h1 = w1 / 2, h2 = w2 / 2;
-    const ys = Math.max(y1, yMid - Math.min(14, (yMid - y1) * 0.7));
-    const ye = Math.min(y2, yMid + Math.min(14, (y2 - yMid) * 0.7));
-    const yc = (ys + ye) / 2;
-    return `M${f1(x1 - h1)},${f1(y1)} L${f1(x1 - h1)},${f1(ys)} C${f1(x1 - h1)},${f1(yc)} ${f1(x2 - h2)},${f1(yc)} ${f1(x2 - h2)},${f1(ye)} L${f1(x2 - h2)},${f1(y2)} L${f1(x2 + h2)},${f1(y2)} L${f1(x2 + h2)},${f1(ye)} C${f1(x2 + h2)},${f1(yc)} ${f1(x1 + h1)},${f1(yc)} ${f1(x1 + h1)},${f1(ys)} L${f1(x1 + h1)},${f1(y1)} Z`;
-  };
-  const confluence = (xDown, yB, yBot, rxL, rxR, ryTop, ryDown, wL, wR, wM, yTopM, wTotal) => {
-    // single closed C1-smooth polygon merging left/right horizontal buses + optional center stream into downward trunk
-    const hL = wL / 2, hR = wR / 2, hM = wM / 2, hT = wTotal / 2;
-    const rl = Math.max(hT + 1.5, rxL), rr = Math.max(hT + 1.5, rxR);
-    const xL = xDown - rl, xR = xDown + rr, yD = Math.min(yBot, yB + ryDown);
-    const yU = wM > 0 ? Math.max(yTopM, yB - ryTop) : yB;
-    const pts = [];
-    if (wL > 0 && wR > 0) {
-      if (wM > 0) {
-        const dyL = Math.max(0.5, (yB - hL) - yU), dyR = Math.max(0.5, (yB - hR) - yU);
-        pts.push(`M${f1(xL)},${f1(yB - hL)}`);
-        pts.push(`C${f1(xL + Math.max(0.5, rl - hM) * K)},${f1(yB - hL)} ${f1(xDown - hM)},${f1(yU + dyL * K)} ${f1(xDown - hM)},${f1(yU)}`);
-        pts.push(`L${f1(xDown - hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yU)}`);
-        pts.push(`C${f1(xDown + hM)},${f1(yU + dyR * K)} ${f1(xR - Math.max(0.5, rr - hM) * K)},${f1(yB - hR)} ${f1(xR)},${f1(yB - hR)}`);
-      } else {
-        pts.push(`M${f1(xL)},${f1(yB - hL)}`);
-        pts.push(`C${f1(xDown)},${f1(yB - hL)} ${f1(xDown)},${f1(yB - hR)} ${f1(xR)},${f1(yB - hR)}`);
-      }
-      pts.push(`L${f1(xR)},${f1(yB + hR)}`);
-      pts.push(`C${f1(xR - Math.max(0.5, rr - hT) * K)},${f1(yB + hR)} ${f1(xDown + hT)},${f1(yD - Math.max(0.5, yD - (yB + hR)) * K)} ${f1(xDown + hT)},${f1(yD)}`);
-      pts.push(`L${f1(xDown + hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yD)}`);
-      pts.push(`C${f1(xDown - hT)},${f1(yD - Math.max(0.5, yD - (yB + hL)) * K)} ${f1(xL + Math.max(0.5, rl - hT) * K)},${f1(yB + hL)} ${f1(xL)},${f1(yB + hL)} Z`);
-    } else if (wL > 0 && wM > 0) {
-      const dyL = Math.max(0.5, (yB - hL) - yU);
-      pts.push(`M${f1(xL)},${f1(yB - hL)}`);
-      pts.push(`C${f1(xL + Math.max(0.5, rl - hM) * K)},${f1(yB - hL)} ${f1(xDown - hM)},${f1(yU + dyL * K)} ${f1(xDown - hM)},${f1(yU)}`);
-      pts.push(`L${f1(xDown - hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yU)}`);
-      const ym = (yU + yD) / 2;
-      pts.push(`C${f1(xDown + hM)},${f1(ym)} ${f1(xDown + hT)},${f1(ym)} ${f1(xDown + hT)},${f1(yD)}`);
-      pts.push(`L${f1(xDown + hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yD)}`);
-      pts.push(`C${f1(xDown - hT)},${f1(yD - Math.max(0.5, yD - (yB + hL)) * K)} ${f1(xL + Math.max(0.5, rl - hT) * K)},${f1(yB + hL)} ${f1(xL)},${f1(yB + hL)} Z`);
-    } else if (wR > 0 && wM > 0) {
-      const dyR = Math.max(0.5, (yB - hR) - yU);
-      pts.push(`M${f1(xDown - hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yTopM)} L${f1(xDown + hM)},${f1(yU)}`);
-      pts.push(`C${f1(xDown + hM)},${f1(yU + dyR * K)} ${f1(xR - Math.max(0.5, rr - hM) * K)},${f1(yB - hR)} ${f1(xR)},${f1(yB - hR)}`);
-      pts.push(`L${f1(xR)},${f1(yB + hR)}`);
-      pts.push(`C${f1(xR - Math.max(0.5, rr - hT) * K)},${f1(yB + hR)} ${f1(xDown + hT)},${f1(yD - Math.max(0.5, yD - (yB + hR)) * K)} ${f1(xDown + hT)},${f1(yD)}`);
-      pts.push(`L${f1(xDown + hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yBot)} L${f1(xDown - hT)},${f1(yD)}`);
-      const ym = (yU + yD) / 2;
-      pts.push(`C${f1(xDown - hT)},${f1(ym)} ${f1(xDown - hM)},${f1(ym)} ${f1(xDown - hM)},${f1(yU)} Z`);
+    if (Math.abs(h1 - h2) < 0.05) {
+      return `M${f1(x - h1)},${f1(y1)} L${f1(x - h1)},${f1(y2)} L${f1(x + h1)},${f1(y2)} L${f1(x + h1)},${f1(y1)} Z`;
     }
-    return pts.join(' ');
+    const yc = (y1 + y2) / 2;
+    return `M${f1(x - h1)},${f1(y1)} C${f1(x - h1)},${f1(yc)} ${f1(x - h2)},${f1(yc)} ${f1(x - h2)},${f1(y2)} L${f1(x + h2)},${f1(y2)} C${f1(x + h2)},${f1(yc)} ${f1(x + h1)},${f1(yc)} ${f1(x + h1)},${f1(y1)} Z`;
+  };
+  const cubicsToD = (cubics) => {
+    if (!cubics.length) return '';
+    let d = `M${f1(cubics[0][0][0])},${f1(cubics[0][0][1])}`;
+    for (const [, c1, c2, p3] of cubics) d += ` C${f1(c1[0])},${f1(c1[1])} ${f1(c2[0])},${f1(c2[1])} ${f1(p3[0])},${f1(p3[1])}`;
+    return d;
   };
 
   const portInfo = new Map();
+  const edgePaths = new Map();
   const edgeSvg = (e) => {
-    const [ta, tb] = span(e), a = byKey(e.a);
-    const pts = [[e.xs[ta], yOut(a)]];
-    for (let t = ta; t < tb; t++) {
-      const x1 = e.xs[t], x2 = e.xs[t + 1];
-      if (Math.abs(x1 - x2) > 0.5) { const yy = trackY(t, e.lv[t] || 0); pts.push([x1, yy], [x2, yy]); }
-    }
-    const xe = e.xs[tb], ye = yIn(e.b), tipY = ye - 2.2;
-    const d = hierPath([...pts, [xe, tipY - 6.2]], 13);
+    const a = byKey(e.a), xe = e.xs[byKey(e.b).t], ye = yIn(e.b), tipY = ye - 2.2;
+    const x0 = e.xs[a.t], y0 = yOut(a);
+    const segs = edgePaths.get(e) || [];
+    const d = segs.length ? `${segs.join(' ')} L${f1(xe)},${f1(tipY - 5.2)}` : `M${f1(x0)},${f1(y0)} L${f1(xe)},${f1(tipY - 5.2)}`;
     const tc = provColor.get(e.b) || 'var(--accent)';
     const sw = e.kind === 'f' ? 1.6 : 2.1;
     info.set(e.id, `<b>${esc(a.label)}</b> · built from <b>${esc(byKey(e.b).label)}</b>: ${esc(why(e))}`);
     return `<g class="h-edge${e.kind === 'f' ? ' f' : ''}" data-id="${e.id}" data-a="${esc(e.a)}" data-b="${esc(e.b)}" style="--tc:${tc};--sw:${f1(sw)}px"><title>${esc(edgeTip(e))}</title>
-      <path class="h-halo" d="${d}"/><path class="h-e" d="${d}"/><circle class="h-pin" cx="${f1(pts[0][0])}" cy="${f1(pts[0][1])}" r="2.4"/>
+      <path class="h-halo" d="${d}"/><path class="h-e" d="${d}"/><circle class="h-pin" cx="${f1(x0)}" cy="${f1(y0)}" r="2.4"/>
       <path class="h-ah" d="M${f1(xe - 4)},${f1(tipY - 7.5)} Q${f1(xe)},${f1(tipY - 5.8)} ${f1(xe + 4)},${f1(tipY - 7.5)} L${f1(xe)},${f1(tipY)} Z"/></g>`;
   };
   const trunkSvg = (pk) => {
@@ -1377,115 +1420,141 @@ function hierarchyHtml() {
       if (d) shapes.push(d);
       if (hitD) hits.push(`<path class="h-hit" d="${hitD}"/>`);
     };
+    const appendEdgeSeg = (list, segD) => {
+      for (const e of list) {
+        if (!edgePaths.has(e)) edgePaths.set(e, []);
+        const arr = edgePaths.get(e);
+        arr.push(arr.length ? segD.replace(/^M[^ ]+/, '') : segD);
+      }
+    };
     for (let t = tMin; t < tb; t++) {
       const cont = es.filter((e) => byKey(e.a).t < t);
       const fresh = es.filter((e) => byKey(e.a).t === t);
+      const gapTop = rowTop[t] + rowH(t);
       const raw = [];
-      if (cont.length) raw.push({ x: cont[0].xs[t], yTop: rowTop[t], w: cont.length });
+      if (cont.length) {
+        const cx = cont[0].xs[t], wC = swOf(cont.length, isF);
+        // keep continuing trunk cleanly vertical inside row t's inter-node gutter so it never clips a box
+        addShape(vRibbon(cx, rowTop[t] - 0.3, gapTop + 0.3, wC, wC), `M${f1(cx)},${f1(rowTop[t])} L${f1(cx)},${f1(gapTop)}`);
+        appendEdgeSeg(cont, `M${f1(cx)},${f1(rowTop[t])} L${f1(cx)},${f1(gapTop)}`);
+        raw.push({ x: cx, yTop: gapTop, w: cont.length, es: cont.slice() });
+      }
       for (const e of fresh) {
         const y0 = yOut(byKey(e.a));
-        raw.push({ x: e.xs[t], yTop: y0, w: 1 });
+        raw.push({ x: e.xs[t], yTop: y0, w: 1, es: [e] });
         pins.push(`<circle class="h-pin" cx="${f1(e.xs[t])}" cy="${f1(y0)}" r="2.3"/>`);
       }
       const streams = [];
       for (const u of raw) {
         const ex = streams.find((q) => Math.abs(q.x - u.x) < 0.5);
-        if (ex) { ex.w += u.w; ex.yTop = Math.min(ex.yTop, u.yTop); } else streams.push({ ...u });
+        if (ex) { ex.w += u.w; ex.yTop = Math.min(ex.yTop, u.yTop); ex.es.push(...u.es); }
+        else streams.push({ ...u, es: u.es.slice() });
       }
       const totalW = cont.length + fresh.length, wTot = swOf(totalW, isF);
       const xDown = (cont[0] || fresh[0]).xs[t + 1];
-      const yBot = t + 1 === tb ? tipY - ahH + notch + 0.6 : rowTop[t + 1] + 0.4;
+      const isFinal = t + 1 === tb;
+      const yBot = isFinal ? tipY - ahH + notch + 0.6 : rowTop[t + 1] + 0.4;
       const s = gapSegs[t].find((q) => q.key === `p:${pk}`);
-      if (!s || s.lv === undefined) {
-        const yTop = Math.min(...streams.map((u) => u.yTop));
-        const wTop = swOf(streams[0].w, isF);
-        addShape(vRibbon(xDown, yTop, yBot, wTop, wTot), `M${f1(xDown)},${f1(yTop)} L${f1(xDown)},${f1(yBot)}`);
+      const nl = gapTracks[t] || 1;
+      const lv = s && s.lv !== undefined ? s.lv : (nl - 1) / 2;
+      // spread inflection vertically across [0.27, 0.73] according to crossing-minimized lv; symmetric 0.5 when uncrowded
+      const uFlex = nl <= 1 ? 0.5 : 0.5 + (lv / (nl - 1) - 0.5) * Math.min(0.46, 0.14 * (nl - 1));
+
+      // pure vertical drop (single aligned stream)
+      if (streams.length === 1 && Math.abs(streams[0].x - xDown) <= 0.5) {
+        const st = streams[0], w0 = swOf(st.w, isF);
+        addShape(vRibbon(xDown, st.yTop, yBot, w0, wTot), `M${f1(xDown)},${f1(st.yTop)} L${f1(xDown)},${f1(yBot)}`);
+        appendEdgeSeg(st.es, `M${f1(xDown)},${f1(st.yTop)} L${f1(xDown)},${f1(yBot)}`);
         continue;
       }
-      const yB = trackY(t, s.lv);
+
+      const neck = isFinal ? Math.min(8, Math.max(3.5, (yBot - gapTop) * 0.16)) : (streams.length > 1 ? 4 : 0);
+      const yMerge = yBot - neck;
       const left = streams.filter((u) => u.x < xDown - 0.5).sort((a, q) => a.x - q.x);
       const right = streams.filter((u) => u.x > xDown + 0.5).sort((a, q) => q.x - a.x);
       const mid = streams.filter((u) => Math.abs(u.x - xDown) <= 0.5);
-      const wM = mid.length ? swOf(mid.reduce((a, u) => a + u.w, 0), isF) : 0;
-      const yTopM = mid.length ? Math.min(...mid.map((u) => u.yTop)) : yB;
-      const onlyL = left.length > 0 && !right.length && !mid.length;
-      const onlyR = right.length > 0 && !left.length && !mid.length;
-      const availDown = Math.max(2, yBot - yB);
-      const ryDown = Math.min(15, Math.max(wTot * 0.55 + 1.5, availDown * 0.65), availDown - 0.3);
-
-      const buildSide = (side, dir, isOnly) => {
-        if (!side.length) return { cumW: 0, rxEnd: 0 };
-        // Single stream very close to xDown: use one smooth S-curve ribbon instead of two cramped elbows
-        if (isOnly && side.length === 1 && Math.abs(xDown - side[0].x) < 18) {
-          const u = side[0], wU = swOf(u.w, isF);
-          addShape(sRibbon(u.x, u.yTop, xDown, yBot, yB, wU, wTot), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(xDown)} V${f1(yBot)}`);
-          return { cumW: wU, rxEnd: 0 };
-        }
-        let cum = 0, wPrev = 0, curX = side[0].x;
-        for (let i = 0; i < side.length; i++) {
-          const u = side[i], wU = swOf(u.w, isF);
-          const isLast = i === side.length - 1;
-          const nextX = isLast ? xDown : side[i + 1].x;
-          const spanX = Math.abs(nextX - u.x);
-          const availUp = Math.max(2, yB - u.yTop);
-          const cumNext = cum + u.w, wNext = swOf(cumNext, isF);
-          // When the last tributary sits right next to xDown (< 10px), sweep it directly into (xDown, yB+ryDown) via S-curve
-          if (isLast && spanX < 10) {
-            if (i > 0) {
-              const rxEnd = Math.min(16, Math.max(wTot * 0.5 + 1.5, Math.abs(xDown - curX) * 0.72), Math.abs(xDown - curX));
-              const xStop = xDown - dir * rxEnd;
-              if ((xStop - curX) * dir > 0.2) addShape(hRibbon(curX - dir * 0.35, xStop + dir * 0.35, yB, wPrev, wPrev), null);
-              addShape(sRibbon(u.x, u.yTop, xDown, Math.min(yBot, yB + ryDown + 1), yB, wU, wU), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(xDown)}`);
-              if (isOnly) {
-                addShape(elbowH2V(xDown, yB, yBot, dir, Math.max(wPrev * 0.5 + 1.2, rxEnd), ryDown, wPrev), `M${f1(xStop)},${f1(yB)} H${f1(xDown)} V${f1(yBot)}`);
-                addShape(vRibbon(xDown, yB + ryDown * 0.3, yBot, Math.max(wPrev, wU), wTot), null);
-              }
-              return { cumW: wPrev, rxEnd: Math.max(wTot * 0.5 + 1.5, rxEnd) };
-            }
-            addShape(sRibbon(u.x, u.yTop, xDown, Math.min(yBot, yB + ryDown + 1), yB, wU, wU), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(xDown)}`);
-            return { cumW: 0, rxEnd: 0, nearW: wU };
-          }
-          const rxMax = isLast ? Math.min(16, spanX * 0.45) : Math.min(16, spanX * 0.58);
-          const rx = Math.max(Math.min(spanX * 0.45, wNext * 0.5 + 1.5), rxMax);
-          const ry = Math.min(15, Math.max(wU * 0.5 + 1.2, availUp * 0.74), availUp);
-          const xBend = u.x + dir * rx;
-          if (i === 0) {
-            addShape(elbowV2H(u.x, u.yTop, yB, dir, rx, ry, wU), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(nextX)}`);
-          } else {
-            const rxBack = Math.min(6, Math.abs(u.x - curX) * 0.4);
-            const xTapStart = u.x - dir * rxBack;
-            if ((xTapStart - curX) * dir > 0.2) addShape(hRibbon(curX - dir * 0.35, xTapStart + dir * 0.35, yB, wPrev, wPrev), null);
-            addShape(hRibbon(xTapStart - dir * 0.3, xBend + dir * 0.35, yB, wPrev, wNext), null);
-            addShape(mergeTrib(u.x, u.yTop, yB, dir, rx, ry, wU, wNext), `M${f1(u.x)},${f1(u.yTop)} V${f1(yB)} H${f1(nextX)}`);
-          }
-          cum = cumNext; wPrev = wNext; curX = xBend;
-          if (isLast) {
-            const rem = Math.abs(xDown - curX);
-            const rxEnd = Math.min(16, Math.max(wTot * 0.5 + 1.5, rem * 0.72), rem);
-            const xStop = xDown - dir * rxEnd;
-            if ((xStop - curX) * dir > 0.2) addShape(hRibbon(curX - dir * 0.35, xStop + dir * 0.35, yB, wPrev, wPrev), null);
-            if (isOnly) {
-              addShape(elbowH2V(xDown, yB, yBot, dir, Math.max(wPrev * 0.5 + 1.2, rxEnd), ryDown, wPrev), `M${f1(xStop)},${f1(yB)} H${f1(xDown)} V${f1(yBot)}`);
-            }
-            return { cumW: wPrev, rxEnd: Math.max(wTot * 0.5 + 1.5, rxEnd) };
-          }
-        }
-        return { cumW: wPrev, rxEnd: 0 };
+      const midW = mid.reduce((a, u) => a + u.w, 0);
+      const wM = midW ? swOf(midW, isF) : 0;
+      const multiSide = (left.length > 0 && right.length > 0) || mid.length > 0;
+      const neckSeg = (xFrom) => {
+        if (neck <= 0.2) return Math.abs(xFrom - xDown) > 0.15 ? ` L${f1(xDown)},${f1(yBot)}` : '';
+        if (Math.abs(xFrom - xDown) <= 0.15) return ` L${f1(xDown)},${f1(yBot)}`;
+        const ym = (yMerge + yBot) / 2;
+        return ` C${f1(xFrom)},${f1(ym)} ${f1(xDown)},${f1(ym)} ${f1(xDown)},${f1(yBot)}`;
       };
 
-      const resL = buildSide(left, 1, onlyL);
-      const resR = buildSide(right, -1, onlyR);
-      if (!onlyL && !onlyR) {
-        const ryTop = mid.length ? Math.min(14, Math.max(wM * 0.5 + 1.2, (yB - yTopM) * 0.7), Math.max(1, yB - yTopM)) : 0;
-        const cf = confluence(xDown, yB, yBot, resL.rxEnd, resR.rxEnd, ryTop, ryDown, resL.cumW, resR.cumW, wM, yTopM, wTot);
-        if (cf) {
-          addShape(cf, `M${f1(xDown)},${f1(mid.length ? yTopM : yB)} V${f1(yBot)}`);
-        } else {
-          // fallback if one/both sides were <10px near-streams that swept straight into (xDown, yB+ryDown)
-          if (resL.cumW > 0) addShape(elbowH2V(xDown, yB, yBot, 1, resL.rxEnd, ryDown, resL.cumW), null);
-          if (resR.cumW > 0) addShape(elbowH2V(xDown, yB, yBot, -1, resR.rxEnd, ryDown, resR.cumW), null);
-          addShape(vRibbon(xDown, mid.length ? yTopM : yB, yBot, Math.max(wM, resL.cumW, resR.cumW, resL.nearW || 0, resR.nearW || 0), wTot), `M${f1(xDown)},${f1(mid.length ? yTopM : yB)} V${f1(yBot)}`);
+      const buildRiverSide = (side, dir) => {
+        if (!side.length) return 0;
+        const sideCnt = side.reduce((a, u) => a + u.w, 0);
+        const wSideEnd = swOf(sideCnt, isF);
+        // align this river's outer wall flush with the merged downward trunk's outer wall at yMerge
+        const xTarget = multiSide ? xDown - dir * Math.max(0, (wTot - wSideEnd) / 2) : xDown;
+        const outer = side[0];
+        const spine = makeSpine(outer.x, outer.yTop, xTarget, yMerge, uFlex, gapTop, multiSide);
+        // collect tributary merges along this river spine so width widens smoothly at every confluence
+        const ramps = [];
+        let cum = outer.w;
+        const w0 = swOf(cum, isF);
+        appendEdgeSeg(outer.es, cubicsToD(spine) + neckSeg(xTarget));
+        for (let i = 1; i < side.length; i++) {
+          const u = side[i], wU = swOf(u.w, isF);
+          const rem = (xTarget - u.x) * dir;
+          const cumNext = cum + u.w, wPrev = swOf(cum, isF), wNext = swOf(cumNext, isF);
+          let sJoin = 1;
+          if (rem > 22) {
+            const xAim = u.x + dir * Math.min(rem * 0.48, Math.max(20, rem * 0.30));
+            const minDrop = Math.min(18, (yMerge - u.yTop) * 0.42);
+            sJoin = findSpineJoin(spine, xAim, u.yTop + minDrop, dir);
+          }
+          const jp = evalSpline(spine, sJoin);
+          const jLen = Math.hypot(jp.dx, jp.dy) || 1;
+          const ux = jp.dx / jLen, uy = jp.dy / jLen;
+          const tribC = sJoin >= 0.98
+            ? makeSpine(u.x, u.yTop, xTarget, yMerge, Math.min(0.73, uFlex + 0.08), gapTop, true)
+            : [makeTribCubic(u.x, u.yTop, [jp.x, jp.y], ux, uy, gapTop)];
+          const hStart = wU / 2, hEnd = Math.min(wU, wNext) / 2;
+          const tribRib = ribbonFromCubics(tribC, (s) => hStart + (hEnd - hStart) * smoothstep(0.15, 0.95, s), 6);
+          const tribD = cubicsToD(tribC);
+          addShape(tribRib, tribD);
+          const tail = sJoin >= 0.98 ? [] : tailSpline(spine, sJoin);
+          const tailD = tail.length ? cubicsToD(tail).replace(/^M[^ ]+/, '') : '';
+          appendEdgeSeg(u.es, tribD + tailD + neckSeg(xTarget));
+          ramps.push({ s: sJoin, dw: (wNext - wPrev) / 2 });
+          cum = cumNext;
         }
+        // evaluate smooth half-width along the main river spine (widening organically around each join point)
+        const halfWAt = (sv) => {
+          let h = w0 / 2;
+          for (const rm of ramps) h += rm.dw * smoothstep(Math.max(0, rm.s - 0.09), Math.min(1, rm.s + 0.07), sv);
+          return h;
+        };
+        const segsPer = Math.abs(xTarget - outer.x) > 160 ? 8 : 6;
+        addShape(ribbonFromCubics(spine, halfWAt, segsPer), cubicsToD(spine));
+        return wSideEnd;
+      };
+
+      buildRiverSide(left, 1);
+      buildRiverSide(right, -1);
+
+      if (mid.length) {
+        const yTopM = Math.min(...mid.map((u) => u.yTop));
+        // if mid merges with only one side, flare its opposite edge smoothly into wTot
+        if (!left.length || !right.length) {
+          const dir = left.length ? 1 : -1;
+          const hM = wM / 2, hT = wTot / 2;
+          const yFlare = Math.max(yTopM, yMerge - Math.min(20, (yMerge - yTopM) * 0.55));
+          const yc = (yFlare + yMerge) / 2;
+          const xL0 = xDown - hM, xR0 = xDown + hM;
+          const xL1 = dir > 0 ? xDown - hM : xDown - hT;
+          const xR1 = dir > 0 ? xDown + hT : xDown + hM;
+          addShape(`M${f1(xL0)},${f1(yTopM)} L${f1(xL0)},${f1(yFlare)} C${f1(xL0)},${f1(yc)} ${f1(xL1)},${f1(yc)} ${f1(xL1)},${f1(yMerge)} L${f1(xR1)},${f1(yMerge)} C${f1(xR1)},${f1(yc)} ${f1(xR0)},${f1(yc)} ${f1(xR0)},${f1(yFlare)} L${f1(xR0)},${f1(yTopM)} Z`, `M${f1(xDown)},${f1(yTopM)} L${f1(xDown)},${f1(yMerge)}`);
+        } else {
+          addShape(vRibbon(xDown, yTopM, yMerge + 0.4, wM, wM), `M${f1(xDown)},${f1(yTopM)} L${f1(xDown)},${f1(yMerge)}`);
+        }
+        appendEdgeSeg(mid.flatMap((u) => u.es), `M${f1(xDown)},${f1(yTopM)} L${f1(xDown)},${f1(yBot)}`);
+      }
+      if (neck > 0.2) {
+        addShape(vRibbon(xDown, yMerge - 0.4, yBot, wTot, wTot), `M${f1(xDown)},${f1(yMerge)} L${f1(xDown)},${f1(yBot)}`);
       }
     }
     const tid = `t:${pk}`;
