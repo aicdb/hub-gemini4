@@ -56,8 +56,11 @@ WIDE_MODE = {
 }
 TARGET_AVAIL = 1332  # 1440px desktop viewport minus vertical scrollbar, #main padding, and panel chrome
 
-# Objective weights balancing wire length (px), sharpness (B + 15*Kmax), crossings, and spacing
+# Objective weights balancing wire length (px), sharpness (B + 15*Kmax), 30° hex alignment, crossings, and spacing
+SQRT3 = math.sqrt(3.0)
+INV_SQRT3 = 1.0 / SQRT3
 W_SHARP = 420.0
+W_HEX = 1.35
 W_CROSS = 38.0
 W_SEP = 18.0
 KMAX_WEIGHT = 15.0
@@ -396,13 +399,17 @@ def find_spine_join(cubics, target_x: float, min_y: float, d: int) -> float:
     return hi
 
 
-def cubic_curve_metrics(cubics, samples: int = 16) -> tuple[float, float, float, float]:
-    """Return (arc_length, bending_energy, max_curvature, min_dy) over a sequence of cubics.
-    Includes exact analytical curvature at t=0 and t=1 so endpoint kinks are never missed."""
+def cubic_curve_metrics(cubics, samples: int = 10) -> tuple[float, float, float, float, float, float, float]:
+    """Return (arc_length, bending_energy, max_curvature, min_dy, hex_penalty_px, hex_sin2_int, hex_aligned_len)
+    over a sequence of cubics. Includes exact analytical endpoint curvature at t=0,1 and exact
+    zero-trig 30° hexagonal-grid angle deviation sin²(6θ) + within-±5° aligned arc length."""
     tot_len = 0.0
     tot_bend = 0.0
     max_k = 0.0
     min_dy = 1e9
+    hex_pen = 0.0
+    hex_sin2 = 0.0
+    hex_aligned = 0.0
     inv_s = 1.0 / samples
     sqrt = math.sqrt
     for p0, p1, p2, p3 in cubics:
@@ -416,6 +423,29 @@ def cubic_curve_metrics(cubics, samples: int = 16) -> tuple[float, float, float,
         by = p2y - p1y
         cx = p3x - p2x
         cy = p3y - p2y
+        # Fast exact path for straight segments (exact 0 curvature & constant tangent angle!)
+        if abs(ax * by - ay * bx) < 1e-6 and abs(bx * cy - by * cx) < 1e-6 and abs(ax * cy - ay * cx) < 1e-6:
+            dx = p3x - p0x
+            dy = p3y - p0y
+            if dy < min_dy:
+                min_dy = dy
+            ln = sqrt(dx * dx + dy * dy)
+            if ln > 1e-7:
+                tot_len += ln
+                inv_l = 1.0 / ln
+                c_th = dx * inv_l
+                s_th = dy * inv_l
+                s2 = 2.0 * s_th * c_th
+                s6 = s2 * (3.0 - 4.0 * s2 * s2)
+                s6_2 = s6 * s6
+                hex_sin2 += s6_2 * ln
+                # Gently prefer 30°/60°/90° diagonals over long flat 0° horizontal shelves
+                flat_nudge = 0.08 * (0.20 - s_th * s_th) if (s_th * s_th) < 0.20 else 0.0
+                hex_pen += (s6_2 + flat_nudge) * ln
+                if s6_2 <= 0.25:  # exact |Δθ| <= 5° from nearest 30° multiple
+                    hex_aligned += ln
+            continue
+
         # Exact analytical endpoint derivatives & curvatures at t=0 and t=1
         if 3.0 * ay < min_dy:
             min_dy = 3.0 * ay
@@ -455,7 +485,285 @@ def cubic_curve_metrics(cubics, samples: int = 16) -> tuple[float, float, float,
                 tot_bend += (k * k) * ds
                 if k > max_k:
                     max_k = k
-    return tot_len, tot_bend, max_k, min_dy
+                inv_sp = 1.0 / spd
+                c_th = dx * inv_sp
+                s_th = dy * inv_sp
+                s2 = 2.0 * s_th * c_th
+                s6 = s2 * (3.0 - 4.0 * s2 * s2)
+                s6_2 = s6 * s6
+                hex_sin2 += s6_2 * ds
+                flat_nudge = 0.08 * (0.20 - s_th * s_th) if (s_th * s_th) < 0.20 else 0.0
+                hex_pen += (s6_2 + flat_nudge) * ds
+                if s6_2 <= 0.25:
+                    hex_aligned += ds
+    return tot_len, tot_bend, max_k, min_dy, hex_pen, hex_sin2, hex_aligned
+
+
+def _straight_cubic(p0: tuple[float, float], p1: tuple[float, float]):
+    x0, y0 = p0
+    x1, y1 = p1
+    return (p0, (x0 + (x1 - x0) / 3.0, y0 + (y1 - y0) / 3.0),
+            (x0 + 2.0 * (x1 - x0) / 3.0, y0 + 2.0 * (y1 - y0) / 3.0), p1)
+
+
+def round_hex_polyline(pts: list[tuple[float, float]], radius: float = 16.0):
+    """Convert a hex-grid polyline into exact C1 circular-arc-filleted cubic Bézier segments.
+    Every interior corner (30° or 60° turn) gets a constant-curvature circular cubic fillet."""
+    # Deduplicate near-coincident points
+    clean: list[tuple[float, float]] = []
+    for p in pts:
+        if not clean or math.hypot(p[0] - clean[-1][0], p[1] - clean[-1][1]) > 0.45:
+            clean.append(p)
+    if len(clean) < 2:
+        p = pts[0]
+        return [(p, p, p, p)]
+    # Remove collinear intermediate vertices
+    simp = [clean[0]]
+    for i in range(1, len(clean) - 1):
+        a = simp[-1]
+        b = clean[i]
+        c = clean[i + 1]
+        u1x, u1y = b[0] - a[0], b[1] - a[1]
+        u2x, u2y = c[0] - b[0], c[1] - b[1]
+        l1 = math.hypot(u1x, u1y)
+        l2 = math.hypot(u2x, u2y)
+        if l1 < 1e-4 or l2 < 1e-4:
+            continue
+        dot = (u1x * u2x + u1y * u2y) / (l1 * l2)
+        if dot > 0.9995:
+            continue
+        simp.append(b)
+    simp.append(clean[-1])
+    m = len(simp) - 1
+    if m == 1:
+        return [_straight_cubic(simp[0], simp[1])]
+
+    lens = [math.hypot(simp[k + 1][0] - simp[k][0], simp[k + 1][1] - simp[k][1]) for k in range(m)]
+    units = [((simp[k + 1][0] - simp[k][0]) / lens[k], (simp[k + 1][1] - simp[k][1]) / lens[k]) for k in range(m)]
+
+    # Desired tangent pullback d_k at each interior vertex k = 1..m-1
+    phis = [0.0] * (m + 1)
+    cuts = [0.0] * (m + 1)
+    for k in range(1, m):
+        dot = max(-0.9999, min(0.9999, units[k - 1][0] * units[k][0] + units[k - 1][1] * units[k][1]))
+        phi = math.acos(dot)
+        phis[k] = phi
+        cuts[k] = radius * math.tan(0.5 * phi) if phi > 1e-3 else 0.0
+
+    # Clamp pullbacks so adjacent fillets never overlap on any segment
+    if m >= 2:
+        if cuts[1] > 0.92 * lens[0]:
+            cuts[1] = 0.92 * lens[0]
+        if cuts[m - 1] > 0.92 * lens[m - 1]:
+            cuts[m - 1] = 0.92 * lens[m - 1]
+    for k in range(1, m - 1):
+        tot = cuts[k] + cuts[k + 1]
+        cap = 0.96 * lens[k]
+        if tot > cap and tot > 1e-6:
+            sc = cap / tot
+            cuts[k] *= sc
+            cuts[k + 1] *= sc
+
+    cubics = []
+    cur = simp[0]
+    for k in range(1, m):
+        dk = cuts[k]
+        phi = phis[k]
+        pk = simp[k]
+        u_in = units[k - 1]
+        u_out = units[k]
+        if dk < 0.4 or phi < 1e-3:
+            if math.hypot(pk[0] - cur[0], pk[1] - cur[1]) > 0.35:
+                cubics.append(_straight_cubic(cur, pk))
+            cur = pk
+            continue
+        q0 = (pk[0] - dk * u_in[0], pk[1] - dk * u_in[1])
+        q3 = (pk[0] + dk * u_out[0], pk[1] + dk * u_out[1])
+        if math.hypot(q0[0] - cur[0], q0[1] - cur[1]) > 0.35:
+            cubics.append(_straight_cubic(cur, q0))
+        # Exact circular-arc cubic Bézier handle length
+        h = (4.0 / 3.0) * dk * math.tan(0.25 * phi) / math.tan(0.5 * phi)
+        q1 = (q0[0] + h * u_in[0], q0[1] + h * u_in[1])
+        q2 = (q3[0] - h * u_out[0], q3[1] - h * u_out[1])
+        cubics.append((q0, q1, q2, q3))
+        cur = q3
+    if math.hypot(simp[m][0] - cur[0], simp[m][1] - cur[1]) > 0.35:
+        cubics.append(_straight_cubic(cur, simp[m]))
+    return cubics or [_straight_cubic(simp[0], simp[-1])]
+
+
+def make_hex_spine(x0: float, y0: float, x1: float, y1: float, y_clear: float,
+                   u: float, angle_deg: int = 30, radius: float = 22.0,
+                   chamfer_frac: float = 1.0):
+    """Build a C1-smooth vertical-in / vertical-out spline aligned to the 30° hexagonal grid.
+    - Tiny shifts (adx < 10px): gentle vertical-in / vertical-out S-cubic (nearly 90°, tiny curvature)
+    - Short spans (adx <= dy / sqrt(3)): pure 90° -> 60° -> 90° hex diagonal
+    - Medium spans (adx <= dy * sqrt(3)): pure 90° -> 30° -> 90° hex diagonal
+    - Wide spans (adx > dy * sqrt(3)): 90° -> 30°/60° hex chamfer -> 0° track -> 30°/60° hex chamfer -> 90°
+    Guarantees every fillet starts strictly below max(y0+1.8, y_clear) and ends strictly above y1-1.5
+    with full smooth circular-arc radius (never crushed into tiny stubs)."""
+    dx = x1 - x0
+    adx = abs(dx)
+    dy = y1 - y0
+    if dy <= 0.5 or adx <= 0.6:
+        return [_straight_cubic((x0, y0), (x1, y1))]
+    if adx < 10.0 and dy > 14.0:
+        h1 = min(dy * 0.72, max(y_clear - y0 + 2.0, dy * 0.46))
+        h2 = min(dy * 0.72, dy * 0.46)
+        return [((x0, y0), (x0, y0 + h1), (x1, y1 - h2), (x1, y1))]
+    d = 1.0 if dx >= 0.0 else -1.0
+    tan_a = SQRT3 if angle_deg == 60 else INV_SQRT3
+    cot_a = INV_SQRT3 if angle_deg == 60 else SQRT3
+    sin_a = 0.5 * SQRT3 if angle_deg == 60 else 0.5
+    tan_h1 = math.tan(math.radians(0.5 * (90.0 - angle_deg)))  # 90° -> angle_deg pullback / R
+    tan_h2 = math.tan(math.radians(0.5 * angle_deg))           # angle_deg -> 0° pullback / R
+
+    y_top_clear = max(y0 + 1.8, y_clear)
+    y_bot_clear = max(y_top_clear + 2.0, y1 - 1.5)
+    avail_dy = y_bot_clear - y_top_clear
+
+    # Regime 1 & 2: Pure single hex diagonal (90° -> α -> 90°, no horizontal shelf!)
+    dy_diag = adx * tan_a
+    if avail_dy > 4.0 and dy_diag <= avail_dy - 3.0:
+        l_diag = math.hypot(adx, dy_diag)
+        slack = avail_dy - dy_diag
+        # Reserve enough vertical stem above/below so fillets never pull past y_top_clear or y_bot_clear
+        r_fit = min(radius, (0.46 * l_diag) / tan_h1, (0.48 * slack) / tan_h1)
+        dk = r_fit * tan_h1
+        free_slack = max(0.0, slack - 2.0 * dk)
+        y_start = y_top_clear + dk + max(0.0, min(1.0, u)) * free_slack
+        y_end = y_start + dy_diag
+        pts = [(x0, y0), (x0, y_start), (x1, y_end), (x1, y1)]
+        return round_hex_polyline(pts, radius=max(2.0, r_fit))
+
+    # Regime 3: Hex-chamfered wide transition (90° -> α -> 0° -> α -> 90°)
+    pad = min(16.0, avail_dy * 0.28)
+    ym_lo = y_top_clear + pad
+    ym_hi = y_bot_clear - pad
+    ym = max(ym_lo, min(ym_hi, y0 + u * dy)) if ym_lo <= ym_hi else 0.5 * (y_top_clear + y_bot_clear)
+
+    dy1 = max(3.0, ym - y_top_clear)
+    dy2 = max(3.0, y_bot_clear - ym)
+    # Exact identity: tan_h1 + (tan_h1 + tan_h2) * sin_a == 1.0 for both 30° and 60°!
+    r1 = min(radius, 0.90 * dy1)
+    r2 = min(radius, 0.90 * dy2)
+    r_use = max(2.0, min(r1, r2))
+    d1_req = r_use * tan_h1
+    v_min = r_use * (tan_h1 + tan_h2) * sin_a
+    v1_max = max(v_min, dy1 - d1_req)
+    v2_max = max(v_min, dy2 - d1_req)
+    v1 = v_min + chamfer_frac * (v1_max - v_min)
+    v2 = v_min + chamfer_frac * (v2_max - v_min)
+    hx1 = v1 * cot_a
+    hx2 = v2 * cot_a
+    d2_req = r_use * tan_h2
+    max_hx = max(2.0, adx - 2.0 * d2_req - 1.0)
+    if hx1 + hx2 > max_hx:
+        sc = max(0.08, max_hx / max(1e-6, hx1 + hx2))
+        v1 *= sc
+        v2 *= sc
+        hx1 *= sc
+        hx2 *= sc
+        # Re-clamp radius so fillets still fit on shortened diagonals
+        r_use = max(2.0, min(r_use, min(v1, v2) / max(1e-6, (tan_h1 + tan_h2) * sin_a)))
+    pts = [
+        (x0, y0),
+        (x0, ym - v1),
+        (x0 + d * hx1, ym),
+        (x1 - d * hx2, ym),
+        (x1, ym + v2),
+        (x1, y1),
+    ]
+    return round_hex_polyline(pts, radius=r_use)
+
+
+def find_hex_ray_join(cubics, x0: float, y_start: float, d: int, cot_a: float) -> float | None:
+    """Find parameter s on `cubics` where the hex ray from (x0, y_start) with dx*d = dy*cot_a intersects."""
+    # Sample coarse bracket along spline
+    best_s = None
+    prev_s = 0.0
+    px, py = eval_spline_xy(cubics, 0.0)
+    prev_f = (px - x0) * d - max(0.0, py - y_start) * cot_a
+    steps = 16
+    for i in range(1, steps + 1):
+        s = i / steps
+        x, y = eval_spline_xy(cubics, s)
+        f = (x - x0) * d - (y - y_start) * cot_a
+        if y >= y_start + 5.0 and prev_f <= 0.0 <= f:
+            lo, hi = prev_s, s
+            for _ in range(8):
+                mid = 0.5 * (lo + hi)
+                mx, my = eval_spline_xy(cubics, mid)
+                mf = (mx - x0) * d - (my - y_start) * cot_a
+                if mf >= 0.0:
+                    hi = mid
+                else:
+                    lo = mid
+            best_s = hi
+            break
+        prev_s, prev_f = s, f
+    return best_s
+
+
+def make_hex_trib(x0: float, y0: float, jx: float, jy: float, ux: float, uy: float,
+                  y_clear: float, angle_deg: int = 30, radius: float = 16.0):
+    """Build a C1-smooth hex-aligned tributary leaving (x0,y0) vertically, gliding on an exact 30°/60°
+    hex diagonal, and filleting strictly tangent to (ux,uy) at (jx,jy) while clearing y_clear."""
+    dx = jx - x0
+    dy = jy - y0
+    adx = abs(dx)
+    if dy <= 1.0 or adx <= 0.6:
+        return [make_trib_cubic(x0, y0, jx, jy, ux, uy, y_clear)]
+    d = 1.0 if dx >= 0.0 else -1.0
+    cot_a = INV_SQRT3 if angle_deg == 60 else SQRT3
+    tan_a = SQRT3 if angle_deg == 60 else INV_SQRT3
+    tan_h1 = math.tan(math.radians(0.5 * (90.0 - angle_deg)))
+    tan_h2 = math.tan(math.radians(0.5 * angle_deg))
+    y_top_clear = max(y0 + 1.8, y_clear)
+    dy_avail = jy - y_top_clear
+    if dy_avail <= 4.0:
+        return [make_trib_cubic(x0, y0, jx, jy, ux, uy, y_clear)]
+    r_use = max(2.0, min(radius, 0.88 * dy_avail))
+    d1_req = r_use * tan_h1
+    d2_req = r_use * tan_h2
+    y_turn_min = y_top_clear + d1_req
+
+    # Case 1: Spine is horizontal (0°) at join — exact 90° -> α -> 0° hex confluence!
+    if abs(uy) < 0.14 and ux * d > 0.85:
+        lead = min(adx * 0.40, max(d2_req + 1.0, 4.0))
+        avail_x = adx - lead
+        if avail_x >= 3.0:
+            dy_need = avail_x * tan_a
+            y_turn = jy - dy_need
+            if y_turn >= y_turn_min:
+                pts = [(x0, y0), (x0, y_turn), (jx - d * lead, jy), (jx, jy)]
+                return round_hex_polyline(pts, radius=r_use)
+            else:
+                # Start turning at y_turn_min (so q0.y >= y_top_clear), run exact α diagonal to jy, then glide in
+                hx = max(2.0, (jy - y_turn_min) * cot_a)
+                if hx <= adx - d2_req - 0.5:
+                    pts = [(x0, y0), (x0, y_turn_min), (x0 + d * hx, jy), (jx, jy)]
+                    return round_hex_polyline(pts, radius=r_use)
+
+    # Case 2: Spine is on a diagonal (e.g. 30° or 60°) — intersect hex ray with spine tangent line!
+    e_x = d * (0.5 if angle_deg == 60 else 0.5 * SQRT3)
+    e_y = (0.5 * SQRT3 if angle_deg == 60 else 0.5)
+    det = e_x * uy - e_y * ux
+    if abs(det) > 0.18:
+        y_turn = min(jy - 4.0, max(y_turn_min, y0 + min(10.0, dy * 0.30)))
+        if y_turn >= y_turn_min and y_turn < jy - 3.0:
+            rx = jx - x0
+            ry = jy - y_turn
+            t_ray = (rx * uy - ry * ux) / det
+            s_back = (rx * e_y - ry * e_x) / det
+            if t_ray > 3.0 and s_back > 3.0:
+                vx = x0 + t_ray * e_x
+                vy = y_turn + t_ray * e_y
+                if y_turn < vy < jy and (vx - x0) * d > 1.5 and (jx - vx) * d > 1.5:
+                    pts = [(x0, y0), (x0, y_turn), (vx, vy), (jx, jy)]
+                    return round_hex_polyline(pts, radius=r_use)
+
+    return [make_trib_cubic(x0, y0, jx, jy, ux, uy, y_clear)]
 
 
 def sw_of(cnt: int, is_f: bool) -> float:
@@ -576,7 +884,8 @@ def make_trib_cubic(x0: float, y0: float, jx: float, jy: float, ux: float, uy: f
 
 
 def ribbon_from_cubics(cubics, half_w_at, segs_per: int = 6) -> str:
-    """Convert cubics + smooth half-width h(s) to a closed C1 Hermite filled SVG ribbon path."""
+    """Convert cubics + smooth half-width h(s) to a closed C1 Hermite filled SVG ribbon path.
+    Uses exact L segments for constant-width straight runs to keep SVG & JSON compact."""
     n = len(cubics)
     if not n:
         return ""
@@ -609,26 +918,48 @@ def ribbon_from_cubics(cubics, half_w_at, segs_per: int = 6) -> str:
         ldx, ldy = clamp_tan(dx - dhdt * nx - h * dnx, dy - dhdt * ny - h * dny)
         return rx, ry, rdx, rdy, lx, ly, ldx, ldy
 
-    r_segs = []
+    r_segs = []  # tuples: (is_line, p0, c1, c2, p3)
     l_segs = []
-    dt = 1.0 / segs_per
-    f = dt / 3.0
     for ci in range(n):
-        pts = [sample(ci, k * dt) for k in range(segs_per + 1)]
-        for k in range(segs_per):
+        p0, p1, p2, p3 = cubics[ci]
+        ax, ay = p1[0] - p0[0], p1[1] - p0[1]
+        bx, by = p2[0] - p1[0], p2[1] - p1[1]
+        cx, cy = p3[0] - p2[0], p3[1] - p2[1]
+        is_straight = abs(ax * by - ay * bx) < 1e-5 and abs(bx * cy - by * cx) < 1e-5
+        if is_straight:
+            h0 = half_w_at(ci / n)
+            hm = half_w_at((ci + 0.5) / n)
+            h1 = half_w_at((ci + 1.0) / n)
+            if abs(h1 - h0) < 1e-3 and abs(hm - h0) < 1e-3:
+                a = sample(ci, 0.0)
+                b = sample(ci, 1.0)
+                r_segs.append((True, (a[0], a[1]), None, None, (b[0], b[1])))
+                l_segs.append((True, (b[4], b[5]), None, None, (a[4], a[5])))
+                continue
+        sp = 2 if (is_straight or n >= 3) else segs_per
+        dt = 1.0 / sp
+        f = dt / 3.0
+        pts = [sample(ci, k * dt) for k in range(sp + 1)]
+        for k in range(sp):
             a = pts[k]
             b = pts[k + 1]
-            r_segs.append(((a[0], a[1]), (a[0] + a[2] * f, a[1] + a[3] * f),
+            r_segs.append((False, (a[0], a[1]), (a[0] + a[2] * f, a[1] + a[3] * f),
                            (b[0] - b[2] * f, b[1] - b[3] * f), (b[0], b[1])))
-            l_segs.append(((b[4], b[5]), (b[4] - b[6] * f, b[5] - b[7] * f),
+            l_segs.append((False, (b[4], b[5]), (b[4] - b[6] * f, b[5] - b[7] * f),
                            (a[4] + a[6] * f, a[5] + a[7] * f), (a[4], a[5])))
     l_segs.reverse()
-    parts = [f"M{f1(r_segs[0][0][0])},{f1(r_segs[0][0][1])}"]
-    for _, c1, c2, p3 in r_segs:
-        parts.append(f"C{f1(c1[0])},{f1(c1[1])} {f1(c2[0])},{f1(c2[1])} {f1(p3[0])},{f1(p3[1])}")
-    parts.append(f"L{f1(l_segs[0][0][0])},{f1(l_segs[0][0][1])}")
-    for _, c1, c2, p3 in l_segs:
-        parts.append(f"C{f1(c1[0])},{f1(c1[1])} {f1(c2[0])},{f1(c2[1])} {f1(p3[0])},{f1(p3[1])}")
+    parts = [f"M{f1(r_segs[0][1][0])},{f1(r_segs[0][1][1])}"]
+    for is_ln, _, c1, c2, p3 in r_segs:
+        if is_ln:
+            parts.append(f"L{f1(p3[0])},{f1(p3[1])}")
+        else:
+            parts.append(f"C{f1(c1[0])},{f1(c1[1])} {f1(c2[0])},{f1(c2[1])} {f1(p3[0])},{f1(p3[1])}")
+    parts.append(f"L{f1(l_segs[0][1][0])},{f1(l_segs[0][1][1])}")
+    for is_ln, _, c1, c2, p3 in l_segs:
+        if is_ln:
+            parts.append(f"L{f1(p3[0])},{f1(p3[1])}")
+        else:
+            parts.append(f"C{f1(c1[0])},{f1(c1[1])} {f1(c2[0])},{f1(c2[1])} {f1(p3[0])},{f1(p3[1])}")
     parts.append("Z")
     return " ".join(parts)
 
@@ -648,8 +979,14 @@ def cubics_to_d(cubics) -> str:
     if not cubics:
         return ""
     parts = [f"M{f1(cubics[0][0][0])},{f1(cubics[0][0][1])}"]
-    for _, c1, c2, p3 in cubics:
-        parts.append(f"C{f1(c1[0])},{f1(c1[1])} {f1(c2[0])},{f1(c2[1])} {f1(p3[0])},{f1(p3[1])}")
+    for p0, c1, c2, p3 in cubics:
+        ax, ay = c1[0] - p0[0], c1[1] - p0[1]
+        bx, by = c2[0] - c1[0], c2[1] - c1[1]
+        cx, cy = p3[0] - c2[0], p3[1] - c2[1]
+        if abs(ax * by - ay * bx) < 1e-5 and abs(bx * cy - by * cx) < 1e-5:
+            parts.append(f"L{f1(p3[0])},{f1(p3[1])}")
+        else:
+            parts.append(f"C{f1(c1[0])},{f1(c1[1])} {f1(c2[0])},{f1(c2[1])} {f1(p3[0])},{f1(p3[1])}")
     return " ".join(parts)
 
 
@@ -1353,7 +1690,8 @@ class HierarchyOptimizer:
             y += row_h_fn(t)
             if t < tiers - 1:
                 nl = gap_tracks[t]
-                gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
+                # Relaxed, traffic-scaled vertical breathing room so 30°/60° hex diagonals glide gracefully
+                gh = min(132.0, max(62.0, 52.0 + max(0, nl - 1) * 9.0))
                 gap_h.append(gh)
                 y += gh
         H_body = int(math.ceil(y + 14.0))
@@ -1371,6 +1709,11 @@ class HierarchyOptimizer:
         total_len = 0.0
         total_bend = 0.0
         max_curv = 0.0
+        total_hex_pen = 0.0
+        total_hex_sin2 = 0.0
+        total_hex_aligned = 0.0
+        curve_len = 0.0
+        curve_hex_aligned = 0.0
         collisions = 0
         trunks_out = []
         edge_paths: dict[int, list[str]] = {}
@@ -1387,10 +1730,14 @@ class HierarchyOptimizer:
 
         def check_cubics_collision(cubics, t_gap: int) -> int:
             """Check every interior sample of cubics against boxes in rows t_gap and t_gap+1,
-            using exact convex-hull AABB pre-rejection."""
+            using exact convex-hull AABB pre-rejection. Exempts only the strictly vertical departure
+            stem exiting the source port (within 1.8px below y0 at x0)."""
             near_boxes = boxes_by_gap[t_gap]
             hits_c = 0
             n_c = len(cubics)
+            if not n_c:
+                return 0
+            sx0, sy0 = cubics[0][0]
             for ci, c in enumerate(cubics):
                 p0, p1, p2, p3 = c
                 xlo = min(p0[0], p1[0], p2[0], p3[0]) - 4.0
@@ -1413,6 +1760,8 @@ class HierarchyOptimizer:
                     t2 = tt * tt
                     px = mt2 * mt * p0x + 3.0 * mt2 * tt * p1x + 3.0 * mt * t2 * p2x + t2 * tt * p3x
                     py = mt2 * mt * p0y + 3.0 * mt2 * tt * p1y + 3.0 * mt * t2 * p2y + t2 * tt * p3y
+                    if py <= sy0 + 1.8 and abs(px - sx0) <= 0.6:
+                        continue
                     for _, _, bx0, by0, bx1, by1 in cand:
                         if bx0 - 4.0 < px < bx1 + 4.0 and by0 - 1.5 < py < by1 + 1.5:
                             hits_c += 1
@@ -1459,6 +1808,7 @@ class HierarchyOptimizer:
                             collisions += 1
                     seg_len = max(0.0, gap_top - row_top[t])
                     total_len += seg_len
+                    total_hex_aligned += seg_len  # exact 90° vertical gutter run
                     if emit_svg:
                         shapes.append(v_ribbon(cx, row_top[t] - 0.3, gap_top + 0.3, wc, wc))
                         hd = f"M{f1(cx)},{f1(row_top[t])} L{f1(cx)},{f1(gap_top)}"
@@ -1496,16 +1846,18 @@ class HierarchyOptimizer:
                     lv_t = seg_info["lv"] if (seg_info and seg_info["lv"] is not None) else 0.5 * (nl_t - 1)
                     u_flex = 0.5 if nl_t <= 1 else 0.5 + (lv_t / (nl_t - 1) - 0.5) * min(0.46, 0.14 * (nl_t - 1))
                 else:
-                    # Local overlap track rank keeps uncrowded curves near u=0.5 (much lower curvature!)
+                    # Spread overlapping horizontal runs generously across the relaxed vertical gap
                     nl_loc = seg_info.get("local_nl", 1) if (seg_info and seg_info["lv"] is not None) else 1
                     lv_loc = seg_info.get("local_lv", 0) if (seg_info and seg_info["lv"] is not None) else 0
-                    u_flex = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * min(0.38, 0.11 * (nl_loc - 1))
+                    u_flex = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * min(0.64, 0.14 * (nl_loc - 1))
 
                 # Pure vertical drop
                 if len(streams) == 1 and abs(streams[0]["x"] - x_down) <= 0.5:
                     st = streams[0]
                     w0 = sw_of(st["w"], is_f)
-                    total_len += max(0.0, y_bot - st["yTop"])
+                    v_len = max(0.0, y_bot - st["yTop"])
+                    total_len += v_len
+                    total_hex_aligned += v_len  # exact 90° vertical drop
                     if emit_svg:
                         shapes.append(v_ribbon(x_down, st["yTop"], y_bot, w0, w_tot))
                         hd = f"M{f1(x_down)},{f1(st['yTop'])} L{f1(x_down)},{f1(y_bot)}"
@@ -1513,7 +1865,7 @@ class HierarchyOptimizer:
                         append_edge_seg(st["es"], hd)
                     continue
 
-                neck = min(7.5, max(3.5, (y_bot - gap_top) * 0.14)) if is_final else (3.5 if len(streams) > 1 else 0.0)
+                neck = min(8.5, max(4.0, (y_bot - gap_top) * 0.12)) if is_final else (4.0 if len(streams) > 1 else 0.0)
                 y_merge = y_bot - neck
                 left = sorted((u for u in streams if u["x"] < x_down - 0.5), key=lambda u: u["x"])
                 right = sorted((u for u in streams if u["x"] > x_down + 0.5), key=lambda u: -u["x"])
@@ -1532,6 +1884,7 @@ class HierarchyOptimizer:
 
                 def build_side(side: list[dict], d: int):
                     nonlocal total_len, total_bend, max_curv, collisions
+                    nonlocal total_hex_pen, total_hex_sin2, total_hex_aligned, curve_len, curve_hex_aligned
                     if not side:
                         return
                     side_cnt = sum(u["w"] for u in side)
@@ -1542,22 +1895,24 @@ class HierarchyOptimizer:
                     if baseline_mode:
                         spine = make_spine_baseline(outer["x"], outer["yTop"], x_target, y_merge, u_flex, gap_top, multi_side)
                     elif spine_params and sp_key in spine_params:
-                        u_p, a1, a2, b1, b2, sf, one_c = spine_params[sp_key]
-                        spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top, u_p, a1, a2, b1, b2, sf, one_c)
+                        u_p, ang_p, rad_p, cf_p = spine_params[sp_key]
+                        spine = make_hex_spine(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                               u_p, angle_deg=ang_p, radius=rad_p, chamfer_frac=cf_p)
                     else:
                         adx = abs(x_target - outer["x"])
-                        if adx < 55.0:
-                            spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_flex, 0.56, 0.52 if multi_side else 0.56, 0.5, 0.5, 0.35, one_cubic=True)
-                        else:
-                            spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_flex, 0.84, 0.72 if multi_side else 0.84,
-                                                     0.68 if adx > 160 else 0.55, 0.68 if adx > 160 else 0.55,
-                                                     0.32, one_cubic=False)
+                        dy_s = max(4.0, y_merge - outer["yTop"])
+                        ang_def = 60 if adx <= dy_s * INV_SQRT3 * 0.95 else 30
+                        spine = make_hex_spine(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                               u_flex, angle_deg=ang_def, radius=26.0, chamfer_frac=1.0)
 
-                    s_len, s_bend, s_maxk, _ = cubic_curve_metrics(spine, samples=samples)
+                    s_len, s_bend, s_maxk, _, s_hpen, s_hsin2, s_halign = cubic_curve_metrics(spine, samples=samples)
                     total_len += s_len
                     total_bend += s_bend
+                    total_hex_pen += s_hpen
+                    total_hex_sin2 += s_hsin2
+                    total_hex_aligned += s_halign
+                    curve_len += s_len
+                    curve_hex_aligned += s_halign
                     if s_maxk > max_curv:
                         max_curv = s_maxk
                     collisions += check_cubics_collision(spine, t)
@@ -1581,14 +1936,30 @@ class HierarchyOptimizer:
 
                         tk = (pk, t, d, idx_u)
                         if not baseline_mode and trib_params and tk in trib_params:
-                            s_join, d1_f, d2_f = trib_params[tk]
+                            s_join, ang_t, rad_t = trib_params[tk]
                         else:
                             s_join = 1.0
-                            if rem > 22.0:
-                                x_aim = u_st["x"] + d * min(rem * 0.48, max(20.0, rem * 0.30))
-                                min_drop = min(18.0, (y_merge - u_st["yTop"]) * 0.42)
-                                s_join = find_spine_join(spine, x_aim, u_st["yTop"] + min_drop, d)
-                            d1_f, d2_f = 0.55, 0.45
+                            ang_t, rad_t = 30, 15.0
+                            if rem > 20.0:
+                                if baseline_mode:
+                                    x_aim = u_st["x"] + d * min(rem * 0.48, max(20.0, rem * 0.30))
+                                    min_drop = min(18.0, (y_merge - u_st["yTop"]) * 0.42)
+                                    s_join = find_spine_join(spine, x_aim, u_st["yTop"] + min_drop, d)
+                                else:
+                                    y_st = max(gap_top, u_st["yTop"] + 3.0)
+                                    # Prefer exact 30° ray confluence, else 60° ray confluence
+                                    sj30 = find_hex_ray_join(spine, u_st["x"], y_st, d, SQRT3)
+                                    sj60 = find_hex_ray_join(spine, u_st["x"], y_st, d, INV_SQRT3)
+                                    if sj30 is not None and sj30 < 0.96:
+                                        s_join = min(0.96, sj30 + 0.06)
+                                        ang_t = 30
+                                    elif sj60 is not None and sj60 < 0.96:
+                                        s_join = min(0.96, sj60 + 0.06)
+                                        ang_t = 60
+                                    else:
+                                        x_aim = u_st["x"] + d * min(rem * 0.55, max(24.0, rem * 0.36))
+                                        min_drop = min(18.0, (y_merge - u_st["yTop"]) * 0.38)
+                                        s_join = find_spine_join(spine, x_aim, u_st["yTop"] + min_drop, d)
 
                         jx, jy, jdx, jdy, *_ = eval_spline(spine, s_join)
                         j_len = math.hypot(jdx, jdy) or 1.0
@@ -1599,15 +1970,25 @@ class HierarchyOptimizer:
                                                              min(0.73, u_flex + 0.08), gap_top, True)
                             else:
                                 adx_u = abs(x_target - u_st["x"])
-                                trib_c = make_spine_param(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
-                                                          min(0.68, u_flex + 0.06), 0.58, 0.52, 0.55, 0.55, 0.35,
-                                                          one_cubic=(adx_u < 65.0))
+                                dy_u = max(4.0, y_merge - u_st["yTop"])
+                                ang_u = 60 if adx_u <= dy_u * INV_SQRT3 else 30
+                                trib_c = make_hex_spine(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
+                                                        min(0.72, u_flex + 0.06), angle_deg=ang_u, radius=rad_t, chamfer_frac=1.0)
                         else:
-                            trib_c = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top, d1_f, d2_f)]
+                            if baseline_mode:
+                                trib_c = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top, 0.55, 0.45)]
+                            else:
+                                trib_c = make_hex_trib(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top,
+                                                       angle_deg=ang_t, radius=rad_t)
 
-                        t_len, t_bend, t_maxk, _ = cubic_curve_metrics(trib_c, samples=samples)
+                        t_len, t_bend, t_maxk, _, t_hpen, t_hsin2, t_halign = cubic_curve_metrics(trib_c, samples=samples)
                         total_len += t_len
                         total_bend += t_bend
+                        total_hex_pen += t_hpen
+                        total_hex_sin2 += t_hsin2
+                        total_hex_aligned += t_halign
+                        curve_len += t_len
+                        curve_hex_aligned += t_halign
                         if t_maxk > max_curv:
                             max_curv = t_maxk
                         collisions += check_cubics_collision(trib_c, t)
@@ -1652,7 +2033,9 @@ class HierarchyOptimizer:
 
                 if mid:
                     y_top_m = min(u["yTop"] for u in mid)
-                    total_len += max(0.0, y_merge - y_top_m)
+                    m_len = max(0.0, y_merge - y_top_m)
+                    total_len += m_len
+                    total_hex_aligned += m_len
                     if emit_svg:
                         if not left or not right:
                             d_m = 1 if left else -1
@@ -1676,7 +2059,9 @@ class HierarchyOptimizer:
                         append_edge_seg([e for u in mid for e in u["es"]], f"M{f1(x_down)},{f1(y_top_m)} L{f1(x_down)},{f1(y_bot)}")
 
                 if neck > 0.2:
-                    total_len += max(0.0, y_bot - y_merge)
+                    n_len = max(0.0, y_bot - y_merge)
+                    total_len += n_len
+                    total_hex_aligned += n_len
                     if emit_svg:
                         shapes.append(v_ribbon(x_down, y_merge - 0.4, y_bot, w_tot, w_tot))
                         hits.append(f"M{f1(x_down)},{f1(y_merge)} L{f1(x_down)},{f1(y_bot)}")
@@ -1747,7 +2132,11 @@ class HierarchyOptimizer:
                 })
 
         sharpness = total_bend + KMAX_WEIGHT * max_curv
-        objective = total_len + W_SHARP * sharpness + W_CROSS * total_crossings + W_SEP * sep_pen + 1e6 * collisions
+        hex_energy = total_hex_sin2 / max(1.0, curve_len)
+        hex_align_pct = 100.0 * total_hex_aligned / max(1.0, total_len)
+        hex_curve_pct = 100.0 * curve_hex_aligned / max(1.0, curve_len)
+        objective = (total_len + W_SHARP * sharpness + W_HEX * total_hex_pen
+                     + W_CROSS * total_crossings + W_SEP * sep_pen + 1e6 * collisions)
 
         return {
             "rows": [list(r) for r in rows],
@@ -1771,6 +2160,9 @@ class HierarchyOptimizer:
                 "bending_energy": round(total_bend, 4),
                 "max_curvature": round(max_curv, 4),
                 "sharpness": round(sharpness, 4),
+                "hex_energy": round(hex_energy, 4),
+                "hex_align_pct": round(hex_align_pct, 1),
+                "hex_curve_pct": round(hex_curve_pct, 1),
                 "crossings": int(total_crossings),
                 "collisions": int(collisions),
                 "objective": round(objective, 1),
@@ -2487,6 +2879,12 @@ class HierarchyOptimizer:
             "initial_sharpness": initial_metrics["sharpness"],
             "final_sharpness": final_m["sharpness"],
             "sharpness_delta_pct": round(100.0 * (final_m["sharpness"] - initial_metrics["sharpness"]) / max(1e-6, initial_metrics["sharpness"]), 2),
+            "initial_hex_energy": initial_metrics["hex_energy"],
+            "final_hex_energy": final_m["hex_energy"],
+            "initial_hex_align_pct": initial_metrics["hex_align_pct"],
+            "final_hex_align_pct": final_m["hex_align_pct"],
+            "initial_hex_curve_pct": initial_metrics["hex_curve_pct"],
+            "final_hex_curve_pct": final_m["hex_curve_pct"],
             "initial_crossings": initial_metrics["crossings"],
             "final_crossings": final_m["crossings"],
             "collisions": final_m["collisions"],
@@ -2546,6 +2944,9 @@ class HierarchyOptimizer:
         def collides(cubics, t_gap: int) -> bool:
             near_boxes = boxes_by_gap[t_gap]
             n_c = len(cubics)
+            if not n_c:
+                return False
+            sx0, sy0 = cubics[0][0]
             for ci, c in enumerate(cubics):
                 p0, p1, p2, p3 = c
                 xlo = min(p0[0], p1[0], p2[0], p3[0]) - 4.0
@@ -2568,6 +2969,8 @@ class HierarchyOptimizer:
                     t2 = tt * tt
                     px = mt2 * mt * p0x + 3.0 * mt2 * tt * p1x + 3.0 * mt * t2 * p2x + t2 * tt * p3x
                     py = mt2 * mt * p0y + 3.0 * mt2 * tt * p1y + 3.0 * mt * t2 * p2y + t2 * tt * p3y
+                    if py <= sy0 + 1.8 and abs(px - sx0) <= 0.6:
+                        continue
                     for _, _, bx0, by0, bx1, by1 in cand:
                         if bx0 - 4.0 < px < bx1 + 4.0 and by0 - 1.5 < py < by1 + 1.5:
                             return True
@@ -2610,13 +3013,13 @@ class HierarchyOptimizer:
                 w_tot = sw_of(total_w, is_f)
                 is_final = (t + 1 == tb)
                 y_bot = (tip_y - ah_h + notch + 0.6) if is_final else (row_top[t + 1] + 0.4)
-                neck = min(7.5, max(3.5, (y_bot - gap_top) * 0.14)) if is_final else (3.5 if len(streams) > 1 else 0.0)
+                neck = min(8.5, max(4.0, (y_bot - gap_top) * 0.12)) if is_final else (4.0 if len(streams) > 1 else 0.0)
                 y_merge = y_bot - neck
 
                 seg_info = next((q for q in state["gapSegs"][t] if q["key"] == f"p:{pk}"), None)
                 nl_loc = seg_info.get("local_nl", 1) if (seg_info and seg_info["lv"] is not None) else 1
                 lv_loc = seg_info.get("local_lv", 0) if (seg_info and seg_info["lv"] is not None) else 0
-                u_base = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * min(0.38, 0.11 * (nl_loc - 1))
+                u_base = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * min(0.64, 0.14 * (nl_loc - 1))
 
                 left = sorted((u for u in streams if u["x"] < x_down - 0.5), key=lambda u: u["x"])
                 right = sorted((u for u in streams if u["x"] > x_down + 0.5), key=lambda u: -u["x"])
@@ -2631,93 +3034,90 @@ class HierarchyOptimizer:
                     x_target = (x_down - d * max(0.0, 0.5 * (w_tot - w_side_end))) if multi_side else x_down
                     outer = side[0]
                     adx = abs(x_target - outer["x"])
+                    dy_s = max(4.0, y_merge - outer["yTop"])
 
-                    # Optimize spine parameters
-                    u_cands = [u_base] if nl_loc > 1 else [0.46, 0.50, 0.54]
+                    # Optimize 30°/60° hex-grid spine parameters (u, angle_deg, radius, chamfer_frac)
+                    u_cands = [u_base] if nl_loc > 1 else [0.40, 0.50, 0.60]
+                    ang_cands = (60, 30) if adx <= dy_s * SQRT3 * 1.15 else (30, 60)
                     best_sp = None
                     best_sc = 1e18
                     best_cubics = None
 
-                    # Candidate 1-cubic curves (smooth & short for short-to-medium runs)
-                    if adx < (180.0 if nl_loc <= 1 else 120.0):
-                        for a1 in (0.46, 0.56, 0.66, 0.76):
-                            for a2 in (0.46, 0.56, 0.66, 0.76):
-                                c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_base, a1, a2, 0.5, 0.5, 0.35, one_cubic=True)
-                                ln, bn, mk, mdy = cubic_curve_metrics(c, samples=10)
-                                if mdy <= 0.8 or collides(c, t):
-                                    continue
-                                sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                                if sc < best_sc:
-                                    best_sc = sc
-                                    best_sp = (u_base, a1, a2, 0.5, 0.5, 0.35, True)
-                                    best_cubics = c
-
-                    # Candidate 2-cubic curves (much smoother for wider horizontal sweeps)
-                    if adx >= 28.0:
-                        for u_p in u_cands:
-                            for a1 in (0.72, 0.84, 0.92):
-                                a2 = a1 * (0.85 if multi_side else 1.0)
-                                for b1 in (0.48, 0.62, 0.76, 0.86):
-                                    for sf in (0.18, 0.28, 0.42, 0.58):
-                                        c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                             u_p, a1, a2, b1, b1, sf, one_cubic=False)
-                                        ln, bn, mk, mdy = cubic_curve_metrics(c, samples=10)
-                                        if mdy <= 1.2 or collides(c, t):
-                                            continue
-                                        sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                                        if sc < best_sc:
-                                            best_sc = sc
-                                            best_sp = (u_p, a1, a2, b1, b1, sf, False)
-                                            best_cubics = c
+                    for u_p in u_cands:
+                        for ang_p in ang_cands:
+                            for rad_p in (20.0, 28.0, 38.0):
+                                for cf_p in (0.75, 1.0):
+                                    c = make_hex_spine(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                       u_p, angle_deg=ang_p, radius=rad_p, chamfer_frac=cf_p)
+                                    ln, bn, mk, mdy, hpen, _, _ = cubic_curve_metrics(c, samples=10)
+                                    if mdy < -1e-3 or collides(c, t):
+                                        continue
+                                    sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk) + W_HEX * hpen
+                                    if sc < best_sc:
+                                        best_sc = sc
+                                        best_sp = (u_p, ang_p, rad_p, cf_p)
+                                        best_cubics = c
 
                     if best_sp is not None:
                         spine_params[(pk, t, d)] = best_sp
                     else:
-                        best_cubics = make_spine_baseline(outer["x"], outer["yTop"], x_target, y_merge, u_base, gap_top, multi_side)
+                        ang_def = 60 if adx <= dy_s * INV_SQRT3 else 30
+                        best_cubics = make_hex_spine(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                     u_base, angle_deg=ang_def, radius=26.0, chamfer_frac=1.0)
 
-                    # Optimize each tributary's (sJoin, d1_f, d2_f) along best_cubics
+                    # Optimize each tributary's (sJoin, angle_deg, radius) along best_cubics
                     for idx_u in range(1, len(side)):
                         u_st = side[idx_u]
                         rem = (x_target - u_st["x"]) * d
-                        if rem <= 22.0:
-                            trib_params[(pk, t, d, idx_u)] = (1.0, 0.55, 0.45)
+                        if rem <= 18.0:
+                            trib_params[(pk, t, d, idx_u)] = (1.0, 60 if rem <= dy_s * INV_SQRT3 else 30, 15.0)
                             continue
-                        # Find valid sJoin range where spine has passed u_st.x + 12 in direction d and y >= gapTop + 5
-                        s_min = find_spine_join(best_cubics, u_st["x"] + d * 12.0, max(gap_top + 5.0, u_st["yTop"] + 10.0), d)
-                        s_max = min(0.96, max(s_min + 0.02, find_spine_join(best_cubics, x_target - d * 6.0, gap_top + 5.0, d)))
-                        s_grid = [s_min + (s_max - s_min) * (k_g / 7.0) for k_g in range(8)] + [1.0]
+                        # Build candidate confluence parameters: exact 30° & 60° hex ray hits + clean grid + 1.0
+                        y_st = max(gap_top, u_st["yTop"] + 3.0)
+                        s_min = find_spine_join(best_cubics, u_st["x"] + d * 10.0, max(gap_top + 4.0, u_st["yTop"] + 8.0), d)
+                        s_max = min(0.96, max(s_min + 0.02, find_spine_join(best_cubics, x_target - d * 6.0, gap_top + 4.0, d)))
+                        s_cands = [s_min + (s_max - s_min) * (k_g / 5.0) for k_g in range(6)]
+                        for cot_r in (SQRT3, INV_SQRT3):
+                            sj_r = find_hex_ray_join(best_cubics, u_st["x"], y_st, d, cot_r)
+                            if sj_r is not None and 0.02 < sj_r < 0.96:
+                                s_cands.append(min(0.96, sj_r + 0.05))
+                                s_cands.append(min(0.96, sj_r + 0.11))
+                        s_cands.append(1.0)
+
                         best_tr = None
                         best_tsc = 1e18
-                        for sj in s_grid:
+                        for sj in s_cands:
                             if sj >= 0.98:
                                 adx_u = abs(x_target - u_st["x"])
-                                tc = make_spine_param(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
-                                                      min(0.68, u_base + 0.06), 0.58, 0.52, 0.55, 0.55, 0.35,
-                                                      one_cubic=(adx_u < 65.0))
-                                ln, bn, mk, mdy = cubic_curve_metrics(tc, samples=10)
-                                if mdy <= 0.8 or collides(tc, t):
-                                    continue
-                                sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                                if sc < best_tsc:
-                                    best_tsc = sc
-                                    best_tr = (1.0, 0.55, 0.45)
+                                dy_u = max(4.0, y_merge - u_st["yTop"])
+                                for ang_u in (60, 30) if adx_u <= dy_u * SQRT3 else (30,):
+                                    for rad_u in (18.0, 26.0):
+                                        tc = make_hex_spine(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
+                                                            min(0.72, u_base + 0.06), angle_deg=ang_u, radius=rad_u, chamfer_frac=1.0)
+                                        ln, bn, mk, mdy, hpen, _, _ = cubic_curve_metrics(tc, samples=10)
+                                        if mdy < -1e-3 or collides(tc, t):
+                                            continue
+                                        sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk) + W_HEX * hpen
+                                        if sc < best_tsc:
+                                            best_tsc = sc
+                                            best_tr = (1.0, ang_u, rad_u)
                                 continue
                             jx, jy, jdx, jdy, *_ = eval_spline(best_cubics, sj)
-                            if (jx - u_st["x"]) * d < 8.0 or jy - u_st["yTop"] < 8.0:
+                            if (jx - u_st["x"]) * d < 6.0 or jy - u_st["yTop"] < 8.0:
                                 continue
                             jln = math.hypot(jdx, jdy) or 1.0
                             ux, uy = jdx / jln, jdy / jln
-                            for d1_f in (0.45, 0.60, 0.74):
-                                for d2_f in (0.35, 0.48, 0.62):
-                                    tc = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top, d1_f, d2_f)]
-                                    ln, bn, mk, mdy = cubic_curve_metrics(tc, samples=10)
-                                    if mdy <= 0.8 or collides(tc, t):
+                            for ang_t in (30, 60):
+                                for rad_t in (16.0, 22.0, 30.0):
+                                    tc = make_hex_trib(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top,
+                                                       angle_deg=ang_t, radius=rad_t)
+                                    ln, bn, mk, mdy, hpen, _, _ = cubic_curve_metrics(tc, samples=10)
+                                    if mdy < -1e-3 or collides(tc, t):
                                         continue
-                                    sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
+                                    sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk) + W_HEX * hpen
                                     if sc < best_tsc:
                                         best_tsc = sc
-                                        best_tr = (round(sj, 4), d1_f, d2_f)
+                                        best_tr = (round(sj, 4), ang_t, rad_t)
                         if best_tr is not None:
                             trib_params[(pk, t, d, idx_u)] = best_tr
 
@@ -2798,6 +3198,8 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
                 f"L {m['initial_length']:.0f}->{m['final_length']:.0f} ({m['length_delta_pct']:+.1f}%), "
                 f"sharp {m['initial_sharpness']:.3f}->{m['final_sharpness']:.3f} ({m['sharpness_delta_pct']:+.1f}%), "
                 f"maxK {m['initial_max_curvature']:.4f}->{m['final_max_curvature']:.4f}, "
+                f"hex {m['initial_hex_align_pct']:.1f}%->{m['final_hex_align_pct']:.1f}% "
+                f"(curves {m['initial_hex_curve_pct']:.1f}%->{m['final_hex_curve_pct']:.1f}%, H={m['initial_hex_energy']:.3f}->{m['final_hex_energy']:.3f}), "
                 f"cross {m['initial_crossings']}->{m['final_crossings']}, col={m['collisions']}"
             )
             if lbl == "default (all)" or m["initial_order"] != m["final_order"]:
@@ -2806,7 +3208,8 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
                         print(
                             f"    iter {h['iter']} ({h['stage']:24s}): "
                             f"L={h['length']:7.1f}  sharp={h['sharpness']:.3f}  "
-                            f"bend={h['bending_energy']:.3f}  maxK={h['max_curvature']:.4f}  cross={h['crossings']}"
+                            f"bend={h['bending_energy']:.3f}  maxK={h['max_curvature']:.4f}  "
+                            f"hex={h['hex_align_pct']:5.1f}% (curv={h['hex_curve_pct']:5.1f}% H={h['hex_energy']:.3f})  cross={h['crossings']}"
                         )
                 if m["initial_order"] != m["final_order"]:
                     print(f"    order init : {m['initial_order']}")
