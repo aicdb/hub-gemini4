@@ -56,13 +56,23 @@ WIDE_MODE = {
 }
 TARGET_AVAIL = 1332  # 1440px desktop viewport minus vertical scrollbar, #main padding, and panel chrome
 
-# Objective weights balancing wire length (px), sharpness (B + 15*Kmax), crossings, and trace separation
-W_SHARP = 420.0
+# Objective weights balancing wire length (px), smoothness (bending energy + peak curvature), crossings, and trace separation
+W_SHARP = 1100.0
 W_CROSS = 38.0
 DEFAULT_SEP_WEIGHT = 4.0
 DEFAULT_SEP_TARGET = 12.0  # desired edge-to-edge clearance (px) between parallel distinct-provider ribbons
 W_SEP = DEFAULT_SEP_WEIGHT
 KMAX_WEIGHT = 15.0
+K_SOFT = 0.055  # soft peak-curvature threshold (~18.2px radius); steeper barrier penalizes any sharp spine or T-joint
+
+
+def curve_peak_pen(mk: float) -> float:
+    """Steep per-curve peak curvature barrier above K_SOFT so no single spine or T-joint
+    is sacrificed to shave wire length or squeeze trace separation."""
+    if mk <= K_SOFT:
+        return 0.0
+    ex = mk - K_SOFT
+    return 450000.0 * ex * ex + 6000000.0 * ex * ex * ex
 
 
 def resolve_sep_params(sep_weight: float | None = None, sep_target: float | None = None) -> tuple[float, float]:
@@ -816,9 +826,11 @@ def make_spine_baseline(x0: float, y0: float, x1: float, y1: float, u: float,
 
 
 def make_spine_param(x0: float, y0: float, x1: float, y1: float, y_clear: float,
-                     u: float, a1: float, a2: float, b1: float, b2: float, slope_f: float,
+                     u: float, a1: float, a2: float, t1_f: float, t2_f: float, slope_f: float,
                      one_cubic: bool = False):
-    """Parameterized smooth C1 vertical-in / vertical-out spline (1-cubic or 2-cubic)."""
+    """Parameterized smooth C1 vertical-in / vertical-out spline (1-cubic or 2-cubic).
+    For 2-cubic sweeps, horizontal elbow turns scale with vertical leg heights (d1, d2) rather than
+    half_x, preventing endpoint curvature spikes on wide spans, and inflection xm shifts gently with u."""
     dx = x1 - x0
     adx = abs(dx)
     dy = y1 - y0
@@ -838,19 +850,28 @@ def make_spine_param(x0: float, y0: float, x1: float, y1: float, y_clear: float,
         return [((x0, y0), (x0, y0 + h1), (x1, y1 - h2), (x1, y1))]
 
     d = 1.0 if dx >= 0 else -1.0
-    pad = min(10.0, dy * 0.22)
+    pad = min(22.0, dy * 0.26)
     ym_lo = max(y_clear + 4.0, y0 + pad)
     ym_hi = y1 - pad
     ym = max(ym_lo, min(ym_hi, y0 + u * dy)) if ym_lo <= ym_hi else 0.5 * (y0 + y1)
     top_d = max(4.0, ym - y0)
     bot_d = max(4.0, y1 - ym)
-    xm = 0.5 * (x0 + x1)
-    half_x = 0.5 * adx
+    u_eff = (ym - y0) / dy
+    x_frac = max(0.32, min(0.68, 0.5 + 0.40 * (u_eff - 0.5)))
+    xm = x0 + dx * x_frac
+    span1 = abs(xm - x0)
+    span2 = abs(x1 - xm)
 
     y1c = max(y_clear, y0 + a1 * top_d)
     y2c = y1 - a2 * bot_d
-    tx1 = max(2.0, b1 * half_x)
-    tx2 = max(2.0, b2 * half_x)
+    d1 = max(2.0, y1c - y0)
+    d2 = max(2.0, y1 - y2c)
+
+    # Size elbow horizontal turns proportionally to vertical legs so wide spans never kink at box ports
+    turn1 = min(span1 * 0.62, max(6.0, d1 * t1_f))
+    turn2 = min(span2 * 0.62, max(6.0, d2 * t2_f))
+    tx1 = max(2.0, span1 - turn1)
+    tx2 = max(2.0, span2 - turn2)
     sl = slope_f * (dy / max(adx, 1.0))
     # Ensure p2.y <= ym and p2.y >= y0 + 0.35*top_d (avoid sharp upward hook!)
     ty1_max = min(top_d * 0.72, max(1.0, ym - y0 - 2.0))
@@ -866,21 +887,22 @@ def make_spine_param(x0: float, y0: float, x1: float, y1: float, y_clear: float,
 
 
 def make_trib_cubic(x0: float, y0: float, jx: float, jy: float, ux: float, uy: float,
-                    y_clear: float, d1_f: float = 0.55, d2_f: float = 0.45):
-    """Smooth cubic leaving (x0,y0) vertically and arriving strictly tangent to (ux,uy) at (jx,jy)."""
+                    y_clear: float, d1_f: float = 0.76, d2_f: float = 0.54):
+    """Smooth cubic leaving (x0,y0) vertically and arriving strictly tangent to (ux,uy) at (jx,jy).
+    Uses generous handle bounds so asymmetric (dx, dy) T-joints stay sweeping with low peak curvature."""
     dx = jx - x0
     dy = jy - y0
     dist = math.hypot(dx, dy)
     if dist < 0.5 or dy <= 0.5:
         return ((x0, y0), (x0, y0), (jx, jy), (jx, jy))
-    d1 = max(y_clear - y0, min(dy * 0.82, max(dy * d1_f, dist * 0.25)))
-    d1 = min(d1, dy * 0.88)
-    d2 = min(dist * d2_f, dy * 0.82 / max(0.22, uy))
+    d1 = max(y_clear - y0, min(dy * 0.94, max(dy * d1_f, dist * 0.22)))
+    d1 = min(d1, dy * 0.94)
+    d2 = min(dist * d2_f, (dy * 0.92) / max(0.18, uy))
     if abs(ux) > 1e-4:
-        d2 = min(d2, (abs(dx) * 0.88) / abs(ux))
+        d2 = min(d2, (abs(dx) * 0.94) / abs(ux))
     if uy > 1e-4:
-        d2 = min(d2, (dy * 0.85) / uy)
-    d2 = max(1.5, d2)
+        d2 = min(d2, (dy * 0.92) / uy)
+    d2 = max(2.0, d2)
     return ((x0, y0), (x0, y0 + d1), (jx - d2 * ux, jy - d2 * uy), (jx, jy))
 
 
@@ -1725,7 +1747,7 @@ class HierarchyOptimizer:
                 nl = gap_tracks[t]
                 is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
                 base_gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
-                extra_gh = max(0.0, min(72.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
+                extra_gh = max(0.0, min(48.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
                 gh = base_gh + (32.0 if is_inter else 0.0) + extra_gh
                 gap_h.append(gh)
                 y += gh
@@ -1743,6 +1765,7 @@ class HierarchyOptimizer:
         # Construct spline geometry per provider trunk + per-edge highlight paths + exact metrics
         total_len = 0.0
         total_bend = 0.0
+        total_kpeak = 0.0
         max_curv = 0.0
         collisions = 0
         trunks_out = []
@@ -1879,9 +1902,9 @@ class HierarchyOptimizer:
                     nl_loc = seg_info.get("local_nl", 1) if (seg_info and seg_info["lv"] is not None) else 1
                     lv_loc = seg_info.get("local_lv", 0) if (seg_info and seg_info["lv"] is not None) else 0
                     if self.sep_weight > 0.0:
-                        spread_u = min(0.62, 0.14 * (nl_loc - 1))
+                        spread_u = min(0.46, 0.11 * (nl_loc - 1))
                     else:
-                        spread_u = min(0.38, 0.11 * (nl_loc - 1))
+                        spread_u = min(0.36, 0.10 * (nl_loc - 1))
                     u_flex = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * spread_u
 
                 # Pure vertical drop
@@ -1917,7 +1940,7 @@ class HierarchyOptimizer:
                     return f" C{f1(x_from)},{f1(ym_n)} {f1(x_down)},{f1(ym_n)} {f1(x_down)},{f1(y_bot)}"
 
                 def build_side(side: list[dict], d: int):
-                    nonlocal total_len, total_bend, max_curv, collisions
+                    nonlocal total_len, total_bend, total_kpeak, max_curv, collisions
                     if not side:
                         return
                     side_cnt = sum(u["w"] for u in side)
@@ -1932,18 +1955,19 @@ class HierarchyOptimizer:
                         spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top, u_p, a1, a2, b1, b2, sf, one_c)
                     else:
                         adx = abs(x_target - outer["x"])
+                        u_def = max(0.32, u_flex) if len(side) > 1 else u_flex
                         if adx < 55.0:
                             spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_flex, 0.56, 0.52 if multi_side else 0.56, 0.5, 0.5, 0.35, one_cubic=True)
+                                                     u_def, 0.58, 0.54 if multi_side else 0.58, 1.5, 1.5, 0.35, one_cubic=True)
                         else:
                             spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_flex, 0.84, 0.72 if multi_side else 0.84,
-                                                     0.68 if adx > 160 else 0.55, 0.68 if adx > 160 else 0.55,
-                                                     0.32, one_cubic=False)
+                                                     u_def, 0.88, 0.84 if multi_side else 0.88,
+                                                     1.55, 1.55, 0.28, one_cubic=False)
 
                     s_len, s_bend, s_maxk, _ = cubic_curve_metrics(spine, samples=samples)
                     total_len += s_len
                     total_bend += s_bend
+                    total_kpeak += curve_peak_pen(s_maxk)
                     if s_maxk > max_curv:
                         max_curv = s_maxk
                     collisions += check_cubics_collision(spine, t)
@@ -1968,11 +1992,15 @@ class HierarchyOptimizer:
                             s_join, d1_f, d2_f = trib_params[tk]
                         else:
                             s_join = 1.0
-                            if rem > 22.0:
-                                x_aim = u_st["x"] + d * min(rem * 0.48, max(20.0, rem * 0.30))
-                                min_drop = min(18.0, (y_merge - u_st["yTop"]) * 0.42)
+                            if rem > (22.0 if baseline_mode else 28.0):
+                                if baseline_mode:
+                                    x_aim = u_st["x"] + d * min(rem * 0.48, max(20.0, rem * 0.30))
+                                    min_drop = min(18.0, (y_merge - u_st["yTop"]) * 0.42)
+                                else:
+                                    x_aim = u_st["x"] + d * min(rem * 0.62, max(34.0, rem * 0.42))
+                                    min_drop = min(28.0, (y_merge - u_st["yTop"]) * 0.48)
                                 s_join = find_spine_join(spine, x_aim, u_st["yTop"] + min_drop, d)
-                            d1_f, d2_f = 0.55, 0.45
+                            d1_f, d2_f = (0.55, 0.45) if baseline_mode else (0.78, 0.54)
 
                         jx, jy, jdx, jdy, *_ = eval_spline(spine, s_join)
                         j_len = math.hypot(jdx, jdy) or 1.0
@@ -1984,7 +2012,10 @@ class HierarchyOptimizer:
                             else:
                                 adx_u = abs(x_target - u_st["x"])
                                 trib_c = make_spine_param(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
-                                                          min(0.68, u_flex + 0.06), 0.58, 0.52, 0.55, 0.55, 0.35,
+                                                          min(0.66, max(0.36, u_flex + 0.06)),
+                                                          0.64 if adx_u < 65.0 else 0.86,
+                                                          0.60 if adx_u < 65.0 else 0.84,
+                                                          1.50, 1.50, 0.30,
                                                           one_cubic=(adx_u < 65.0))
                         else:
                             trib_c = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top, d1_f, d2_f)]
@@ -1992,6 +2023,7 @@ class HierarchyOptimizer:
                         t_len, t_bend, t_maxk, _ = cubic_curve_metrics(trib_c, samples=samples)
                         total_len += t_len
                         total_bend += t_bend
+                        total_kpeak += curve_peak_pen(t_maxk)
                         if t_maxk > max_curv:
                             max_curv = t_maxk
                         collisions += check_cubics_collision(trib_c, t)
@@ -2125,13 +2157,21 @@ class HierarchyOptimizer:
                 })
 
         sharpness = total_bend + KMAX_WEIGHT * max_curv
-        objective = total_len + W_SHARP * sharpness + W_CROSS * total_crossings + self.sep_weight * sep_pen + 1e6 * collisions
+        objective = (
+            total_len
+            + W_SHARP * sharpness
+            + total_kpeak
+            + W_CROSS * total_crossings
+            + self.sep_weight * sep_pen
+            + 1e6 * collisions
+        )
 
         metrics_dict = {
             "length": round(total_len, 1),
             "bending_energy": round(total_bend, 4),
             "max_curvature": round(max_curv, 4),
             "sharpness": round(sharpness, 4),
+            "kpeak_pen": round(total_kpeak, 1),
             "crossings": int(total_crossings),
             "collisions": int(collisions),
             "sep_pen": round(sep_pen, 2),
@@ -2815,22 +2855,21 @@ class HierarchyOptimizer:
                     else:
                         gutter_pref.pop((pk, t), None)
 
-        # Adapt inter-tier / intra-tier gap heights directly under J when trace separation is active
-        if self.sep_weight > 0.0:
-            n_gaps = len(best_state["gapH"])
-            for t_g in range(n_gaps):
-                best_ex = gap_h_extra.get(t_g, 0.0)
-                for cand_ex in (12.0, 24.0, 38.0, 54.0, 72.0):
-                    gap_h_extra[t_g] = cand_ex
-                    st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
-                                            inport_x=inport_x, outport_shift=outport_shift,
-                                            gap_h_extra=gap_h_extra)
-                    if accept(st_c):
-                        best_ex = cand_ex
-                if best_ex > 0.0:
-                    gap_h_extra[t_g] = best_ex
-                else:
-                    gap_h_extra.pop(t_g, None)
+        # Adapt inter-tier / intra-tier gap heights directly under J for smoothness and trace separation
+        n_gaps = len(best_state["gapH"])
+        for t_g in range(n_gaps):
+            best_ex = gap_h_extra.get(t_g, 0.0)
+            for cand_ex in (10.0, 22.0, 34.0, 46.0):
+                gap_h_extra[t_g] = cand_ex
+                st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
+                                        inport_x=inport_x, outport_shift=outport_shift,
+                                        gap_h_extra=gap_h_extra)
+                if accept(st_c):
+                    best_ex = cand_ex
+            if best_ex > 0.0:
+                gap_h_extra[t_g] = best_ex
+            else:
+                gap_h_extra.pop(t_g, None)
         history.append({"iter": 6, "stage": "gutter & gap routing", **best_state["metrics"]})
 
         # ---- Iteration 7: Direct Neighbor-Aware Cubic-Bézier Spine & Tributary Merge-Junction Optimization ----
@@ -2845,8 +2884,8 @@ class HierarchyOptimizer:
             spine_params = cand_sp
             trib_params = cand_tr
         else:
-            # Apply per-gap so one colliding/crowded gap never blocks the other gaps from improving
-            for t_g in range(len(cur_rows)):
+            # Apply per-gap, then per-provider fallback so one crowded pair never blocks smooth improvements
+            for t_g in range(n_gaps):
                 sp_g = dict(spine_params)
                 tr_g = dict(trib_params)
                 for k_s, v_s in cand_sp.items():
@@ -2862,6 +2901,25 @@ class HierarchyOptimizer:
                 if accept(st_g):
                     spine_params = sp_g
                     trib_params = tr_g
+                else:
+                    pks_g = sorted({k_s[0] for k_s in cand_sp if k_s[1] == t_g}
+                                   | {k_t[0] for k_t in cand_tr if k_t[1] == t_g})
+                    for pk_g in pks_g:
+                        sp_p = dict(spine_params)
+                        tr_p = dict(trib_params)
+                        for k_s, v_s in cand_sp.items():
+                            if k_s[0] == pk_g and k_s[1] == t_g:
+                                sp_p[k_s] = v_s
+                        for k_t, v_t in cand_tr.items():
+                            if k_t[0] == pk_g and k_t[1] == t_g:
+                                tr_p[k_t] = v_t
+                        st_p = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
+                                                inport_x=inport_x, outport_shift=outport_shift,
+                                                spine_params=sp_p, trib_params=tr_p,
+                                                gap_h_extra=gap_h_extra)
+                        if accept(st_p):
+                            spine_params = sp_p
+                            trib_params = tr_p
         history.append({"iter": 7, "stage": "spline & junction refinement", **best_state["metrics"]})
 
         # ---- Iteration 8: Final coupled box + gap + spline co-adaptation ----
@@ -3131,7 +3189,7 @@ class HierarchyOptimizer:
                 seg_info = next((q for q in state["gapSegs"][t] if q["key"] == f"p:{pk}"), None)
                 nl_loc = seg_info.get("local_nl", 1) if (seg_info and seg_info["lv"] is not None) else 1
                 lv_loc = seg_info.get("local_lv", 0) if (seg_info and seg_info["lv"] is not None) else 0
-                spread_u = min(0.62, 0.14 * (nl_loc - 1)) if sep_w > 0.0 else min(0.38, 0.11 * (nl_loc - 1))
+                spread_u = min(0.46, 0.11 * (nl_loc - 1)) if sep_w > 0.0 else min(0.36, 0.10 * (nl_loc - 1))
                 u_base = 0.5 if nl_loc <= 1 else 0.5 + (lv_loc / (nl_loc - 1) - 0.5) * spread_u
 
                 left = sorted((u for u in streams if u["x"] < x_down - 0.5), key=lambda u: u["x"])
@@ -3158,17 +3216,17 @@ class HierarchyOptimizer:
                     # Seed initial geometry in gap_geom[t] before Gauss-Seidel passes
                     if sep_w > 0.0:
                         sp_key = (pk, t, d)
+                        u_def = max(0.32, u_base) if len(side) > 1 else u_base
                         if sp_key in spine_params:
                             u_p, a1, a2, b1, b2, sf, one_c = spine_params[sp_key]
                             sp0 = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top, u_p, a1, a2, b1, b2, sf, one_c)
                         elif adx < 55.0:
                             sp0 = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                   u_base, 0.56, 0.52 if multi_side else 0.56, 0.5, 0.5, 0.35, one_cubic=True)
+                                                   u_def, 0.58, 0.54 if multi_side else 0.58, 1.5, 1.5, 0.35, one_cubic=True)
                         else:
                             sp0 = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                   u_base, 0.84, 0.72 if multi_side else 0.84,
-                                                   0.68 if adx > 160 else 0.55, 0.68 if adx > 160 else 0.55,
-                                                   0.32, one_cubic=False)
+                                                   u_def, 0.88, 0.84 if multi_side else 0.88,
+                                                   1.55, 1.55, 0.28, one_cubic=False)
                         ln0, *_ = cubic_curve_metrics(sp0, samples=6)
                         gap_geom[t][(pk, "sp", d)] = sample_cubics_sep(sp0, 0.5 * w0_s, 0.5 * w_side_end, ln0, 5)
 
@@ -3181,15 +3239,19 @@ class HierarchyOptimizer:
                                 sj0, d1_0, d2_0 = trib_params[tk]
                             else:
                                 sj0 = 1.0
-                                if rem > 22.0:
-                                    x_aim = u_st["x"] + d * min(rem * 0.48, max(20.0, rem * 0.30))
-                                    min_drop = min(18.0, (y_merge - u_st["yTop"]) * 0.42)
+                                if rem > 28.0:
+                                    x_aim = u_st["x"] + d * min(rem * 0.62, max(34.0, rem * 0.42))
+                                    min_drop = min(28.0, (y_merge - u_st["yTop"]) * 0.48)
                                     sj0 = find_spine_join(sp0, x_aim, u_st["yTop"] + min_drop, d)
-                                d1_0, d2_0 = 0.55, 0.45
+                                d1_0, d2_0 = 0.78, 0.54
                             if sj0 >= 0.98:
+                                adx_u = abs(x_target - u_st["x"])
                                 tc0 = make_spine_param(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
-                                                       min(0.68, u_base + 0.06), 0.58, 0.52, 0.55, 0.55, 0.35,
-                                                       one_cubic=(abs(x_target - u_st["x"]) < 65.0))
+                                                       min(0.66, max(0.36, u_base + 0.06)),
+                                                       0.64 if adx_u < 65.0 else 0.86,
+                                                       0.60 if adx_u < 65.0 else 0.84,
+                                                       1.50, 1.50, 0.30,
+                                                       one_cubic=(adx_u < 65.0))
                             else:
                                 jx, jy, jdx, jdy, *_ = eval_spline(sp0, sj0)
                                 jln = math.hypot(jdx, jdy) or 1.0
@@ -3236,14 +3298,11 @@ class HierarchyOptimizer:
                     hw0_sp, hw1_sp = 0.5 * w0_s, 0.5 * w_side_end
 
                     def eval_cand(c, mdy_min: float, hw0_: float, hw1_: float, n_p: int, nb_list=others):
-                        ln, bn, mk, mdy = cubic_curve_metrics(c, samples=7)
+                        ln, bn, mk, mdy = cubic_curve_metrics(c, samples=6)
                         if mdy <= mdy_min or collides(c, t):
                             return None, None
-                        sc = ln + W_SHARP * (bn + KMAX_WEIGHT * mk)
-                        # Soft kink barrier so aggressive separation weights never create sharp bends
-                        if sep_w > 0.0 and mk > 0.14:
-                            ex_k = mk - 0.14
-                            sc += 18000.0 * ex_k * (1.0 + 10.0 * ex_k)
+                        # Matches global build_state smoothness priority (W_SHARP * bn + curve_peak_pen(mk))
+                        sc = ln + W_SHARP * (bn + 3.0 * mk) + curve_peak_pen(mk)
                         seg_c = None
                         if nb_list:
                             seg_c = sample_cubics_sep(c, hw0_, hw1_, ln, n_p)
@@ -3253,85 +3312,133 @@ class HierarchyOptimizer:
                             sc += sep_w * lsep
                         return sc, seg_c
 
+                    def trib_coupling_pen(sp_c) -> float:
+                        """Fast smoothness lookahead for tributaries joining this spine so spine u never
+                        squashes tributaries into a tight top ceiling."""
+                        if len(side) <= 1:
+                            return 0.0
+                        pen_tr = 0.0
+                        for idx_u in range(1, len(side)):
+                            u_st = side[idx_u]
+                            rem_u = (x_target - u_st["x"]) * d
+                            if rem_u <= 28.0:
+                                continue
+                            x_aim = u_st["x"] + d * min(rem_u * 0.62, max(34.0, rem_u * 0.42))
+                            min_drop = min(28.0, (y_merge - u_st["yTop"]) * 0.48)
+                            sj_q = find_spine_join(sp_c, x_aim, u_st["yTop"] + min_drop, d)
+                            if sj_q >= 0.98:
+                                continue
+                            jx, jy, jdx, jdy, *_ = eval_spline(sp_c, sj_q)
+                            jln = math.hypot(jdx, jdy) or 1.0
+                            tc_q = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, jdx / jln, jdy / jln, gap_top, 0.80, 0.56)]
+                            _, tbn, tmk, tmdy = cubic_curve_metrics(tc_q, samples=4)
+                            if tmdy <= 0.4:
+                                pen_tr += 4000.0
+                            else:
+                                pen_tr += 0.6 * (W_SHARP * tbn + curve_peak_pen(tmk))
+                        return pen_tr
+
                     best_sp = None
                     best_sc = 1e18
                     best_cubics = None
                     best_seg = None
+                    has_tribs = len(side) > 1
+                    u_lo_sp = 0.30 if has_tribs else 0.24
+                    u_hi_sp = 0.76
 
                     # Candidate 1-cubic curves (smooth & short for short-to-medium runs)
                     if adx < (180.0 if nl_loc <= 1 else 130.0):
-                        for a1 in (0.46, 0.58, 0.72):
-                            for a2 in (0.46, 0.58, 0.72):
+                        for a1 in (0.48, 0.60, 0.74):
+                            for a2 in (0.48, 0.60, 0.74):
                                 c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_base, a1, a2, 0.5, 0.5, 0.35, one_cubic=True)
+                                                     u_base, a1, a2, 1.5, 1.5, 0.35, one_cubic=True)
                                 sc, seg_c = eval_cand(c, 0.8, hw0_sp, hw1_sp, 5)
-                                if sc is not None and sc < best_sc:
-                                    best_sc = sc
-                                    best_sp = (u_base, a1, a2, 0.5, 0.5, 0.35, True)
-                                    best_cubics = c
-                                    best_seg = seg_c
+                                if sc is not None:
+                                    if has_tribs:
+                                        sc += trib_coupling_pen(c)
+                                    if sc < best_sc:
+                                        best_sc = sc
+                                        best_sp = (u_base, a1, a2, 1.5, 1.5, 0.35, True)
+                                        best_cubics = c
+                                        best_seg = seg_c
 
                     # Candidate 2-cubic curves
                     if adx >= 28.0:
                         if sep_w > 0.0:
-                            # Stage 1: fast broad vertical inflection u search to actively separate parallel tracks
-                            u_set = {round(max(0.16, min(0.84, u_base + du)), 3)
-                                     for du in (-0.30, -0.18, -0.09, 0.0, 0.09, 0.18, 0.30)}
+                            # Stage 1: fast tributary-aware vertical inflection u search within smooth bounds
+                            u_set = {round(max(u_lo_sp, min(u_hi_sp, u_base + du)), 3)
+                                     for du in (-0.24, -0.14, -0.07, 0.0, 0.07, 0.14, 0.24)}
+                            u_set.add(0.5)
                             cur_sp_p = spine_params.get((pk, t, d))
-                            if cur_sp_p is not None:
+                            if cur_sp_p is not None and u_lo_sp <= cur_sp_p[0] <= u_hi_sp:
                                 u_set.add(cur_sp_p[0])
-                            u_best_2c = u_base
+                            u_best_2c = max(u_lo_sp, min(u_hi_sp, u_base))
                             best_2c_sc = 1e18
                             for u_p in sorted(u_set):
-                                for a1 in (0.76, 0.88):
-                                    a2 = a1 * (0.85 if multi_side else 1.0)
-                                    for b1 in (0.58, 0.78):
-                                        c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                             u_p, a1, a2, b1, b1, 0.30, one_cubic=False)
-                                        sc, seg_c = eval_cand(c, 1.2, hw0_sp, hw1_sp, 5)
-                                        if sc is not None:
-                                            if sc < best_2c_sc:
-                                                best_2c_sc = sc
-                                                u_best_2c = u_p
-                                            if sc < best_sc:
-                                                best_sc = sc
-                                                best_sp = (u_p, a1, a2, b1, b1, 0.30, False)
-                                                best_cubics = c
-                                                best_seg = seg_c
-                            # Stage 2: focused fine polish around u_best_2c including asymmetric handles
-                            u_fine = sorted({round(max(0.16, min(0.84, u_best_2c + du)), 3) for du in (-0.04, 0.0, 0.04)})
+                                a_stage1 = ((0.88, 0.88), (0.74, 0.92) if u_p >= 0.5 else (0.92, 0.74))
+                                for a1, a2 in a_stage1:
+                                    c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                         u_p, a1, a2, 1.55, 1.55, 0.24, one_cubic=False)
+                                    sc, seg_c = eval_cand(c, 1.0, hw0_sp, hw1_sp, 5)
+                                    if sc is not None:
+                                        if has_tribs:
+                                            sc += trib_coupling_pen(c)
+                                        if sc < best_2c_sc:
+                                            best_2c_sc = sc
+                                            u_best_2c = u_p
+                                        if sc < best_sc:
+                                            best_sc = sc
+                                            best_sp = (u_p, a1, a2, 1.55, 1.55, 0.24, False)
+                                            best_cubics = c
+                                            best_seg = seg_c
+                            # Stage 2: focused fine polish around u_best_2c
+                            u_fine = sorted({round(max(u_lo_sp, min(u_hi_sp, u_best_2c + du)), 3) for du in (-0.04, 0.0, 0.04)})
                             a_pairs = [
-                                (0.80, 0.80 * (0.85 if multi_side else 1.0)),
-                                (0.64, 0.88),
-                                (0.88, 0.64),
+                                (0.90, 0.90),
+                                (0.74, 0.94),
+                                (0.94, 0.74),
                             ]
+                            # Cache tributary coupling penalty once per u_p in Stage 2
                             for u_p in u_fine:
+                                tr_pen_u = 0.0
+                                if has_tribs:
+                                    c_ref = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                             u_p, 0.88, 0.88, 1.55, 1.55, 0.24, one_cubic=False)
+                                    tr_pen_u = trib_coupling_pen(c_ref)
                                 for a1, a2 in a_pairs:
-                                    for b1 in (0.56, 0.78):
-                                        for sf in (0.22, 0.40):
+                                    for tf in (1.30, 1.75):
+                                        for sf in (0.18, 0.34):
                                             c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                                 u_p, a1, a2, b1, b1, sf, one_cubic=False)
-                                            sc, seg_c = eval_cand(c, 1.2, hw0_sp, hw1_sp, 5)
-                                            if sc is not None and sc < best_sc:
-                                                best_sc = sc
-                                                best_sp = (u_p, a1, a2, b1, b1, sf, False)
-                                                best_cubics = c
-                                                best_seg = seg_c
+                                                                 u_p, a1, a2, tf, tf, sf, one_cubic=False)
+                                            sc, seg_c = eval_cand(c, 1.0, hw0_sp, hw1_sp, 5)
+                                            if sc is not None:
+                                                sc += tr_pen_u
+                                                if sc < best_sc:
+                                                    best_sc = sc
+                                                    best_sp = (u_p, a1, a2, tf, tf, sf, False)
+                                                    best_cubics = c
+                                                    best_seg = seg_c
                         else:
-                            u_cands = [u_base] if nl_loc > 1 else [0.46, 0.50, 0.54]
+                            u_cands = [max(u_lo_sp, min(u_hi_sp, u_base))] if nl_loc > 1 else [0.44, 0.50, 0.56]
                             for u_p in u_cands:
-                                for a1 in (0.72, 0.84, 0.92):
-                                    a2 = a1 * (0.85 if multi_side else 1.0)
-                                    for b1 in (0.48, 0.62, 0.76, 0.86):
-                                        for sf in (0.18, 0.28, 0.42, 0.58):
+                                tr_pen_u = 0.0
+                                if has_tribs:
+                                    c_ref = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                             u_p, 0.88, 0.88, 1.55, 1.55, 0.24, one_cubic=False)
+                                    tr_pen_u = trib_coupling_pen(c_ref)
+                                for a1, a2 in ((0.88, 0.88), (0.74, 0.94), (0.94, 0.74)):
+                                    for tf in (1.30, 1.75):
+                                        for sf in (0.18, 0.34):
                                             c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                                 u_p, a1, a2, b1, b1, sf, one_cubic=False)
-                                            sc, seg_c = eval_cand(c, 1.2, hw0_sp, hw1_sp, 5)
-                                            if sc is not None and sc < best_sc:
-                                                best_sc = sc
-                                                best_sp = (u_p, a1, a2, b1, b1, sf, False)
-                                                best_cubics = c
-                                                best_seg = seg_c
+                                                                 u_p, a1, a2, tf, tf, sf, one_cubic=False)
+                                            sc, seg_c = eval_cand(c, 1.0, hw0_sp, hw1_sp, 5)
+                                            if sc is not None:
+                                                sc += tr_pen_u
+                                                if sc < best_sc:
+                                                    best_sc = sc
+                                                    best_sp = (u_p, a1, a2, tf, tf, sf, False)
+                                                    best_cubics = c
+                                                    best_seg = seg_c
 
                     if best_sp is not None:
                         spine_params[(pk, t, d)] = best_sp
@@ -3340,45 +3447,67 @@ class HierarchyOptimizer:
                     else:
                         best_cubics = make_spine_baseline(outer["x"], outer["yTop"], x_target, y_merge, u_base, gap_top, multi_side)
 
-                    # Optimize each tributary's (sJoin, d1_f, d2_f) along best_cubics (neighbor-aware!)
+                    # Optimize each tributary's (sJoin, d1_f, d2_f) in 2 fast stages (sweep sJoin -> polish handles)
                     for idx_u in range(1, len(side)):
                         u_st = side[idx_u]
                         w_u = sw_of(u_st["w"], is_f)
                         hw_u = 0.5 * w_u
                         rem = (x_target - u_st["x"]) * d
-                        if rem <= 22.0:
-                            trib_params[(pk, t, d, idx_u)] = (1.0, 0.55, 0.45)
+                        if rem <= 24.0:
+                            trib_params[(pk, t, d, idx_u)] = (1.0, 0.78, 0.54)
                             continue
-                        s_min = find_spine_join(best_cubics, u_st["x"] + d * 12.0, max(gap_top + 5.0, u_st["yTop"] + 10.0), d)
-                        s_max = min(0.96, max(s_min + 0.02, find_spine_join(best_cubics, x_target - d * 6.0, gap_top + 5.0, d)))
-                        s_grid = [s_min + (s_max - s_min) * (k_g / 5.0) for k_g in range(6)] + [1.0]
+                        s_min = find_spine_join(best_cubics, u_st["x"] + d * min(rem * 0.5, 18.0),
+                                                max(gap_top + 6.0, u_st["yTop"] + 14.0), d)
+                        s_max = min(0.97, max(s_min + 0.02, find_spine_join(best_cubics, x_target - d * 4.0, gap_top + 6.0, d)))
+                        s_grid = [s_min + (s_max - s_min) * (k_g / 6.0) for k_g in range(7)] + [1.0]
                         tr_xlo = min(u_st["x"], x_target) - sep_t - 10.0
                         tr_xhi = max(u_st["x"], x_target) + sep_t + 10.0
                         tr_others = [o for o in others if o[2] >= tr_xlo and o[0] <= tr_xhi] if others else []
                         best_tr = None
                         best_tsc = 1e18
                         best_tseg = None
+                        sj_scores = []
+                        # Stage 1: sweep all sJoin candidates with 2 canonical handle presets
                         for sj in s_grid:
                             if sj >= 0.98:
                                 adx_u = abs(x_target - u_st["x"])
                                 tc = make_spine_param(u_st["x"], u_st["yTop"], x_target, y_merge, gap_top,
-                                                      min(0.68, u_base + 0.06), 0.58, 0.52, 0.55, 0.55, 0.35,
+                                                      min(0.66, max(0.36, u_base + 0.06)),
+                                                      0.64 if adx_u < 65.0 else 0.86,
+                                                      0.60 if adx_u < 65.0 else 0.84,
+                                                      1.50, 1.50, 0.30,
                                                       one_cubic=(adx_u < 65.0))
                                 sc, seg_t = eval_cand(tc, 0.8, hw_u, hw_u, 4, tr_others)
                                 if sc is not None and sc < best_tsc:
                                     best_tsc = sc
-                                    best_tr = (1.0, 0.55, 0.45)
+                                    best_tr = (1.0, 0.78, 0.54)
                                     best_tseg = seg_t
                                 continue
                             jx, jy, jdx, jdy, *_ = eval_spline(best_cubics, sj)
-                            if (jx - u_st["x"]) * d < 8.0 or jy - u_st["yTop"] < 8.0:
+                            if (jx - u_st["x"]) * d < 12.0 or jy - u_st["yTop"] < 12.0:
                                 continue
                             jln = math.hypot(jdx, jdy) or 1.0
                             ux, uy = jdx / jln, jdy / jln
-                            for d1_f in (0.48, 0.68):
-                                for d2_f in (0.38, 0.56):
+                            sj_best = 1e18
+                            for d1_f, d2_f in ((0.76, 0.52), (0.90, 0.64)):
+                                tc = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top, d1_f, d2_f)]
+                                sc, seg_t = eval_cand(tc, 0.6, hw_u, hw_u, 4, tr_others)
+                                if sc is not None:
+                                    if sc < sj_best:
+                                        sj_best = sc
+                                    if sc < best_tsc:
+                                        best_tsc = sc
+                                        best_tr = (round(sj, 4), d1_f, d2_f)
+                                        best_tseg = seg_t
+                            if sj_best < 1e17:
+                                sj_scores.append((sj_best, sj, jx, jy, ux, uy))
+                        # Stage 2: polish (d1_f, d2_f) on top 2 sJoin locations
+                        sj_scores.sort(key=lambda item: item[0])
+                        for _, sj, jx, jy, ux, uy in sj_scores[:2]:
+                            for d1_f in (0.60, 0.78, 0.92):
+                                for d2_f in (0.42, 0.56, 0.70):
                                     tc = [make_trib_cubic(u_st["x"], u_st["yTop"], jx, jy, ux, uy, gap_top, d1_f, d2_f)]
-                                    sc, seg_t = eval_cand(tc, 0.8, hw_u, hw_u, 4, tr_others)
+                                    sc, seg_t = eval_cand(tc, 0.6, hw_u, hw_u, 4, tr_others)
                                     if sc is not None and sc < best_tsc:
                                         best_tsc = sc
                                         best_tr = (round(sj, 4), d1_f, d2_f)

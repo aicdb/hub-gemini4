@@ -1426,32 +1426,38 @@ function hierarchyHtml() {
     return { left: [p0, a, e, g], right: [g, f, d, p3] };
   };
   /** build a C1-smooth vertical-in / vertical-out organic S-spline from (x0,y0) to (x1,y1) with vertical bias u in (0,1).
-      Uses a 2-cubic glide through the inflection point for wide sweeps so the turning radius stays generous (>= 4px)
-      and the middle flows gently diagonally rather than flattening into a rigid horizontal rail. */
+      Uses a 2-cubic glide through the inflection point for wide sweeps with generous turning radii
+      proportional to vertical leg heights and gentle inflection shift matching u. */
   const makeSpine = (x0, y0, x1, y1, u, yClear = y0, converge = false) => {
     const dx = x1 - x0, adx = Math.abs(dx), dy = y1 - y0;
     if (dy <= 0.5) return [[[x0, y0], [x0, y0], [x1, y1], [x1, y1]]];
-    const pad = Math.min(13, dy * 0.28);
-    const ym = Math.max(Math.min(y1 - pad, Math.max(yClear + 4, y0 + pad)), Math.min(y1 - pad, y0 + u * dy));
+    const pad = Math.min(22, dy * 0.26);
+    const ymLo = Math.max(yClear + 4, y0 + pad), ymHi = y1 - pad;
+    const ym = ymLo <= ymHi ? Math.max(ymLo, Math.min(ymHi, y0 + u * dy)) : (y0 + y1) / 2;
     if (adx < 28) {
       const y1c = Math.max(yClear, y0 + (ym - y0) * 0.85);
-      const y2c = y1 - (y1 - ym) * (converge ? 0.55 : 0.85);
+      const y2c = y1 - (y1 - ym) * (converge ? 0.58 : 0.85);
       return [[[x0, y0], [x0, y1c], [x1, y2c], [x1, y1]]];
     }
     const dir = dx >= 0 ? 1 : -1;
-    const xm = (x0 + x1) / 2, halfX = adx / 2;
+    const uEff = (ym - y0) / dy;
+    const xFrac = Math.max(0.32, Math.min(0.68, 0.5 + 0.40 * (uEff - 0.5)));
+    const xm = x0 + dx * xFrac;
+    const span1 = Math.abs(xm - x0), span2 = Math.abs(x1 - xm);
     const topDrop = Math.max(4, ym - y0), botDrop = Math.max(4, y1 - ym);
-    const y1c = Math.max(yClear, y0 + topDrop * 0.70);
-    const y2c = y1 - botDrop * (converge ? 0.50 : 0.70);
-    const turn1 = Math.min(halfX * 0.48, Math.max(13, (y1c - y0) * 1.4));
-    const turn2 = Math.min(halfX * 0.48, Math.max(12, (y1 - y2c) * (converge ? 1.15 : 1.4)));
-    const tx1 = halfX - turn1, tx2 = halfX - turn2;
-    const slope = (dy * 0.42) / Math.max(adx, 1);
-    const ty1 = Math.min((ym - y1c) * 0.8 + 3, topDrop * 0.46, tx1 * slope);
-    const ty2 = tx1 > 1e-4 ? Math.min(botDrop * 0.46, tx2 * (ty1 / tx1)) : ty1;
-    const ty1Adj = tx2 > 1e-4 ? tx1 * (ty2 / tx2) : ty1;
+    const y1c = Math.max(yClear, y0 + topDrop * 0.86);
+    const y2c = y1 - botDrop * (converge ? 0.78 : 0.86);
+    const d1 = Math.max(2, y1c - y0), d2 = Math.max(2, y1 - y2c);
+    const turn1 = Math.min(span1 * 0.62, Math.max(6, d1 * 1.55));
+    const turn2 = Math.min(span2 * 0.62, Math.max(6, d2 * (converge ? 1.45 : 1.55)));
+    const tx1 = Math.max(2, span1 - turn1), tx2 = Math.max(2, span2 - turn2);
+    const slope = (dy * 0.28) / Math.max(adx, 1);
+    const ty1Max = Math.min(topDrop * 0.72, Math.max(1, ym - y0 - 2));
+    const ty2Max = Math.min(botDrop * 0.72, Math.max(1, y1 - ym - 2));
+    const r = Math.max(0.01, Math.min(slope, ty1Max / tx1, ty2Max / tx2));
+    const ty1 = tx1 * r, ty2 = tx2 * r;
     return [
-      [[x0, y0], [x0, y1c], [xm - dir * tx1, ym - ty1Adj], [xm, ym]],
+      [[x0, y0], [x0, y1c], [xm - dir * tx1, ym - ty1], [xm, ym]],
       [[xm, ym], [xm + dir * tx2, ym + ty2], [x1, y2c], [x1, y1]],
     ];
   };
@@ -1486,10 +1492,11 @@ function hierarchyHtml() {
     const dx = J[0] - x0, dy = J[1] - y0;
     const dist = Math.hypot(dx, dy);
     if (dist < 0.5 || dy <= 0.5) return [[x0, y0], [x0, y0], J, J];
-    const d1 = Math.max(yClear - y0, Math.min(dy * 0.62, dist * 0.44));
-    let d2 = Math.min(dist * 0.46, dy * 0.72 / Math.max(0.28, uy));
-    if (Math.abs(ux) > 1e-4) d2 = Math.min(d2, (Math.abs(dx) * 0.85) / Math.abs(ux));
-    if (uy > 1e-4) d2 = Math.min(d2, (dy * 0.85) / uy);
+    const d1 = Math.min(dy * 0.94, Math.max(yClear - y0, Math.min(dy * 0.94, Math.max(dy * 0.76, dist * 0.22))));
+    let d2 = Math.min(dist * 0.54, (dy * 0.92) / Math.max(0.18, uy));
+    if (Math.abs(ux) > 1e-4) d2 = Math.min(d2, (Math.abs(dx) * 0.94) / Math.abs(ux));
+    if (uy > 1e-4) d2 = Math.min(d2, (dy * 0.92) / uy);
+    d2 = Math.max(2, d2);
     return [[x0, y0], [x0, y0 + d1], [J[0] - d2 * ux, J[1] - d2 * uy], J];
   };
   /** convert a sequence of cubics + smoothly varying half-width h(s) (with derivative dh/ds) into a closed C1 Hermite
@@ -1653,7 +1660,8 @@ function hierarchyHtml() {
         // align this river's outer wall flush with the merged downward trunk's outer wall at yMerge
         const xTarget = multiSide ? xDown - dir * Math.max(0, (wTot - wSideEnd) / 2) : xDown;
         const outer = side[0];
-        const spine = makeSpine(outer.x, outer.yTop, xTarget, yMerge, uFlex, gapTop, multiSide);
+        const uSide = side.length > 1 ? Math.max(0.32, uFlex) : uFlex;
+        const spine = makeSpine(outer.x, outer.yTop, xTarget, yMerge, uSide, gapTop, multiSide);
         // collect tributary merges along this river spine so width widens smoothly at every confluence
         const ramps = [];
         let cum = outer.w;
@@ -1664,9 +1672,9 @@ function hierarchyHtml() {
           const rem = (xTarget - u.x) * dir;
           const cumNext = cum + u.w, wPrev = swOf(cum, isF), wNext = swOf(cumNext, isF);
           let sJoin = 1;
-          if (rem > 22) {
-            const xAim = u.x + dir * Math.min(rem * 0.48, Math.max(20, rem * 0.30));
-            const minDrop = Math.min(18, (yMerge - u.yTop) * 0.42);
+          if (rem > 28) {
+            const xAim = u.x + dir * Math.min(rem * 0.62, Math.max(34, rem * 0.42));
+            const minDrop = Math.min(28, (yMerge - u.yTop) * 0.48);
             sJoin = findSpineJoin(spine, xAim, u.yTop + minDrop, dir);
           }
           const jp = evalSpline(spine, sJoin);
