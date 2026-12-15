@@ -239,12 +239,35 @@ def fmt_date_us(s: str | None) -> str:
     return f"{m.group(2)}/{m.group(3)}/{m.group(1)}" if m else ""
 
 
-def extract_subgraph(cat: dict, tech: str = "", stage: str = "full", fb: bool = True, ver: str = ""):
+DEFAULT_THIN_GATE_VDD = {
+    "gf180mcuD": 3.3,
+    "sky130A": 1.8,
+    "ihp130": 1.2,
+    "icsprout55": 1.2,
+    "asap7": 0.7,
+}
+
+
+def pass_thin_gate(vdd, tech: str, thin_map: dict) -> bool:
+    if vdd is None or vdd == "":
+        return True
+    cap = thin_map.get(tech)
+    if cap is None:
+        return True
+    try:
+        return float(vdd) <= float(cap) + 1e-6
+    except (TypeError, ValueError):
+        return True
+
+
+def extract_subgraph(cat: dict, tech: str = "", stage: str = "full", fb: bool = True, ver: str = "",
+                     thin_gate: bool = False):
     """Build the exact visible node/edge/foundation graph for a global filter combination."""
     comps = cat.get("components") or []
     by_id = {c["id"]: c for c in comps}
     all_techs = list((cat.get("technologies") or {}).keys())
     tech_set = set(all_techs)
+    thin_map = cat.get("thin_gate_vdd") or DEFAULT_THIN_GATE_VDD
 
     def node_key(cid: str) -> str:
         g = node_group_of(by_id.get(cid))
@@ -254,11 +277,13 @@ def extract_subgraph(cat: dict, tech: str = "", stage: str = "full", fb: bool = 
     for c in comps:
         kept = []
         for r in c.get("rows") or []:
-            rt, _rv, _, mask, phys, rob = r[:6]
+            rt, rv, _, mask, phys, rob = r[:6]
             vm = r[6] if len(r) > 6 else mask
             if tech_set and rt and rt not in tech_set:
                 continue
             if tech and rt != tech:
+                continue
+            if thin_gate and not pass_thin_gate(rv, rt, thin_map):
                 continue
             if ver == "clean" and not phys:
                 continue
@@ -3712,29 +3737,33 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
     t_start = time.perf_counter()
     sw_val, st_val = resolve_sep_params(sep_weight, sep_target)
     techs = [""] + list((catalog.get("technologies") or {}).keys())
-    combos = [("", "full", True, "")]  # default view first so its label is clean
+    combos = [
+        ("", "full", True, "", True),   # default Thin-gate view first
+        ("", "full", True, "", False),  # All voltages view (#/?vdd=all)
+    ]
     if not only_default:
-        for tech in techs:
-            for stage in STAGES:
-                for fb in (True, False):
-                    for ver in ("", "clean", "robust"):
-                        c = (tech, stage, fb, ver)
-                        if c != ("", "full", True, ""):
-                            combos.append(c)
+        for thin_gate in (True, False):
+            for tech in techs:
+                for stage in STAGES:
+                    for fb in (True, False):
+                        for ver in ("", "clean", "robust"):
+                            c = (tech, stage, fb, ver, thin_gate)
+                            if c not in combos:
+                                combos.append(c)
 
-    # Deduplicate canonical subgraphs across all (tech, stage, fb, ver) combinations
+    # Deduplicate canonical subgraphs across all (tech, stage, fb, ver, thin_gate) combinations
     unique: dict[str, tuple[dict, list[tuple]]] = {}
-    for tech, stage, fb, ver in combos:
-        sub = extract_subgraph(catalog, tech=tech, stage=stage, fb=fb, ver=ver)
+    for tech, stage, fb, ver, thin_gate in combos:
+        sub = extract_subgraph(catalog, tech=tech, stage=stage, fb=fb, ver=ver, thin_gate=thin_gate)
         if sub is None:
             continue
         k = sub["key"]
         if k not in unique:
-            unique[k] = (sub, [(tech, stage, fb, ver)])
+            unique[k] = (sub, [(tech, stage, fb, ver, thin_gate)])
         else:
             # Keep max box subtitle text widths across all filter combos mapping to this subgraph
             prev_sub, clist = unique[k]
-            clist.append((tech, stage, fb, ver))
+            clist.append((tech, stage, fb, ver, thin_gate))
             for nk, nd in sub["nodes"].items():
                 w_new = max((text_width(a, WIDE_MODE["subFs"], 500, 0.01) + text_width(b, WIDE_MODE["subFs"], 500, 0.01) for a, b in nd["subPairs"]), default=0.0)
                 w_old = max((text_width(a, WIDE_MODE["subFs"], 500, 0.01) + text_width(b, WIDE_MODE["subFs"], 500, 0.01) for a, b in prev_sub["nodes"][nk]["subPairs"]), default=0.0)
@@ -3742,12 +3771,16 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
                     prev_sub["nodes"][nk]["subPairs"] = nd["subPairs"]
 
     def combo_label(c) -> str:
-        tech, stage, fb, ver = c
-        if c == ("", "full", True, ""):
-            return "default (all)"
+        tech, stage, fb, ver, thin_gate = c
+        if c == ("", "full", True, "", True):
+            return "default (thin-gate)"
+        if c == ("", "full", True, "", False):
+            return "all voltages"
         parts = []
         if tech:
             parts.append(f"tech={tech}")
+        if not thin_gate:
+            parts.append("vdd=all")
         if stage != "full" or not fb:
             parts.append(f"stage={stage}&fb={1 if fb else 0}")
         if ver:

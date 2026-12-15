@@ -134,10 +134,12 @@
     if (ctx.fb) for (let i = idx - 1; i >= 0; i--) if (stages.includes(STAGES[i])) return STAGES[i];
     return null;
   }
-  function passVdd(vdd, ctx) {
+  function passVdd(vdd, ctx, rowTech = null) {
     if (vdd === undefined || vdd === null) return true;
     const s = String(vdd);
-    if (ctx.vdd) {
+    if (ctx.vdd === 'all') {
+      // Explicit All (ranged full span): keep all voltages
+    } else if (ctx.vdd) {
       const m = String(ctx.vdd).trim().match(/^([0-9]+(?:\.[0-9]+)?)(?:-([0-9]+(?:\.[0-9]+)?))?$/);
       if (m) {
         const nv = Number(vdd);
@@ -145,13 +147,19 @@
         const lo = Math.min(a, b), hi = Math.max(a, b);
         if (Number.isNaN(nv) || nv < lo - 1e-6 || nv > hi + 1e-6) return false;
       } else if (s !== ctx.vdd) return false;
+    } else if (ctx.thinGateVdd) {
+      const t = rowTech || ctx.tech || ctx.compTech;
+      if (t && ctx.thinGateVdd[t] != null) {
+        const nv = Number(vdd);
+        if (!Number.isNaN(nv) && nv > Number(ctx.thinGateVdd[t]) + 1e-6) return false;
+      }
     }
     if (ctx.tech && ctx.techVdds?.[ctx.tech] && (ctx.vdds || []).includes(s) && !ctx.techVdds[ctx.tech].includes(s)) return false;
     return true;
   }
   function passGlobal(b, ctx) {
-    if (!passVdd(b.vdd, ctx)) return false;
     const bt = b.tech || b.pdk || b.technology;
+    if (!passVdd(b.vdd, ctx, bt)) return false;
     if (bt && ctx.tech && bt !== ctx.tech) return false;
     return true;
   }
@@ -324,9 +332,9 @@
     // every value of the 'vdd' column is one of the hub's supplies (corner supplies like 1.62 V never match)
     const isSupplyCol = (vals) => vals.every((v) => v == null || (ctx.vdds || []).includes(String(v)));
     const isTechCol = (vals) => vals.some((v) => v != null) && vals.every((v) => v == null || (ctx.techs || []).includes(String(v)));
-    if ((ctx.vdd || ctx.tech) && b.vdd_filter !== false && cols.some((c) => c.key === 'vdd') && (b.vdd_filter === true || isSupplyCol(rows.map((r) => cellV(r.vdd)))))
-      rows = rows.filter((r) => passVdd(cellV(r.vdd), ctx));
     const techCol = cols.map((c) => c.key).find((k) => ['tech', 'pdk', 'technology'].includes(k) && isTechCol(rows.map((r) => cellV(r[k]))));
+    if ((ctx.vdd !== 'all' || ctx.tech) && b.vdd_filter !== false && cols.some((c) => c.key === 'vdd') && (b.vdd_filter === true || isSupplyCol(rows.map((r) => cellV(r.vdd)))))
+      rows = rows.filter((r) => passVdd(cellV(r.vdd), ctx, techCol ? cellV(r[techCol]) : null));
     if (ctx.tech && techCol) rows = rows.filter((r) => !cellV(r[techCol]) || cellV(r[techCol]) === ctx.tech);
     let stageNote = '';
     if (b.stage_column && b.stage_group) {
@@ -455,8 +463,8 @@
     const pick = stages.length ? pickStage(stages, ctx) : null;
     return (traces || []).filter((t) => {
       const m = meta(t);
-      if (!passVdd(m.vdd, ctx)) return false;
       const mt = m.tech || m.pdk || m.technology;
+      if (!passVdd(m.vdd, ctx, mt)) return false;
       if (mt && ctx.tech && mt !== ctx.tech) return false;
       if (m.stage && m.stage !== pick) return false;   // trace-level stage alternatives
       return true;
@@ -521,9 +529,9 @@
     applyShow(b.filters_default);
     // global options
     let base = new Uint8Array(N).fill(1);
-    if ((ctx.vdd || ctx.tech) && C.vdd && b.vdd_filter !== false && (b.vdd_filter === true || C.vdd.every((v) => v == null || (ctx.vdds || []).includes(String(v)))))
-      for (let i = 0; i < N; i++) if (!passVdd(C.vdd[i], ctx)) base[i] = 0;
     const techArr = C.tech || C.pdk || C.technology;
+    if ((ctx.vdd !== 'all' || ctx.tech) && C.vdd && b.vdd_filter !== false && (b.vdd_filter === true || C.vdd.every((v) => v == null || (ctx.vdds || []).includes(String(v)))))
+      for (let i = 0; i < N; i++) if (!passVdd(C.vdd[i], ctx, techArr ? techArr[i] : null)) base[i] = 0;
     if (ctx.tech && techArr) for (let i = 0; i < N; i++) if (techArr[i] && techArr[i] !== ctx.tech) base[i] = 0;
     let stageNote = '';
     if (C.stage && b.stage_group && C[b.stage_group]) {
@@ -701,7 +709,7 @@
         const tcols = (b.table.columns || []).map((c) => (typeof c === 'string' ? Object.assign({ key: c }, D[c] ? { label: D[c].label, unit: D[c].unit, si: D[c].si, digits: D[c].digits, better: D[c].better } : {}) : c));
         const trows = idx.map((i) => { const r = {}; for (const c of tcols) r[c.key] = D[c.key]?.type === 'cat' ? label(c.key, C[c.key]?.[i]) : C[c.key]?.[i]; if (b.design_key && C[b.design_key]?.[i] != null) r._design = C[b.design_key][i]; return r; });
         tb.innerHTML = '';
-        await R.table(tb, Object.assign({ title: b.table.title || `Points shown (${trows.length.toLocaleString('en-US')})`, max_height: 480, csv_name: b.table.csv_name || 'explorer-selection' }, b.table, { columns: tcols, rows: trows, src: undefined }), Object.assign({}, ctx, { vdd: '' }));
+        await R.table(tb, Object.assign({ title: b.table.title || `Points shown (${trows.length.toLocaleString('en-US')})`, max_height: 480, csv_name: b.table.csv_name || 'explorer-selection' }, b.table, { columns: tcols, rows: trows, src: undefined }), Object.assign({}, ctx, { vdd: 'all' }));
       }
     };
     el.querySelector('.ex-controls').onchange = (e) => {

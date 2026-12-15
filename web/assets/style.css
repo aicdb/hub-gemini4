@@ -43,7 +43,7 @@
 }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
   font: 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -84,7 +84,10 @@ nav.tabs a {
 }
 nav.tabs a:hover { background: var(--soft); color: var(--ink); text-decoration: none; }
 nav.tabs a.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-nav.tabs a .n { font-size: 11px; opacity: 0.75; margin-left: 4px; font-variant-numeric: tabular-nums; }
+nav.tabs a .n {
+  display: inline-block; text-align: right; font-size: 11px; opacity: 0.75; margin-left: 4px;
+  font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1;
+}
 .iconbtn { border: 1px solid var(--line); background: var(--paper); border-radius: 7px; padding: 4px 9px; cursor: pointer; }
 
 .globals { border-top: 1px solid var(--line); background: var(--soft); }
@@ -105,12 +108,12 @@ nav.tabs a .n { font-size: 11px; opacity: 0.75; margin-left: 4px; font-variant-n
 .check input { margin: 0; accent-color: var(--accent); }
 .opt-vdd { gap: 7px; }
 .vdd-val {
-  display: inline-block; width: 100px; font-size: 12px; color: var(--muted);
+  display: inline-block; flex: 0 0 auto; width: 108px; font-size: 12px; color: var(--muted);
   white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right;
 }
 .vdd-val b { color: var(--ink); font-weight: 600; }
 .vdd-val.active b { color: var(--accent); }
-.vdd-slider { position: relative; width: 176px; height: 29px; flex: 0 0 auto; cursor: pointer; user-select: none; }
+.vdd-slider { position: relative; width: 180px; height: 29px; flex: 0 0 auto; cursor: pointer; user-select: none; }
 .vdd-rail {
   position: absolute; top: 5px; left: 6px; right: 6px; height: 4px; border-radius: 999px;
   background: color-mix(in srgb, var(--muted) 26%, var(--paper));
@@ -168,7 +171,7 @@ nav.tabs a .n { font-size: 11px; opacity: 0.75; margin-left: 4px; font-variant-n
 .vdd-labels span.out { opacity: 0.42; }
 .vdd-labels span.in { color: var(--ink); font-weight: 500; }
 .vdd-labels span.on { color: var(--accent); font-weight: 700; opacity: 1; }
-@media (max-width: 1319px) {
+@media (max-width: 1339px) {
   .globals .bar { flex-wrap: wrap; gap: 8px 14px; }
   .opt-q { margin-left: 0; max-width: 240px; }
 }
@@ -369,8 +372,8 @@ footer .buildinfo { font-size: 11.5px; }
   .globals select { max-width: 100%; }
   .opt { flex-wrap: wrap; }
   .seg { flex-wrap: wrap; }
-  .vdd-slider { width: 176px; }
-  .vdd-val { text-align: left; width: auto; min-width: 92px; }
+  .vdd-slider { width: 180px; }
+  .vdd-val { text-align: left; width: 104px; min-width: 104px; }
   .viewer { height: 340px; }
   .frow { flex-direction: column; gap: 4px; }
 }

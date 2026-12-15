@@ -1149,6 +1149,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
     _bust_web_assets(out)
     (out / ".nojekyll").write_text("")
     catalog = {"schema": SCHEMA, "site": cfg.get("site", {}), "technologies": cfg.get("technologies", {}),
+               "thin_gate_vdd": cfg.get("thin_gate_vdd", {}),
                "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "components": []}
     build_info = {"generated": catalog["generated"], "hub_commit": git_head(HUB_ROOT),
                   "fingerprint": os.environ.get("HUB_FINGERPRINT"), "sources": {}}

@@ -6,6 +6,7 @@ const STAGE_LABEL = { pre: 'Pre-PEX', partial: 'Partial post-PEX', full: 'Full p
 const STAGE_SHORT = { pre: 'pre', partial: 'part', full: 'full' };
 const GLOBAL_KEYS = ['tech', 'stage', 'fb', 'vdd', 'ver', 'q'];
 const DEFAULTS = { tech: '', stage: 'full', fb: '1', vdd: '', ver: '', q: '', view: 'matrix', fam: '', sort: '', fig: '', page: '', mm: '', tm: '' };
+const DEFAULT_THIN_GATE_VDD = { gf180mcuD: 3.3, sky130A: 1.8, ihp130: 1.2, icsprout55: 1.2, asap7: 0.7 };
 const PAGE = 60;
 
 let CAT = null;                 // data/catalog.json
@@ -234,6 +235,8 @@ function ctxFor(c) {
   for (const x of CAT.components) for (const r of x.rows) if (r[0] && r[1] != null) (techVdds[r[0]] ||= new Set()).add(String(r[1]));
   return {
     stage: S.stage, fb: S.fb === '1', vdd: S.vdd, tech: S.tech,
+    thinGateVdd: thinGateMap(),
+    compTech: c.technology || '',
     techs: Object.keys(CAT.technologies || {}),
     techVdds: Object.fromEntries(Object.entries(techVdds).map(([k, s]) => [k, [...s]])),
     vdds: [...new Set(CAT.components.flatMap((x) => x.rows.map((r) => r[1])).filter((v) => v != null).map(String))],
@@ -319,18 +322,27 @@ const stTag = (st) => (st && st !== S.stage ? ` <span class="vfb" title="from ${
 const fmtM = (d, m, r) => { const x = mval(d, m.key, r); return x ? `${fmt(x.v, m)}${x.st !== (r?.st || S.stage) ? stTag(x.st) : ''}` : '—'; };
 
 /* global filters shared by every tab */
-function parseVddRange(spec, vdds = null) {
-  if (!spec) return null;
+function thinGateMap() {
+  return CAT?.thin_gate_vdd && Object.keys(CAT.thin_gate_vdd).length ? CAT.thin_gate_vdd : DEFAULT_THIN_GATE_VDD;
+}
+function passThinGate(v, tech) {
+  if (v === null || v === undefined || v === '') return true;
+  const cap = thinGateMap()[tech];
+  if (cap === undefined || cap === null) return true;
+  const nv = Number(v);
+  return !Number.isNaN(nv) && nv <= Number(cap) + 1e-6;
+}
+function parseVddRange(spec) {
+  if (!spec || spec === 'all') return null;
   const m = String(spec).trim().match(/^([0-9]+(?:\.[0-9]+)?)(?:-([0-9]+(?:\.[0-9]+)?))?$/);
   if (!m) return null;
   const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
   if (Number.isNaN(a) || Number.isNaN(b)) return null;
-  const lo = Math.min(a, b), hi = Math.max(a, b);
-  if (vdds && vdds.length && lo <= vdds[0] + 1e-6 && hi >= vdds[vdds.length - 1] - 1e-6) return null;
-  return { lo, hi };
+  return { lo: Math.min(a, b), hi: Math.max(a, b) };
 }
-function passVddVal(v, spec) {
-  if (!spec) return true;
+function passVddVal(v, spec, tech = '') {
+  if (spec === 'all') return true;
+  if (!spec) return passThinGate(v, tech);
   const rng = parseVddRange(spec);
   if (!rng) return true;
   if (v === null || v === undefined || v === '') return false;
@@ -340,7 +352,7 @@ function passVddVal(v, spec) {
 function vddRangeIndices(spec, vdds) {
   if (!vdds.length) return [0, 0];
   const maxIdx = vdds.length - 1;
-  const rng = parseVddRange(spec, vdds);
+  const rng = parseVddRange(spec);
   if (!rng) return [0, maxIdx];
   const nearest = (val) => {
     let best = 0, bestD = Infinity;
@@ -355,18 +367,19 @@ function vddRangeIndices(spec, vdds) {
   return [lo, hi];
 }
 function formatVddSpec(loIdx, hiIdx, vdds) {
-  if (!vdds.length || (loIdx <= 0 && hiIdx >= vdds.length - 1)) return '';
+  if (!vdds.length || (loIdx <= 0 && hiIdx >= vdds.length - 1)) return 'all';
   return loIdx === hiIdx ? String(vdds[loIdx]) : `${vdds[loIdx]}-${vdds[hiIdx]}`;
 }
-function isVddRangeFilter(spec, vdds) {
-  const rng = parseVddRange(spec, vdds);
+function isVddRangeFilter(spec) {
+  if (spec === 'all') return true;
+  const rng = parseVddRange(spec);
   return !!(rng && rng.hi - rng.lo > 1e-6);
 }
 function passGlobalRow(row) {
   const [tech, vdd, , mask, phys, robust, verMask = mask] = row;
   if (CAT.technologies && tech && !(tech in CAT.technologies)) return false;
   if (S.tech && tech !== S.tech) return false;
-  if (S.vdd && !passVddVal(vdd, S.vdd)) return false;
+  if (!passVddVal(vdd, S.vdd, tech)) return false;
   if (S.ver === 'clean' && !phys) return false;
   if (S.ver === 'robust') { const r = resolveMask(mask, robust, verMask); if (!r || !r.robust) return false; }
   return true;
@@ -381,7 +394,7 @@ function designText(c, d) {
 function passGlobal(c, d) {
   if (CAT.technologies && d.technology && !(d.technology in CAT.technologies)) return false;
   if (S.tech && d.technology !== S.tech) return false;
-  if (S.vdd && !passVddVal(d.vdd, S.vdd)) return false;
+  if (!passVddVal(d.vdd, S.vdd, d.technology || c.technology)) return false;
   if (S.ver === 'clean' && !physOk(d)) return false;
   if (S.ver === 'robust' && !vinfo(d).robust) return false;
   if (S.q) {
@@ -417,7 +430,7 @@ function renderGlobals() {
   fb.checked = S.fb === '1';
   fb.onchange = () => go({ fb: fb.checked ? '1' : '0' });
 
-  // VDD selector: unchecked = single-point (0=All, 1..N=vdds), checked = dual-thumb range (0..N-1=vdds)
+  // VDD selector: unchecked = single-point (0=Thin-gate, 1..N=vdds), checked = dual-thumb range (0..N-1=vdds, full span=All)
   const used = new Map();
   for (const c of CAT.components) for (const v of new Set(c.rows.map((r) => r[1]))) if (v !== null) used.set(v, (used.get(v) || 0) + 1);
   const vdds = [...used.keys()].sort((a, b) => a - b);
@@ -426,7 +439,7 @@ function renderGlobals() {
   const maxIdx = Math.max(0, vdds.length - 1);
   const maxPt = vdds.length;
 
-  const isRangeSpec = isVddRangeFilter(S.vdd, vdds);
+  const isRangeSpec = isVddRangeFilter(S.vdd);
   if (vddRangeMode === null) {
     vddRangeMode = isRangeSpec;
   } else if (S.vdd !== vddLastSpec) {
@@ -454,7 +467,7 @@ function renderGlobals() {
   hiEl.hidden = !vddRangeMode;
 
   let [loIdx, hiIdx] = vddRangeIndices(S.vdd, vdds);
-  const parsedRng = parseVddRange(S.vdd, vdds);
+  const parsedRng = parseVddRange(S.vdd);
   let ptIdx = parsedRng && vdds.length ? loIdx + 1 : 0;
 
   if (ptEl.max !== String(maxPt)) { ptEl.min = '0'; ptEl.max = String(maxPt); ptEl.step = '1'; }
@@ -480,6 +493,7 @@ function renderGlobals() {
   } else {
     const picked = [0, nMax];
     const minGap = 0.17;
+    const minGapFirst = vddRangeMode ? 0.17 : 0.34; // extra clearance for "Thin-gate" label at stop 0
     const cands = [];
     for (let s = 1; s < nMax; s++) {
       const v = vdds[vddRangeMode ? s : s - 1];
@@ -488,7 +502,7 @@ function renderGlobals() {
     cands.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
     for (const [s] of cands) {
       const f = s / nMax;
-      if (picked.every((p) => Math.abs(f - p / nMax) >= minGap)) picked.push(s);
+      if (picked.every((p) => Math.abs(f - p / nMax) >= (p === 0 ? minGapFirst : minGap))) picked.push(s);
     }
     picked.sort((a, b) => a - b);
     labelIdxs.push(...picked);
@@ -508,20 +522,20 @@ function renderGlobals() {
     labelsEl.innerHTML = labelIdxs.map((s) => {
       const pct = nMax > 0 ? (100 * s) / nMax : 0;
       const pos = s === 0 ? 'first' : s === nMax ? 'last' : '';
-      const txt = !vddRangeMode && s === 0 ? 'All' : String(vdds[vddRangeMode ? s : s - 1]);
+      const txt = !vddRangeMode && s === 0 ? 'Thin-gate' : String(vdds[vddRangeMode ? s : s - 1]);
       return `<span data-i="${s}"${pos ? ` class="${pos}"` : ''} style="left:${pct.toFixed(2)}%">${esc(txt)}</span>`;
     }).join('');
   }
 
   const paintSingle = (idx) => {
     const active = idx > 0 && idx <= vdds.length;
-    const txt = active ? `${vdds[idx - 1]}V` : 'All';
+    const txt = active ? `${vdds[idx - 1]}V` : 'Thin-gate';
     valEl.innerHTML = `V<sub>DD</sub>: <b>${esc(txt)}</b>`;
     valEl.classList.toggle('active', active);
     sliderEl.classList.toggle('active', active);
     sliderEl.classList.remove('lo-top');
-    ptEl.setAttribute('aria-valuetext', active ? `${vdds[idx - 1]} V` : 'All');
-    ptEl.title = `VDD: ${active ? `${vdds[idx - 1]} V` : 'All'}`;
+    ptEl.setAttribute('aria-valuetext', active ? `${vdds[idx - 1]} V` : 'Thin-gate');
+    ptEl.title = `VDD: ${active ? `${vdds[idx - 1]} V` : 'Thin-gate (per-PDK thin-gate cutoff)'}`;
     ticksEl.querySelectorAll('i').forEach((el, s) => {
       el.classList.toggle('on', active && s === idx);
       el.classList.remove('in');
@@ -662,7 +676,13 @@ function renderGlobals() {
   rngEl.onchange = () => {
     vddSplitDrag = null;
     vddRangeMode = rngEl.checked;
-    if (!vddRangeMode && loIdx < hiIdx && S.vdd) {
+    if (vddRangeMode) {
+      if (!S.vdd) {
+        vddPendingSpec = 'all';
+        go({ vdd: 'all' });
+        return;
+      }
+    } else if (loIdx < hiIdx && S.vdd) {
       vddPendingSpec = '';
       go({ vdd: '' });
       return;
@@ -752,7 +772,10 @@ function renderTabs() {
     const grouped = list.filter((c) => c.group);
     const ordered = [...ungrouped, ...grouped];
     return ordered
-      .map((c) => `<a href="${tabHref(c.id)}" class="${S.tab === c.id ? 'on' : ''}">${esc(c.name)}<span class="n">${counts[c.id]}</span></a>`)
+      .map((c) => {
+        const nw = Math.max(1, String(c.rows.length).length);
+        return `<a href="${tabHref(c.id)}" class="${S.tab === c.id ? 'on' : ''}">${esc(c.name)}<span class="n" style="width:calc(${nw}ch + 1px)">${counts[c.id]}</span></a>`;
+      })
       .join('');
   };
   const overviewLink = `<a href="${tabHref('')}" class="${S.tab ? '' : 'on'}">Overview</a>`;
@@ -1053,7 +1076,7 @@ function hierarchyHtml() {
     { lv: 3, key: 'p:soc', name: 'SOC', desc: 'System-on-chip integration', meta: '0 generators · placeholder', boxName: 'SoC placeholder', boxSub: 'Full-chip mixed-signal SoC — no generators yet' },
     { lv: 2, key: 'p:ip', name: 'IP', desc: 'Subsystem & macro IP cores', meta: '0 generators · placeholder', boxName: 'IP placeholder', boxSub: 'Multi-module analog/mixed-signal IP — no generators yet' },
   ];
-  const filtered = !!(S.tech || S.vdd || S.ver || S.stage !== DEFAULTS.stage || S.fb !== DEFAULTS.fb);
+  const filtered = !!(S.tech || (S.vdd && S.vdd !== 'all') || S.ver || S.stage !== DEFAULTS.stage || S.fb !== DEFAULTS.fb);
   const TOP_TIERS = filtered ? [] : ALL_TOP_TIERS.filter((tp) => tp.lv > L);
 
   let R, band, P, W, sx0, sx1, stageW, gapTracks = [], gapSegs = [], rowTop = [], gapH = [], H = 0, topH = 0, emptyH = 54, topBandH = 82;
@@ -2440,7 +2463,7 @@ async function renderOverview(main) {
   const cards = CAT.components.map((c) => {
     let gh = '';
     if ((c.group || null) !== prevG) { prevG = c.group || null; if (c.group) gh = `<h2 class="ovgroup">${esc(c.group)} <span class="subtle">— ${CAT.components.filter((x) => x.group === c.group).length} small generators from one repository</span></h2>`; else if (CAT.components.some((x) => x.group)) gh = '<h2 class="ovgroup"></h2>'; }
-    const rows = c.rows.filter((r) => (!S.tech || r[0] === S.tech) && (!S.vdd || passVddVal(r[1], S.vdd)));
+    const rows = c.rows.filter((r) => (!CAT.technologies || !r[0] || r[0] in CAT.technologies) && (!S.tech || r[0] === S.tech) && passVddVal(r[1], S.vdd, r[0]));
     const pass = rows.filter(passGlobalRow);
     const withStage = pass.filter((r) => resolveMask(r[3], r[5], r[6] ?? r[3]));
     const per = STAGES.map((_, i) => rows.filter((r) => (r[3] >> i) !== 0).length);
@@ -2470,7 +2493,7 @@ async function renderOverview(main) {
       </div>
       <div class="stats stats-4">
         <div class="stat"><b>${CAT.components.length}</b><span>component types</span></div>
-        <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs${S.tech || S.vdd ? ' (filtered)' : ''}</span></div>
+        <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs${S.tech || (S.vdd && S.vdd !== 'all') ? ' (filtered)' : ''}</span></div>
         <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''} results</span></div>
         <div class="stat"><b>${clean.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
       </div>

@@ -13,6 +13,13 @@
     "icsprout55": "ICsprout55 (55 nm, 5LM)",
     "asap7": "ASAP7 (7 nm FinFET, 5LM)"
   },
+  "thin_gate_vdd": {
+    "gf180mcuD": 3.3,
+    "sky130A": 1.8,
+    "ihp130": 1.2,
+    "icsprout55": 1.2,
+    "asap7": 0.7
+  },
   "foundations": [
     {
       "id": "pcells",
