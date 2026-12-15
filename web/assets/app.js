@@ -2333,8 +2333,10 @@ async function renderOverview(main) {
   main.innerHTML = `
     <section class="intro intro-ov">
       <div>
-        <div class="eyebrow">${esc(CAT.site?.subtitle || '')}</div>
-        <h1>${esc(CAT.site?.title || 'Analog Hub')}</h1>
+        <div class="ov-head">
+          <h1>${esc(CAT.site?.title || 'Analog Hub')}</h1>
+          <div class="eyebrow">${esc(CAT.site?.subtitle || '')}</div>
+        </div>
         <p>One catalog for every generator. Each tab is a component type. The options in the bar above
         (technology, simulation stage, supply, verification) apply to every tab, so you can compare
         e.g. only <b>full post-PEX</b> results at <b>1.8 V</b> across all blocks. Each tab also carries the generator's design-space

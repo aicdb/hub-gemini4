@@ -59,10 +59,11 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 /* ---------- header ---------- */
 header.top { background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
 .bar { display: flex; align-items: center; gap: 18px; padding: 10px 24px; max-width: 1600px; margin: 0 auto; }
-body.overview header.top > .bar { padding: 6px 24px; justify-content: space-between; }
-body.overview header.top > .bar .brand img { width: 32px; height: 32px; border-radius: 7px; }
-body.overview header.top > .bar .brand { font-size: 16.5px; gap: 9px; }
+body.overview header.top > .bar { padding: 4px 24px; justify-content: space-between; }
+body.overview header.top > .bar .brand img { width: 28px; height: 28px; border-radius: 6px; }
+body.overview header.top > .bar .brand { font-size: 16px; gap: 8px; }
 body.overview nav.tabs { display: none; }
+body.overview main { padding-top: 10px; }
 .brand { display: inline-flex; align-items: center; gap: 11px; font-weight: 700; font-size: 18px; color: var(--ink); white-space: nowrap; }
 .brand img { width: 44px; height: 44px; border-radius: 8px; display: block; }
 .brand span { color: var(--brand); }
@@ -173,18 +174,43 @@ nav.tabs a .n { font-size: 11px; opacity: 0.75; margin-left: 4px; font-variant-n
 /* ---------- layout ---------- */
 main { max-width: 1600px; margin: 0 auto; padding: 22px 24px 60px; }
 .intro { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 520px); gap: 24px; align-items: start; margin-bottom: 20px; }
-.intro.intro-ov { grid-template-columns: 1fr; gap: 14px; }
-.intro.intro-ov p { max-width: none; margin-bottom: 0; }
+.intro.intro-ov { grid-template-columns: 1fr; gap: 8px; margin-bottom: 10px; }
+.intro.intro-ov .ov-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; margin-bottom: 4px; }
+.intro.intro-ov .ov-head h1 { font-size: 22px; line-height: 1.2; margin-bottom: 0; }
+.intro.intro-ov .ov-head .eyebrow { margin-bottom: 0; font-size: 10.5px; line-height: 1.3; }
+.intro.intro-ov p { max-width: none; margin-bottom: 0; font-size: 13px; line-height: 1.38; }
 .eyebrow { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin-bottom: 6px; }
 .intro h1 { font-size: 26px; margin-bottom: 8px; }
 .intro p { color: var(--muted); margin: 0 0 8px; max-width: 900px; }
 .links { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
 .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
-.stats.stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.stats.stats-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--shadow); overflow: hidden;
+}
 .stat { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; box-shadow: var(--shadow); }
-.stats.stats-4 .stat { display: flex; flex-direction: column; justify-content: center; }
+.stats.stats-4 .stat {
+  display: flex; flex-direction: row; align-items: baseline; justify-content: center; gap: 7px;
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  padding: 7px 12px; min-width: 0;
+}
+.stats.stats-4 .stat + .stat { border-left: 1px solid var(--line); }
 .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
 .stat span { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.stats.stats-4 .stat b {
+  display: inline; font-size: 18px; line-height: 1.2; font-weight: 700;
+  letter-spacing: -0.01em; white-space: nowrap; flex: 0 0 auto;
+}
+.stats.stats-4 .stat span {
+  display: inline; font-size: 12.5px; line-height: 1.25; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+@media (max-width: 1120px) {
+  .stats.stats-4 .stat { padding: 7px 8px; gap: 5px; }
+  .stats.stats-4 .stat b { font-size: 16px; }
+  .stats.stats-4 .stat span { font-size: 11.5px; }
+}
 
 .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow); margin-bottom: 18px; }
 .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
@@ -321,11 +347,21 @@ footer .buildinfo { font-size: 11.5px; }
 @media (max-width: 900px) {
   .bar { padding: 8px 16px; gap: 10px; }
   .brand { display: none; }
-  body.overview header.top > .bar { padding: 6px 16px; }
+  body.overview header.top > .bar { padding: 4px 16px; }
   body.overview .brand { display: inline-flex; }
   main { padding: 16px 16px 40px; }
+  body.overview main { padding-top: 10px; }
   .intro, .dgrid { grid-template-columns: 1fr; }
-  .stats.stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stats.stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 0; }
+  .stats.stats-4 .stat {
+    flex-direction: column; align-items: center; justify-content: center;
+    gap: 1px; padding: 7px 8px; text-align: center;
+  }
+  .stats.stats-4 .stat + .stat { border-left: 0; }
+  .stats.stats-4 .stat:nth-child(even) { border-left: 1px solid var(--line); }
+  .stats.stats-4 .stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  .stats.stats-4 .stat b { font-size: 17px; line-height: 1.2; }
+  .stats.stats-4 .stat span { font-size: 11.5px; line-height: 1.25; white-space: nowrap; max-width: 100%; }
   .opt-q { flex: 1 1 100%; max-width: 100%; }
   .globals input[type="search"] { width: 100%; }
   .globals select { max-width: 100%; }
@@ -437,6 +473,8 @@ nav.tabs a.grouped { padding-left: 7px; padding-right: 7px; }
 .ovgrid > .ovgroup:empty { margin: 0; height: 0; }
 
 /* ---------- block hierarchy ---------- */
+.panel.hier { padding: 10px 18px 12px; margin-bottom: 14px; }
+.panel.hier .section-head { margin-bottom: 6px; }
 .hier { --h-node-line: color-mix(in srgb, var(--muted) 68%, transparent); --h-flink: color-mix(in srgb, var(--muted) 75%, var(--paper)); }
 .hier .h-scroll { overflow-x: auto; overflow-y: hidden; border-radius: 10px; }
 .h-wrap { display: flex; }
