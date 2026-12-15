@@ -613,21 +613,13 @@ function renderTabs() {
   }
   const tierNums = [...byTier.keys()].sort((a, b) => b - a);
   const renderTierLinks = (list) => {
-    // Keep standalone components first and each named group contiguous so groups never split awkwardly
+    // Keep standalone components first and each named group contiguous
     const ungrouped = list.filter((c) => !c.group);
     const grouped = list.filter((c) => c.group);
     const ordered = [...ungrouped, ...grouped];
-    let prevGroup = null;
-    return ordered.map((c, idx) => {
-      let pre = '';
-      if ((c.group || null) !== prevGroup) {
-        if (c.group) {
-          pre += `<span class="tgroup${idx > 0 ? ' with-sep' : ''}" title="${esc(c.group)}: a collection of small generators from one repository">${esc(c.group)}</span>`;
-        }
-        prevGroup = c.group || null;
-      }
-      return `${pre}<a href="${tabHref(c.id)}" class="${S.tab === c.id ? 'on' : ''}${c.group ? ' grouped' : ''}">${esc(c.name)}<span class="n">${counts[c.id]}</span></a>`;
-    }).join('');
+    return ordered
+      .map((c) => `<a href="${tabHref(c.id)}" class="${S.tab === c.id ? 'on' : ''}">${esc(c.name)}<span class="n">${counts[c.id]}</span></a>`)
+      .join('');
   };
   const overviewLink = `<a href="${tabHref('')}" class="${S.tab ? '' : 'on'}">Overview</a>`;
   let html = '';
