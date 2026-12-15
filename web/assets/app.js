@@ -375,6 +375,29 @@ function isVddRangeFilter(spec) {
   const rng = parseVddRange(spec);
   return !!(rng && rng.hi - rng.lo > 1e-6);
 }
+function passGlobalRowNoVdd(row) {
+  const [tech, , , mask, phys, robust, verMask = mask] = row;
+  if (CAT.technologies && tech && !(tech in CAT.technologies)) return false;
+  if (S.tech && tech !== S.tech) return false;
+  if (S.ver === 'clean' && !phys) return false;
+  const r = resolveMask(mask, robust, verMask);
+  if (!r) return false;
+  if (S.ver === 'robust' && !r.robust) return false;
+  return true;
+}
+function passGlobalNoVdd(c, d) {
+  if (CAT.technologies && d.technology && !(d.technology in CAT.technologies)) return false;
+  if (S.tech && d.technology !== S.tech) return false;
+  if (S.ver === 'clean' && !physOk(d)) return false;
+  const r = resolve(d);
+  if (!r) return false;
+  if (S.ver === 'robust' && !vinfo(d, r).robust) return false;
+  if (S.q) {
+    const t = designText(c, d);
+    if (!S.q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w))) return false;
+  }
+  return true;
+}
 function passGlobalRow(row) {
   const [tech, vdd, , mask, phys, robust, verMask = mask] = row;
   if (CAT.technologies && tech && !(tech in CAT.technologies)) return false;
@@ -435,7 +458,25 @@ function renderGlobals() {
   for (const c of CAT.components) for (const v of new Set(c.rows.map((r) => r[1]))) if (v !== null) used.set(v, (used.get(v) || 0) + 1);
   const vdds = [...used.keys()].sort((a, b) => a - b);
   const commonSet = new Set(vdds.filter((v) => used.get(v) >= 2 || CAT.components.length < 2));
-  const hasVdd = (v) => scope.some((c) => c.rows.some((r) => (!S.tech || r[0] === S.tech) && r[1] === v));
+  const validVals = [];
+  let validThinGate = false;
+  for (const c of scope) {
+    const loaded = S.q ? COMPS.get(c.id) : null;
+    if (loaded) {
+      for (const d of loaded.designs) {
+        if (!passGlobalNoVdd(loaded, d)) continue;
+        if (d.vdd != null) validVals.push(Number(d.vdd));
+        if (passThinGate(d.vdd, d.technology || loaded.technology)) validThinGate = true;
+      }
+    } else {
+      for (const r of c.rows) {
+        if (!passGlobalRowNoVdd(r)) continue;
+        if (r[1] != null) validVals.push(Number(r[1]));
+        if (passThinGate(r[1], r[0])) validThinGate = true;
+      }
+    }
+  }
+  const hasVdd = (v) => validVals.some((x) => Math.abs(x - v) <= 1e-6);
   const maxIdx = Math.max(0, vdds.length - 1);
   const maxPt = vdds.length;
 
@@ -507,7 +548,13 @@ function renderGlobals() {
     picked.sort((a, b) => a - b);
     labelIdxs.push(...picked);
   }
-  const tickSig = `${vddRangeMode ? 'R' : 'P'}|${vdds.join(',')}|${S.tech}|${S.tab}|${labelIdxs.join(',')}`;
+  const validStops = Array.from({ length: nMax + 1 }, (_, s) => {
+    if (!vddRangeMode && s === 0) return validThinGate;
+    const v = vdds[vddRangeMode ? s : s - 1];
+    return v !== undefined && hasVdd(v);
+  });
+  const validSig = validStops.map((b) => (b ? '1' : '0')).join('');
+  const tickSig = `${vddRangeMode ? 'R' : 'P'}|${vdds.join(',')}|${labelIdxs.join(',')}|${validSig}`;
   if (ticksEl.dataset.sig !== tickSig) {
     ticksEl.dataset.sig = tickSig;
     const labelSet = new Set(labelIdxs);
@@ -515,15 +562,16 @@ function renderGlobals() {
       const pct = nMax > 0 ? (100 * s) / nMax : 0;
       const v = vddRangeMode ? vdds[s] : (s === 0 ? null : vdds[s - 1]);
       const maj = s === 0 || s === nMax || (v !== null && commonSet.has(v)) || labelSet.has(s);
-      const dim = v !== null && !hasVdd(v);
-      const cls = [maj ? 'maj' : '', dim ? 'dim' : ''].filter(Boolean).join(' ');
+      const valid = validStops[s];
+      const cls = [maj ? 'maj' : '', valid ? 'valid' : 'dim'].filter(Boolean).join(' ');
       return `<i${cls ? ` class="${cls}"` : ''} style="left:${pct.toFixed(2)}%"></i>`;
     }).join('');
     labelsEl.innerHTML = labelIdxs.map((s) => {
       const pct = nMax > 0 ? (100 * s) / nMax : 0;
       const pos = s === 0 ? 'first' : s === nMax ? 'last' : '';
       const txt = !vddRangeMode && s === 0 ? 'Thin-gate' : String(vdds[vddRangeMode ? s : s - 1]);
-      return `<span data-i="${s}"${pos ? ` class="${pos}"` : ''} style="left:${pct.toFixed(2)}%">${esc(txt)}</span>`;
+      const cls = [pos, validStops[s] ? 'valid' : 'dim'].filter(Boolean).join(' ');
+      return `<span data-i="${s}"${cls ? ` class="${cls}"` : ''} style="left:${pct.toFixed(2)}%">${esc(txt)}</span>`;
     }).join('');
   }
 
@@ -2505,6 +2553,7 @@ async function renderOverview(main) {
 async function renderSearch(main) {
   main.innerHTML = `<div class="empty-state">Searching all components…</div>`;
   const comps = await Promise.all(CAT.components.map((c) => loadComp(c.id)));
+  renderGlobals();
   const hits = [];
   for (const c of comps) for (const d of c.designs) if (passGlobal(c, d)) hits.push([c, d]);
   const rows = hits.slice(0, 300).map(([c, d]) => {
@@ -2539,6 +2588,7 @@ async function renderComponent(main) {
   if (!meta) { main.innerHTML = `<div class="empty-state">Unknown component “${esc(S.tab)}”. <a href="#/">Back to overview</a></div>`; return; }
   main.innerHTML = `<div class="empty-state">Loading ${esc(meta.name)}…</div>`;
   const c = await loadComp(S.tab);
+  if (S.q) renderGlobals();
   if (S.design) return renderDetail(main, c);
   const isGallery = S.page === 'gallery';
   const page = isGallery ? null : (c.pages || []).find((p) => p.id === S.page);
