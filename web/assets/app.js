@@ -396,19 +396,79 @@ function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTi
 
 /** the one design count used everywhere (nav badges, overview cards, hierarchy nodes) */
 const shownRows = (c) => c.rows.filter((r) => passGlobalRow(r) && resolveMask(r[3], r[5], r[6] ?? r[3]));
+const HIER_EXPANDED_GROUPS = new Set(['Aux blocks']);
+const isDemotedModule = (k) => k === 'g:SerDes Cores' || k.startsWith('serdes-core-');
+const hierNodeGroup = (c) => (c?.group && !HIER_EXPANDED_GROUPS.has(c.group) ? c.group : null);
+const TIER_TITLES = { 3: 'Tier 3 · IP', 2: 'Tier 2 · Module', 1: 'Tier 1 · Building blocks' };
+function catalogComponentTiers() {
+  const comps = CAT.components || [];
+  const byId = Object.fromEntries(comps.map((c) => [c.id, c]));
+  const nKey = (id) => { const g = hierNodeGroup(byId[id]); return g ? `g:${g}` : id; };
+  const keys = new Set(comps.map((c) => nKey(c.id)));
+  const outs = new Map([...keys].map((k) => [k, new Set()]));
+  for (const g of CAT.graph || []) {
+    const a = nKey(g.from), b = nKey(g.to);
+    if (a !== b && outs.has(a) && outs.has(b)) outs.get(a).add(b);
+  }
+  const lvl = new Map();
+  const calc = (k, seen = new Set()) => {
+    if (lvl.has(k)) return lvl.get(k);
+    if (seen.has(k)) return 0;
+    const nextSeen = new Set(seen);
+    nextSeen.add(k);
+    const ds = [...(outs.get(k) || [])];
+    const v = ds.length ? 1 + Math.max(...ds.map((x) => calc(x, nextSeen))) : 0;
+    lvl.set(k, v);
+    return v;
+  };
+  for (const k of keys) calc(k);
+  const tierOf = new Map();
+  for (const c of comps) {
+    const k = nKey(c.id);
+    const tv = Math.min(isDemotedModule(k) ? 1 : 2, lvl.get(k) || 0);
+    tierOf.set(c.id, tv + 1);
+  }
+  return tierOf;
+}
 function renderTabs() {
   const counts = Object.fromEntries(CAT.components.map((c) => [c.id, shownRows(c).length]));
-  let prevGroup = null;
-  $('#tabs').innerHTML = `<a href="${tabHref('')}" class="${S.tab ? '' : 'on'}">Overview</a>` +
-    CAT.components.map((c) => {
+  const tierOf = catalogComponentTiers();
+  const byTier = new Map();
+  for (const c of CAT.components) {
+    const tn = tierOf.get(c.id) || 1;
+    if (!byTier.has(tn)) byTier.set(tn, []);
+    byTier.get(tn).push(c);
+  }
+  const tierNums = [...byTier.keys()].sort((a, b) => b - a);
+  const renderTierLinks = (list) => {
+    // Keep standalone components first and each named group contiguous so groups never split awkwardly
+    const ungrouped = list.filter((c) => !c.group);
+    const grouped = list.filter((c) => c.group);
+    const ordered = [...ungrouped, ...grouped];
+    let prevGroup = null;
+    return ordered.map((c, idx) => {
       let pre = '';
       if ((c.group || null) !== prevGroup) {
-        if (prevGroup) pre += '<span class="tsep"></span>';
-        if (c.group) pre += `<span class="tgroup" title="${esc(c.group)}: a collection of small generators from one repository">${esc(c.group)}</span>`;
+        if (c.group) {
+          pre += `<span class="tgroup${idx > 0 ? ' with-sep' : ''}" title="${esc(c.group)}: a collection of small generators from one repository">${esc(c.group)}</span>`;
+        }
         prevGroup = c.group || null;
       }
       return `${pre}<a href="${tabHref(c.id)}" class="${S.tab === c.id ? 'on' : ''}${c.group ? ' grouped' : ''}">${esc(c.name)}<span class="n">${counts[c.id]}</span></a>`;
-    }).join('') + (prevGroup ? '<span class="tsep"></span>' : '');
+    }).join('');
+  };
+  const overviewLink = `<a href="${tabHref('')}" class="${S.tab ? '' : 'on'}">Overview</a>`;
+  let html = '';
+  if (!tierNums.length) {
+    html = `<div class="ttier">${overviewLink}</div>`;
+  } else {
+    html = tierNums.map((tn, idx) => {
+      const lbl = `<span class="ttier-lbl${idx === 0 ? ' with-sep' : ''}" title="${esc(TIER_TITLES[tn] || `Tier ${tn}`)}">TIER ${tn}</span>`;
+      const lead = idx === 0 ? overviewLink : '';
+      return `<div class="ttier">${lead}${lbl}${renderTierLinks(byTier.get(tn))}</div>`;
+    }).join('');
+  }
+  $('#tabs').innerHTML = html;
   $('#tabs a.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
@@ -546,7 +606,7 @@ function hierarchyHtml() {
   if (!(CAT.graph || []).length && !FD.length) return '';
   const comps = CAT.components;
   const byId = Object.fromEntries(comps.map((c) => [c.id, c]));
-  const nodeKey = (id) => (byId[id]?.group ? `g:${byId[id].group}` : id);
+  const nodeKey = (id) => { const g = hierNodeGroup(byId[id]); return g ? `g:${g}` : id; };
   const fmtN = (v) => v.toLocaleString('en-US');
   const plural = (n, w, pl = `${w}s`) => `${fmtN(n)} ${n === 1 ? w : pl}`;
   const and = (a) => (a.length < 3 ? a.join(' and ') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
@@ -561,7 +621,8 @@ function hierarchyHtml() {
   comps.forEach((c, i) => {
     if (!shownById.get(c.id).length) return;
     const k = nodeKey(c.id);
-    if (!N.has(k)) N.set(k, { key: k, kind: 'c', label: c.group || c.name, group: c.group || null, ids: [], ord: i });
+    const g = hierNodeGroup(c);
+    if (!N.has(k)) N.set(k, { key: k, kind: 'c', label: g || c.name, group: g, ids: [], ord: i });
     N.get(k).ids.push(c.id);
   });
   if (!N.size) return '';
@@ -634,7 +695,8 @@ function hierarchyHtml() {
     fn.who = used.length && used.length <= 3 ? `used by ${and(names(used))}` : '';
   }
 
-  const maxTierLv = Math.min(2, L);     // cap at IP (lv 2) so multi-level IP stacks (e.g. SerDes IPs -> SerDes Cores) stay in IP, not SoC
+  const tierLv = (k) => Math.min(isDemotedModule(k) ? 1 : 2, lvl.get(k));
+  const maxTierLv = Math.max(0, ...[...N.keys()].map(tierLv));     // cap at IP (lv 2), with SerDes Cores demoted to Module (lv 1)
   const avail = hierAvail();
   HIER.avail = avail;
   const byProv = new Map();
@@ -767,9 +829,29 @@ function hierarchyHtml() {
     H = Math.ceil(pre.H + topH + slabExtra);
   } else {
   /* ---- runtime fallback: tiers, crossing-minimised order, and runtime spline routing */
-  R = Array.from({ length: L + 1 }, () => []);
-  for (const n of N.values()) { n.t = L - lvl.get(n.key); R[n.t].push(n); }
-  R.forEach((row) => row.sort((a, b) => a.ord - b.ord));
+  R = [];
+  band = [];
+  for (let tv = maxTierLv; tv >= 0; tv--) {
+    const tNodes = [...N.values()].filter((n) => tierLv(n.key) === tv);
+    if (!tNodes.length) continue;
+    const tSet = new Set(tNodes.map((n) => n.key));
+    const subLvl = new Map();
+    const calcSub = (k) => {
+      if (subLvl.has(k)) return subLvl.get(k);
+      const ds = CE.filter((e) => e.a === k && tSet.has(e.b)).map((e) => e.b);
+      const v = ds.length ? 1 + Math.max(...ds.map(calcSub)) : 0;
+      subLvl.set(k, v);
+      return v;
+    };
+    tNodes.forEach((n) => calcSub(n.key));
+    const maxSub = Math.max(0, ...subLvl.values());
+    const bId = maxTierLv - tv;
+    for (let sl = maxSub; sl >= 0; sl--) {
+      const row = tNodes.filter((n) => subLvl.get(n.key) === sl).sort((a, b) => a.ord - b.ord);
+      if (row.length) { R.push(row); band.push(bId); }
+    }
+  }
+  R.forEach((row, t) => row.forEach((n) => { n.t = t; }));
   const linked = new Set(CE.flatMap((e) => [e.a, e.b]));
   const rel = () => R.forEach((row) => row.forEach((n, i) => { n.r = (i + 0.5) / row.length; }));
   const crossings = () => {
@@ -789,11 +871,12 @@ function hierarchyHtml() {
     }));
     row.sort((a, b) => key.get(a) - key.get(b) || a.ord - b.ord);
   };
-  sweep(R[L], true);
+  const lastR = R.length - 1;
+  sweep(R[lastR], true);
   let best = crossings(), snap = R.map((r) => r.slice());
   for (let it = 0; it < 6 && best > 0; it++) {
-    for (let t = 1; t <= L; t++) sweep(R[t], false);
-    for (let t = L - 1; t >= 0; t--) sweep(R[t], true);
+    for (let t = 1; t <= lastR; t++) sweep(R[t], false);
+    for (let t = lastR - 1; t >= 0; t--) sweep(R[t], true);
     const c = crossings();
     if (c < best) { best = c; snap = R.map((r) => r.slice()); }
   }
@@ -806,7 +889,6 @@ function hierarchyHtml() {
     iso.forEach((n, i) => (i % 2 ? core.unshift(n) : core.push(n)));
     R[t] = core;
   });
-  band = R.map((_, t) => maxTierLv - Math.min(2, L - t));      // row -> tier (the rows of a wrapped tier share one band)
 
   /* ---- sizes: wide layout with a label gutter, or a compact one (rotated tier names) for phones */
   const span = (e) => [byKey(e.a).t, byKey(e.b).t];
@@ -875,21 +957,45 @@ function hierarchyHtml() {
   P = mk('wide');
   if (P.W > avail) P = mk('medium');
   if (P.W > avail) { const c = mk('compact'); if (c.W <= avail) P = c; }      // smaller boxes, one row per tier
-  // on a desktop a tier still too wide for the panel wraps onto two rows (bracketed as one tier in the gutter),
+  // on a desktop a tier still too wide for the panel wraps onto 2, 3, ... balanced rows (bracketed as one tier in the gutter),
   // rather than everything shrinking and scrolling (unless the libraries alone are too wide: no wrap helps then)
   if (P.W > avail && avail >= 900 && P.slabW <= avail - P.gut - P.padL - P.padR) {
-    const room = avail - P.gut - P.padL - P.padR;
-    let split = false;
-    for (let t = R.length - 1; t >= 0; t--) {
-      if (P.rowW[t] <= room || R[t].length < 2) continue;
-      // the blocks that tiers above are built from go on the first row, so their links need not pass the second
-      const inUse = (n) => CE.some((e) => e.b === n.key);
-      const first = new Set(R[t].filter(inUse).concat(R[t].filter((n) => !inUse(n))).slice(0, Math.ceil(R[t].length / 2)));
-      R.splice(t, 1, R[t].filter((n) => first.has(n)), R[t].filter((n) => !first.has(n)));
-      band.splice(t, 1, band[t], band[t]);
-      split = true;
+    const inDeg = new Map();
+    for (const e of CE) inDeg.set(e.b, (inDeg.get(e.b) || 0) + 1);
+    const sliceW = (sl, Pm) => sl.reduce((a, n) => a + Pm.nw(n), 0) + Math.max(0, sl.length - 1) * Pm.gapMin + (sl.some((n) => n.group) ? 8 : 0) + 20;
+    for (let wrapPass = 0; wrapPass < 2 && P.W > avail; wrapPass++) {
+      const room = avail - P.gut - P.padL - P.padR;
+      let split = false;
+      for (let t = R.length - 1; t >= 0; t--) {
+        if (P.rowW[t] <= room || R[t].length < 2) continue;
+        const row = R[t];
+        const origIdx = new Map(row.map((n, i) => [n, i]));
+        const ranked = row.slice().sort((a, b) => (inDeg.get(b.key) || 0) - (inDeg.get(a.key) || 0) || origIdx.get(a) - origIdx.get(b));
+        let chosen = null;
+        for (let nSplit = 2; nSplit <= row.length; nSplit++) {
+          const base = Math.floor(row.length / nSplit), rem = row.length % nSplit;
+          const slices = [];
+          let pos = 0;
+          for (let si = 0; si < nSplit; si++) {
+            const sz = base + (si < rem ? 1 : 0);
+            const chunk = new Set(ranked.slice(pos, pos + sz));
+            pos += sz;
+            slices.push(row.filter((n) => chunk.has(n)));
+          }
+          chosen = slices;
+          if (slices.every((sl) => sliceW(sl, P) <= room)) break;
+        }
+        if (chosen) {
+          R.splice(t, 1, ...chosen);
+          band.splice(t, 1, ...chosen.map(() => band[t]));
+          split = true;
+        }
+      }
+      if (!split) break;
+      relevel();
+      P = mk('wide');
+      if (P.W > avail) P = mk('medium');
     }
-    if (split) { relevel(); P = mk('wide'); if (P.W > avail) P = mk('medium'); }
   }
   if (P.W > avail) P = mk('compact');
   if (P.W > avail && P.W - avail < 80) { const c = mk('compact', true); if (c.W <= avail) P = c; }
@@ -2450,6 +2556,34 @@ function renderChipGallery(body, c, list) {
     }, { rootMargin: '700px 0px' });
   }
 
+  const fmtAreaText = (p) => {
+    if (!p) return '';
+    let area = Number(p.area_um2);
+    const w = Number(p.width_um), h = Number(p.height_um);
+    const hasWH = Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0;
+    if (!(Number.isFinite(area) && area > 0)) area = hasWH ? w * h : NaN;
+    if (!(Number.isFinite(area) && area > 0)) return '';
+    let aStr;
+    if (area >= 1e5) {
+      const mm2 = area / 1e6;
+      aStr = `${mm2 >= 10 ? mm2.toFixed(1) : mm2 >= 1 ? mm2.toFixed(2) : mm2.toFixed(3)} mm²`;
+    } else if (area >= 1000) {
+      aStr = `${Math.round(area).toLocaleString('en-US')} µm²`;
+    } else if (area >= 100) {
+      aStr = `${area.toFixed(0)} µm²`;
+    } else if (area >= 10) {
+      aStr = `${area.toFixed(1)} µm²`;
+    } else {
+      aStr = `${area.toFixed(2)} µm²`;
+    }
+    if (!hasWH) return aStr;
+    const fmtDim = (v) => (v >= 100 ? Math.round(v).toLocaleString('en-US') : v >= 10 ? v.toFixed(1) : v.toFixed(2));
+    const whStr = Math.max(w, h) >= 1000
+      ? `${(w / 1000).toFixed(2)}×${(h / 1000).toFixed(2)} mm`
+      : `${fmtDim(w)}×${fmtDim(h)} µm`;
+    return `${aStr} · ${whStr}`;
+  };
+
   const tileHtml = (d) => {
     const r = resolve(d);
     const vi = r ? vinfo(d, r) : {};
@@ -2466,6 +2600,8 @@ function renderChipGallery(body, c, list) {
       }
     }
     const p = d.physical || {};
+    const areaTxt = fmtAreaText(p);
+    const areaHtml = areaTxt ? `<div class="cgal-area">${esc(areaTxt)}</div>` : '';
     const vddPill = d.vdd != null ? `<span class="badge">${fmtV(d.vdd)}</span>` : '';
     const stPill = d.na ? '<span class="badge">n/a</span>'
       : r ? `<span class="badge ${r.fallback ? 'warn' : r.higher ? 'good' : 'acc'}" title="${esc(STAGE_LABEL[r.st])}">${STAGE_SHORT[r.st]}</span>` : '';
@@ -2474,8 +2610,8 @@ function renderChipGallery(body, c, list) {
       : (p.drc === false || p.lvs === false) ? '<span class="badge bad">DRC/LVS ✗</span>' : '';
     const robPill = vi.robust === true ? '<span class="badge good">robust</span>'
       : vi.robust === false ? '<span class="badge warn">!robust</span>' : '';
-    const tip = `${d.title}\n${d.id}${d.vdd != null ? ` · ${fmtV(d.vdd)}` : ''}${r ? ` · ${STAGE_LABEL[r.st]}` : ''}`;
-    return `<a class="cgal-tile" href="${tabHref(c.id, d.id)}" title="${esc(tip)}">${imgHtml}<div class="cgal-cap"><div class="cgal-title">${esc(d.title)}</div><div class="cgal-id">${esc(d.id)}</div><div class="cgal-meta">${vddPill}${stPill}${verPill}${robPill}</div></div></a>`;
+    const tip = `${d.title}${areaTxt ? `\nArea: ${areaTxt}` : ''}\n${d.id}${d.vdd != null ? ` · ${fmtV(d.vdd)}` : ''}${r ? ` · ${STAGE_LABEL[r.st]}` : ''}`;
+    return `<a class="cgal-tile" href="${tabHref(c.id, d.id)}" title="${esc(tip)}">${imgHtml}<div class="cgal-cap"><div class="cgal-title">${esc(d.title)}</div>${areaHtml}<div class="cgal-id">${esc(d.id)}</div><div class="cgal-meta">${vddPill}${stPill}${verPill}${robPill}</div></div></a>`;
   };
 
   const BATCH_SIZE = 24;

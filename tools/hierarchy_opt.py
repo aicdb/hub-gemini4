@@ -34,6 +34,17 @@ import time
 from pathlib import Path
 
 STAGES = ("pre", "partial", "full")
+EXPANDED_GROUPS = frozenset({"Aux blocks"})
+DEMOTE_TO_MODULE = frozenset({"g:SerDes Cores", "serdes-core-rx", "serdes-core-tx"})
+
+
+def is_demoted_module(k: str) -> bool:
+    return k in DEMOTE_TO_MODULE or k.startswith("serdes-core-")
+
+
+def node_group_of(c: dict | None) -> str | None:
+    g = c.get("group") if c else None
+    return None if (not g or g in EXPANDED_GROUPS) else g
 
 # Target desktop wide-mode geometry constants (fits 1440px viewport with 0 horizontal scroll!)
 WIDE_MODE = {
@@ -202,8 +213,8 @@ def extract_subgraph(cat: dict, tech: str = "", stage: str = "full", fb: bool = 
     tech_set = set(all_techs)
 
     def node_key(cid: str) -> str:
-        c = by_id.get(cid)
-        return f"g:{c['group']}" if c and c.get("group") else cid
+        g = node_group_of(by_id.get(cid))
+        return f"g:{g}" if g else cid
 
     shown_by_id: dict[str, list] = {}
     for c in comps:
@@ -230,12 +241,13 @@ def extract_subgraph(cat: dict, tech: str = "", stage: str = "full", fb: bool = 
         if not shown_by_id[c["id"]]:
             continue
         k = node_key(c["id"])
+        g = node_group_of(c)
         if k not in nodes:
             nodes[k] = {
                 "key": k,
                 "kind": "c",
-                "label": c.get("group") or c["name"],
-                "group": c.get("group") or None,
+                "label": g or c["name"],
+                "group": g,
                 "ids": [],
                 "ord": i,
             }
@@ -1048,7 +1060,7 @@ def solve_gap_tracks(segs: list[dict], fast: bool = False) -> tuple[int, int]:
                 c += row_c[o[j]]
         return c
 
-    max_it = 18 if fast else 30
+    max_it = 12 if fast else 30
 
     def improve_idx(ord_: list[int]) -> list[int]:
         ord_ = list(ord_)
@@ -1100,10 +1112,10 @@ def solve_gap_tracks(segs: list[dict], fast: bool = False) -> tuple[int, int]:
         sorted(idxs, key=lambda k: (-moving[k]["u"] if moving[k]["d"] > moving[k]["u"] else moving[k]["u"] - 1e6)),
         sorted(idxs, key=lambda k: moving[k]["u"]),
         sorted(idxs, key=lambda k: moving[k]["d"]),
-        sorted(idxs, key=lambda k: -moving[k]["u"]),
-        sorted(idxs, key=lambda k: moving[k]["hi"] - moving[k]["lo"]),
     ]
     if not fast:
+        starts.append(sorted(idxs, key=lambda k: -moving[k]["u"]))
+        starts.append(sorted(idxs, key=lambda k: moving[k]["hi"] - moving[k]["lo"]))
         rng = random.Random(7)
         starts.append(sorted(idxs, key=lambda k: -moving[k]["d"]))
         for _ in range(4):
@@ -1232,9 +1244,20 @@ class HierarchyOptimizer:
             self.by_user.setdefault(e["a"], []).append(e)
         self.lvl: dict[str, int] = dict(sub["lvl"])
         self.L = max(self.lvl.values()) if self.lvl else 0
-        self.max_tier_lv = min(2, self.L)
+        self.tier_lv: dict[str, int] = {
+            k: min(1 if is_demoted_module(k) else 2, self.lvl[k])
+            for k in self.nodes
+        }
+        self.max_tier_lv = max(self.tier_lv.values()) if self.tier_lv else 0
         self.by_f = {f["key"]: f for f in self.foundations}
         self._bw_cache: dict[tuple[str, ...], dict[str, float]] = {}
+        self._ce_pairs_cache: dict[tuple[tuple[str, ...], ...], list[tuple[str, str, str, str]]] = {}
+        self._ce_disjoint: list[tuple[str, str, str, str]] = [
+            (a1, b1, a2, b2)
+            for i, (a1, b1) in enumerate(self.ce)
+            for a2, b2 in self.ce[i + 1 :]
+            if a1 != a2 and b1 != b2
+        ]
         self._prov_items: list[tuple[str, list[dict], bool]] = [
             (pk, es, pk in self.by_f) for pk, es in self.by_prov.items()
         ]
@@ -1259,14 +1282,33 @@ class HierarchyOptimizer:
                 P["nameFs"] + 2.5 if len(nm_lines) > 1 else 0.0
             )
 
-        # Build initial rows & bands (matching app.js baseline!)
-        self.R: list[list[str]] = [[] for _ in range(self.L + 1)]
-        for k, n in self.nodes.items():
-            t = self.L - self.lvl[k]
-            self.R[t].append(k)
-        for row in self.R:
-            row.sort(key=lambda k: self.nodes[k]["ord"])
-        self.band: list[int] = [self.max_tier_lv - min(2, self.L - t) for t in range(self.L + 1)]
+        # Build initial rows & bands grouped by logical tier_lv (with intra-tier sub-rows for intra-tier edges)
+        self.R: list[list[str]] = []
+        self.band: list[int] = []
+        for tv in range(self.max_tier_lv, -1, -1):
+            t_nodes = [k for k in self.nodes if self.tier_lv[k] == tv]
+            if not t_nodes:
+                continue
+            t_set = set(t_nodes)
+            sub_lvl: dict[str, int] = {}
+
+            def calc_sub(k: str) -> int:
+                if k in sub_lvl:
+                    return sub_lvl[k]
+                ds = [b for a, b in self.ce if a == k and b in t_set]
+                v = 1 + max((calc_sub(x) for x in ds), default=-1) if ds else 0
+                sub_lvl[k] = v
+                return v
+
+            for k in t_nodes:
+                calc_sub(k)
+            max_sub = max(sub_lvl.values(), default=0)
+            b_id = self.max_tier_lv - tv
+            for sl in range(max_sub, -1, -1):
+                row = sorted((k for k in t_nodes if sub_lvl[k] == sl), key=lambda k: self.nodes[k]["ord"])
+                if row:
+                    self.R.append(row)
+                    self.band.append(b_id)
 
         # Run baseline barycenter sweep (identical to app.js lines 623-658)
         self._baseline_barycenter_order()
@@ -1319,15 +1361,16 @@ class HierarchyOptimizer:
             row.sort(key=lambda k: (key_m[k], self.nodes[k]["ord"]))
 
         if self.R:
-            sweep(self.R[self.L], True)
+            last_r = len(self.R) - 1
+            sweep(self.R[last_r], True)
             best = crossings()
             snap = [list(r) for r in self.R]
             for _ in range(6):
                 if best == 0:
                     break
-                for t in range(1, self.L + 1):
+                for t in range(1, last_r + 1):
                     sweep(self.R[t], False)
-                for t in range(self.L - 1, -1, -1):
+                for t in range(last_r - 1, -1, -1):
                     sweep(self.R[t], True)
                 c = crossings()
                 if c < best:
@@ -1372,19 +1415,33 @@ class HierarchyOptimizer:
         return sum(ws.values()) + max(0, len(row) - 1) * P["gapMin"] + stack + 24
 
     def _wrap_oversized_rows(self):
-        in_use = {b for _, b in self.ce}
+        in_deg: dict[str, int] = {}
+        for _, b in self.ce:
+            in_deg[b] = in_deg.get(b, 0) + 1
         t = len(self.R) - 1
         while t >= 0:
             row = self.R[t]
             if len(row) >= 2 and self._row_min_width(row) > self.S:
-                # Baseline split (matching app.js: inUse first)
-                ordered = [k for k in row if k in in_use] + [k for k in row if k not in in_use]
-                half = math.ceil(len(row) / 2)
-                first = set(ordered[:half])
-                r1 = [k for k in row if k in first]
-                r2 = [k for k in row if k not in first]
-                self.R[t : t + 1] = [r1, r2]
-                self.band[t : t + 1] = [self.band[t], self.band[t]]
+                # Prioritize heavily-used blocks on upper sub-rows so fewer trunks pass through lower rows;
+                # choose the smallest balanced row count (2, 3, ...) that fits cleanly inside stage width S.
+                orig_idx = {k: i for i, k in enumerate(row)}
+                ranked = sorted(row, key=lambda k: (-in_deg.get(k, 0), orig_idx[k]))
+                chosen_slices: list[list[str]] | None = None
+                for n_split in range(2, len(row) + 1):
+                    base, rem = divmod(len(row), n_split)
+                    slices: list[list[str]] = []
+                    pos = 0
+                    for si in range(n_split):
+                        sz = base + (1 if si < rem else 0)
+                        chunk = set(ranked[pos : pos + sz])
+                        pos += sz
+                        slices.append([k for k in row if k in chunk])
+                    chosen_slices = slices
+                    if all(self._row_min_width(sl) <= self.S for sl in slices):
+                        break
+                if chosen_slices:
+                    self.R[t : t + 1] = chosen_slices
+                    self.band[t : t + 1] = [self.band[t]] * len(chosen_slices)
             t -= 1
         # Expand W if a single row still needs slightly more than TARGET_AVAIL
         need = max((self._row_min_width(r) for r in self.R), default=0.0)
@@ -1773,8 +1830,10 @@ class HierarchyOptimizer:
         gap_traces: list[list[tuple[str, tuple]]] = [[] for _ in range(max(0, tiers - 1))]
         row_gutters: list[list[tuple[str, float, float, float]]] = [[] for _ in range(tiers)]
         need_sep = (self.sep_weight > 0.0) or compute_telemetry
-        n_sp_pts = 7
-        n_tr_pts = 5
+        n_sp_pts = 7 if (emit_svg or compute_telemetry) else 5
+        n_tr_pts = 5 if (emit_svg or compute_telemetry) else 4
+        if not (emit_svg or compute_telemetry) and samples > 8:
+            samples = 8
 
         # Paint order: foundations first, then component providers by descending fan-in
         comp_provs = sorted(
@@ -2320,24 +2379,21 @@ class HierarchyOptimizer:
                     wire += 18.0 * (n_pts - 2)
                 trunk_x = next_x
 
-        # Edge crossings among component edges
+        # Edge crossings among component edges (cached per row-membership partition!)
+        part_key = tuple(tuple(sorted(r)) for r in rows)
+        ce_pairs = self._ce_pairs_cache.get(part_key)
+        if ce_pairs is None:
+            ce_pairs = [
+                (a1, b1, a2, b2)
+                for a1, b1, a2, b2 in self._ce_disjoint
+                if row_of[b1] > row_of[a2] and row_of[b2] > row_of[a1]
+            ]
+            if len(self._ce_pairs_cache) < 512:
+                self._ce_pairs_cache[part_key] = ce_pairs
         cross = 0
-        ce = self.ce
-        n_ce = len(ce)
-        for i in range(n_ce):
-            a1, b1 = ce[i]
-            ta1 = row_of[a1]
-            tb1 = row_of[b1]
-            xa1 = cx[a1]
-            xb1 = cx[b1]
-            for j in range(i + 1, n_ce):
-                a2, b2 = ce[j]
-                if a1 == a2 or b1 == b2:
-                    continue
-                if tb1 <= row_of[a2] or row_of[b2] <= ta1:
-                    continue
-                if (xa1 - cx[a2]) * (xb1 - cx[b2]) < 0.0:
-                    cross += 1
+        for a1, b1, a2, b2 in ce_pairs:
+            if (cx[a1] - cx[a2]) * (cx[b1] - cx[b2]) < 0.0:
+                cross += 1
         return wire + 35.0 * cross
 
     def _can_place_in_row(self, k: str, target_t: int, rows: list[list[str]], extra_remove: str | None = None) -> bool:
@@ -2569,7 +2625,7 @@ class HierarchyOptimizer:
                 for r in rs:
                     rng.shuffle(r)
             pc = self._fast_order_cost(rs, fs)
-            for _ in range(5):
+            for _ in range(3 if len(self.nodes) >= 18 else 5):
                 moved = False
                 # Foundation order
                 if 2 <= len(fs) <= 4:
@@ -2635,17 +2691,18 @@ class HierarchyOptimizer:
                     break
             return pc, rs, fs
 
+        n_restarts = 2 if len(self.nodes) >= 18 else 5
         candidates = []
-        # Multi-start: deterministic current order + 4 shuffled restarts
-        for sd in range(5):
+        # Multi-start: deterministic current order + shuffled restarts
+        for sd in range(n_restarts):
             pc, rs_c, fs_c = search_orders(cur_rows, cur_f, sd)
             key_c = (tuple(tuple(r) for r in rs_c), tuple(fs_c))
             if not any(k == key_c for _, k, _, _ in candidates):
                 candidates.append((pc, key_c, rs_c, fs_c))
         candidates.sort(key=lambda x: x[0])
 
-        # Evaluate top 4 distinct orderings with the FULL true spline builder!
-        for _, _, rs_c, fs_c in candidates[:4]:
+        # Evaluate top distinct orderings with the FULL true spline builder!
+        for _, _, rs_c, fs_c in candidates[: (2 if len(self.nodes) >= 18 else 4)]:
             st_c = self.build_state(rs_c, fs_c)
             if accept(st_c):
                 cur_rows = [list(r) for r in rs_c]
@@ -2654,6 +2711,8 @@ class HierarchyOptimizer:
 
         # ---- Iteration 3: Direct spline-evaluated intra-tier swap + cross-row polish ----
         # Verify promising intra-row & cross-row swaps directly on the EXACT Bézier objective!
+        dense_graph = len(self.nodes) >= 18
+        swap_tol = 90.0 if dense_graph else 450.0
         base_proxy = self._fast_order_cost(cur_rows, cur_f)
         for t in range(len(cur_rows)):
             row = cur_rows[t]
@@ -2663,7 +2722,7 @@ class HierarchyOptimizer:
             for i in range(n):
                 for j in range(i + 1, n):
                     row[i], row[j] = row[j], row[i]
-                    if j == i + 1 or self._fast_order_cost(cur_rows, cur_f) <= base_proxy + 450.0:
+                    if (not dense_graph and j == i + 1) or self._fast_order_cost(cur_rows, cur_f) <= base_proxy + swap_tol:
                         st_c = self.build_state(cur_rows, cur_f)
                         if accept(st_c):
                             base_proxy = self._fast_order_cost(cur_rows, cur_f)
@@ -2681,7 +2740,7 @@ class HierarchyOptimizer:
                                 self._can_place_in_row(v, r1, cur_rows, u)):
                             continue
                         cur_rows[r1][i], cur_rows[r2][j] = v, u
-                        if self._fast_order_cost(cur_rows, cur_f) <= base_proxy + 450.0:
+                        if self._fast_order_cost(cur_rows, cur_f) <= base_proxy + swap_tol:
                             st_c = self.build_state(cur_rows, cur_f)
                             if accept(st_c):
                                 base_proxy = self._fast_order_cost(cur_rows, cur_f)
@@ -2724,7 +2783,7 @@ class HierarchyOptimizer:
             return floors_m, pads_m
 
         # Direct coordinate descent on individual box X positions while preserving demand-aware routing channels
-        for step in (24.0, 9.0):
+        for step in ((20.0,) if dense_graph else (24.0, 9.0)):
             ch_floors, ch_pads = cur_row_channel_floors(relax_empty=True)
             for t, row in enumerate(cur_rows):
                 lp_t, rp_t = ch_pads[t]
@@ -2776,9 +2835,12 @@ class HierarchyOptimizer:
                 lim = min(22.0, best_state["boxW"][pk] * 0.20) if self.sep_weight > 0.0 else min(14.0, best_state["boxW"][pk] * 0.12)
                 lo_p = best_state["cxPos"][pk] - lim
                 hi_p = best_state["cxPos"][pk] + lim
-                probes_p = ([cur_px - 18.0, cur_px + 18.0, cur_px - 9.0, cur_px + 9.0]
-                            if self.sep_weight > 0.0
-                            else [cur_px - 9.0, cur_px + 9.0])
+                if dense_graph:
+                    probes_p = [cur_px - 16.0, cur_px + 16.0] if self.sep_weight > 0.0 else [cur_px - 9.0, cur_px + 9.0]
+                else:
+                    probes_p = ([cur_px - 18.0, cur_px + 18.0, cur_px - 9.0, cur_px + 9.0]
+                                if self.sep_weight > 0.0
+                                else [cur_px - 9.0, cur_px + 9.0])
             accepted_any = False
             for px in probes_p:
                 nx = round(max(lo_p, min(hi_p, px)), 1)
@@ -2836,9 +2898,10 @@ class HierarchyOptimizer:
                     (0.5 * (g["l"] + g["r"]) for g in gaps if g["r"] >= g["l"] + 2.0),
                     key=lambda cx_: abs(cx_ - cur_gx),
                 )
-                probes = [c for c in gap_centers if abs(c - cur_gx) > 12.0][:2]
+                probes = [c for c in gap_centers if abs(c - cur_gx) > 12.0][: (1 if dense_graph else 2)]
                 if self.sep_weight > 0.0:
-                    probes += [cur_gx - 22.0, cur_gx + 22.0, cur_gx - 10.0, cur_gx + 10.0]
+                    probes += ([cur_gx - 18.0, cur_gx + 18.0] if dense_graph
+                               else [cur_gx - 22.0, cur_gx + 22.0, cur_gx - 10.0, cur_gx + 10.0])
                 else:
                     probes += [cur_gx - 14.0, cur_gx + 14.0]
                 accepted_g = False
@@ -3575,6 +3638,8 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
         return "&".join(parts) or "default"
 
     tasks = [(k, sub, combo_label(clist[0]), sw_val, st_val) for k, (sub, clist) in unique.items()]
+    # Longest-processing-time-first scheduling avoids worker stragglers across 4-core CI runners
+    tasks_sched = sorted(tasks, key=lambda item: -(len(item[1]["ce"]) + len(item[1]["nodes"])))
     n_workers = min(len(tasks), max(1, jobs if jobs is not None else (os.cpu_count() or 2)))
     if verbose:
         print(f"hierarchy-opt: optimizing {len(tasks)} distinct filter subgraphs ({n_workers} workers, sep_weight={sw_val:g}, sep_target={st_val:g}px)...")
@@ -3582,7 +3647,8 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
     results: list[tuple[str, str, dict]]
     if n_workers > 1 and len(tasks) > 1:
         with cf.ProcessPoolExecutor(max_workers=n_workers) as pool:
-            results = list(pool.map(_opt_worker, tasks))
+            res_map = {k: (k, lbl, res) for k, lbl, res in pool.map(_opt_worker, tasks_sched)}
+        results = [res_map[t[0]] for t in tasks]
     else:
         results = [_opt_worker(t) for t in tasks]
 
