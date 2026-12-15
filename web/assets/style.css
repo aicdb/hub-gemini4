@@ -380,15 +380,23 @@ nav.tabs a.grouped { padding-left: 7px; padding-right: 7px; }
 .h-node.empty .h-box { fill: color-mix(in srgb, var(--paper) 60%, transparent); stroke: color-mix(in srgb, var(--muted) 45%, transparent); stroke-dasharray: 5 4; }
 .h-node.empty .h-name { fill: var(--muted); font-weight: 600; }
 .h-stack { fill: var(--paper); stroke: var(--h-node-line); stroke-width: 1; }
-.h-name { fill: var(--ink); font-weight: 700; font-size: 13.5px; text-anchor: middle; }
-.h-sub, .h-sub-k, .h-sub-v { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.h-name { fill: var(--ink); font-weight: 700; font-size: 10.8px; text-anchor: middle; }
+.h-sub, .h-sub-k, .h-sub-v {
+  fill: var(--muted);
+  font-family: 'Inter', 'IBM Plex Sans', 'Roboto', 'Segoe UI', system-ui, sans-serif;
+  font-size: 8.8px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "cv05" 1, "cv11" 1, "tnum" 1;
+  letter-spacing: 0.01em;
+}
 .h-sub { text-anchor: middle; }
 .h-sub-k { text-anchor: end; }
 .h-sub-v { text-anchor: start; }
-.h-meta { fill: var(--muted); font-size: 10.5px; text-anchor: middle; font-variant-numeric: tabular-nums; opacity: 0.85; }
-.compact .h-name { font-size: 12.5px; }
-.compact .h-sub, .compact .h-sub-k, .compact .h-sub-v { font-size: 10px; }
-.compact .h-meta { font-size: 9.5px; }
+.h-meta { fill: var(--muted); font-size: 8.4px; text-anchor: middle; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.compact .h-name { font-size: 10px; }
+.compact .h-sub, .compact .h-sub-k, .compact .h-sub-v { font-size: 8px; }
+.compact .h-meta { font-size: 7.6px; }
 .h-node:hover .h-box, .h-node.on .h-box, .h-node:hover .h-slab, .h-node.on .h-slab { stroke: var(--accent); stroke-width: 1.5; }
 .h-ring { fill: none; stroke: var(--accent); stroke-width: 2; opacity: 0; }
 .h-node:focus-visible .h-ring { opacity: 1; }
@@ -400,8 +408,9 @@ nav.tabs a.grouped { padding-left: 7px; padding-right: 7px; }
 .compact .h-fname { font-size: 13px; }
 .h-fcount { fill: var(--muted); font-size: 11.5px; text-anchor: end; font-variant-numeric: tabular-nums; }
 .h-fdesc, .h-fwho { fill: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.h-fsub-k { fill: var(--muted); font-size: 11.5px; text-anchor: end; font-variant-numeric: tabular-nums; }
 .h-fwho { fill: var(--ink); }
-.compact .h-fcount, .compact .h-fdesc, .compact .h-fwho { font-size: 11px; }
+.compact .h-fcount, .compact .h-fdesc, .compact .h-fwho, .compact .h-fsub-k { font-size: 11px; }
 .h-edges { transition: opacity 0.15s; }
 .h-edges .h-elinks { display: none; }
 .h-lit { pointer-events: none; }

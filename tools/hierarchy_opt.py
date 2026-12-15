@@ -35,6 +35,14 @@ from pathlib import Path
 
 STAGES = ("pre", "partial", "full")
 EXPANDED_GROUPS = frozenset({"Aux blocks"})
+MERGED_GROUPS = {
+    "aux-dco_vco": "DCOs & VCOs",
+    "aux-ro": "DCOs & VCOs",
+    "cml-cells": "DCOs & VCOs",
+}
+MERGED_GROUP_LEAD = {
+    "DCOs & VCOs": "aux-dco_vco",
+}
 DEMOTE_TO_MODULE = frozenset({"g:SerDes Cores", "serdes-core-rx", "serdes-core-tx"})
 
 
@@ -43,27 +51,37 @@ def is_demoted_module(k: str) -> bool:
 
 
 def node_group_of(c: dict | None) -> str | None:
-    g = c.get("group") if c else None
+    if not c:
+        return None
+    cid = c.get("id")
+    if cid in MERGED_GROUPS:
+        return MERGED_GROUPS[cid]
+    g = c.get("group")
     return None if (not g or g in EXPANDED_GROUPS) else g
 
-# Target desktop wide-mode geometry constants (fits 1440px viewport with 0 horizontal scroll!)
+# Target desktop wide-mode geometry constants (80%-scaled boxes & text + tightened line spacing;
+# fits 1440px viewport with 0 horizontal scroll!)
 WIDE_MODE = {
     "wide": True,
     "gut": 144,
     "padL": 12,
     "padR": 12,
-    "nodeH": 68,
-    "subLh": 14.5,
-    "nameFs": 13.5,
-    "subFs": 11.0,
-    "metaFs": 10.5,
-    "minW": 96,
-    "maxW": 192,
+    "nodeH": 48.0,
+    "subLh": 10.5,
+    "nameLhAdd": 1.4,
+    "nameFs": 10.8,
+    "subFs": 8.8,
+    "metaFs": 8.4,
+    "slabNameFs": 14.0,
+    "slabSubFs": 11.5,
+    "minW": 77,
+    "maxW": 154,
+    "stack": 6.0,
     "gapMin": 26,
     "gapMax": 132,
     "pitch": 11.5,
     "depth": 7,
-    "r": 8,
+    "r": 7.2,
 }
 TARGET_AVAIL = 1332  # 1440px desktop viewport minus vertical scrollbar, #main padding, and panel chrome
 
@@ -124,12 +142,13 @@ _WIDE = set("MWmw@#%&")
 _SEMI_WIDE = set("ABCDEFGHKLNOPQRSTUVXYZΔΣΩ")
 
 
-def text_width(s: str, px: float, wt: int = 400) -> float:
-    """Conservative pure-Python estimate of rendered sans-serif text width in px."""
+def text_width(s: str, px: float, wt: int = 400, ls_em: float = 0.0) -> float:
+    """Conservative pure-Python estimate of rendered sans-serif (Inter / system-ui) text width in px."""
     if not s:
         return 0.0
+    st = str(s)
     tot = 0.0
-    for ch in str(s):
+    for ch in st:
         if ch in _NARROW:
             tot += 0.31
         elif ch in _SEMI_NARROW:
@@ -144,8 +163,9 @@ def text_width(s: str, px: float, wt: int = 400) -> float:
             tot += 0.66
         else:
             tot += 0.56
-    bold_f = 1.06 if wt >= 600 else 1.0
-    return tot * px * bold_f
+    wt_f = 1.06 if wt >= 600 else (1.02 if wt >= 500 else 1.0)
+    ls = max(0, len(st) - 1) * px * ls_em if ls_em else 0.0
+    return tot * px * wt_f + ls
 
 
 def wrap_lines(s: str, px: float, wt: int, max_w: float, max_lines: int = 2) -> list[str]:
@@ -256,6 +276,10 @@ def extract_subgraph(cat: dict, tech: str = "", stage: str = "full", fb: bool = 
         return None
 
     for n in nodes.values():
+        lead = MERGED_GROUP_LEAD.get(n["group"])
+        if lead and lead in n["ids"]:
+            n["ids"].remove(lead)
+            n["ids"].insert(0, lead)
         rows = [r for cid in n["ids"] for r in shown_by_id[cid]]
         n["count"] = len(rows)
         by_t = {t: 0 for t in all_techs}
@@ -837,10 +861,57 @@ def make_spine_baseline(x0: float, y0: float, x1: float, y1: float, u: float,
     ]
 
 
+def make_wide_shallow_spine(x0: float, y0: float, x1: float, y1: float, y_clear: float,
+                            u: float, aspect: float = 1.0):
+    """Smooth C1 3-cubic rounded-elbow glide for wide horizontal sweeps across compact vertical gaps.
+    Uses near-circular quarter-arc elbows (k ≈ 1/R) joined by a gentle strictly-downward glide."""
+    dx = x1 - x0
+    adx = abs(dx)
+    dy = y1 - y0
+    if dy <= 0.5:
+        return [((x0, y0), (x0, y0), (x1, y1), (x1, y1))]
+    d = 1.0 if dx >= 0 else -1.0
+    pad = min(14.0, dy * 0.28)
+    ym_lo = max(y_clear + 2.0, y0 + pad)
+    ym_hi = y1 - pad
+    ym = max(ym_lo, min(ym_hi, y0 + u * dy)) if ym_lo <= ym_hi else 0.5 * (y0 + y1)
+    top_d = max(4.0, ym - y0)
+    bot_d = max(4.0, y1 - ym)
+    ry1 = min(top_d * 0.92, max(4.0, top_d - 1.0))
+    ry2 = min(bot_d * 0.92, max(4.0, bot_d - 1.0))
+    # Guarantee clearance below y_clear on segment 0
+    k = 0.55228475
+    p0_1_y = max(y_clear, y0 + ry1 * k)
+    if y0 + ry1 < p0_1_y + 1.2:
+        ry1 = min(dy - ry2 - 0.8, p0_1_y - y0 + 1.2)
+    rx1 = min(adx * 0.36, max(4.0, ry1 * aspect))
+    rx2 = min(adx * 0.36, max(4.0, ry2 * aspect))
+    xa, ya = x0 + d * rx1, y0 + ry1
+    xb, yb = x1 - d * rx2, y1 - ry2
+    if yb <= ya + 0.4:
+        mid_y = 0.5 * (ya + yb)
+        ya = mid_y - 0.25
+        yb = mid_y + 0.25
+    gx = max(1.0, abs(xb - xa))
+    gy = max(0.5, yb - ya)
+    m = gy / gx
+    h1x = rx1 * k
+    h1y = min(ry1 * 0.35, h1x * m)
+    h2x = rx2 * k
+    h2y = min(ry2 * 0.35, h2x * m)
+    seg0 = ((x0, y0), (x0, min(ya - 0.5, p0_1_y)), (xa - d * h1x, ya - h1y), (xa, ya))
+    seg1 = ((xa, ya),
+            (xa + (xb - xa) / 3.0, ya + (yb - ya) / 3.0),
+            (xa + 2.0 * (xb - xa) / 3.0, ya + 2.0 * (yb - ya) / 3.0),
+            (xb, yb))
+    seg2 = ((xb, yb), (xb + d * h2x, yb + h2y), (x1, max(yb + 0.5, y1 - ry2 * k)), (x1, y1))
+    return [seg0, seg1, seg2]
+
+
 def make_spine_param(x0: float, y0: float, x1: float, y1: float, y_clear: float,
                      u: float, a1: float, a2: float, t1_f: float, t2_f: float, slope_f: float,
-                     one_cubic: bool = False):
-    """Parameterized smooth C1 vertical-in / vertical-out spline (1-cubic or 2-cubic).
+                     one_cubic: bool | int = False):
+    """Parameterized smooth C1 vertical-in / vertical-out spline (1-cubic, 2-cubic, or 3-cubic glide).
     For 2-cubic sweeps, horizontal elbow turns scale with vertical leg heights (d1, d2) rather than
     half_x, preventing endpoint curvature spikes on wide spans, and inflection xm shifts gently with u."""
     dx = x1 - x0
@@ -848,7 +919,9 @@ def make_spine_param(x0: float, y0: float, x1: float, y1: float, y_clear: float,
     dy = y1 - y0
     if dy <= 0.5:
         return [((x0, y0), (x0, y0), (x1, y1), (x1, y1))]
-    if one_cubic or adx < 18.0:
+    if one_cubic == 2 and adx > max(36.0, dy * 2.2):
+        return make_wide_shallow_spine(x0, y0, x1, y1, y_clear, u, aspect=t1_f)
+    if one_cubic is True or one_cubic == 1 or adx < 18.0:
         h1 = max(y_clear - y0, dy * a1)
         h2 = dy * a2
         # Keep strictly downward: dy - h1 - h2 > -0.75*sqrt(h1*h2)
@@ -1262,24 +1335,28 @@ class HierarchyOptimizer:
             (pk, es, pk in self.by_f) for pk, es in self.by_prov.items()
         ]
 
-        # Precompute intrinsic box dimensions per node (compact labels -> narrower boxes -> wider channels)
+        # Precompute intrinsic 80%-scaled box dimensions per node (compact labels -> narrower boxes -> wider channels)
         P = self.P
+        nm_pad = 19.2
+        sub_pad = 16.0
+        sub_gap = 3.2
+        meta_pad = 14.4
         for n in self.nodes.values():
-            nm_lines = ([n["label"]] if text_width(n["label"], P["nameFs"], 700) + 24 <= P["maxW"]
-                        else wrap_lines(n["label"], P["nameFs"], 700, P["maxW"] - 24, 2))
+            nm_lines = ([n["label"]] if text_width(n["label"], P["nameFs"], 700) + nm_pad <= P["maxW"]
+                        else wrap_lines(n["label"], P["nameFs"], 700, P["maxW"] - nm_pad, 2))
             n["nameLines"] = nm_lines
-            lw = max((text_width(k, P["subFs"]) for k, _ in n["subPairs"] if k), default=0.0)
-            rw = max((text_width(v, P["subFs"]) for _, v in n["subPairs"]), default=0.0)
-            sub_w = (lw + 4.0 + rw) if lw > 0 else rw
+            lw = max((text_width(k, P["subFs"], 500, 0.01) for k, _ in n["subPairs"] if k), default=0.0)
+            rw = max((text_width(v, P["subFs"], 500, 0.01) for _, v in n["subPairs"]), default=0.0)
+            sub_w = (lw + sub_gap + rw) if lw > 0 else rw
             need_w = max(
                 P["minW"],
-                max(text_width(s, P["nameFs"], 700) + 24.0 for s in nm_lines),
-                sub_w + 20.0,
-                text_width(n["metaText"], P["metaFs"]) + 18.0,
+                max(text_width(s, P["nameFs"], 700) + nm_pad for s in nm_lines),
+                sub_w + sub_pad,
+                text_width(n["metaText"], P["metaFs"]) + meta_pad,
             )
             n["needW"] = min(P["maxW"], math.ceil(need_w))
             n["needH"] = P["nodeH"] + max(0, n["nSubLines"] - 1) * P["subLh"] + (
-                P["nameFs"] + 2.5 if len(nm_lines) > 1 else 0.0
+                P["nameFs"] + P["nameLhAdd"] if len(nm_lines) > 1 else 0.0
             )
 
         # Build initial rows & bands grouped by logical tier_lv (with intra-tier sub-rows for intra-tier edges)
@@ -1396,11 +1473,12 @@ class HierarchyOptimizer:
         if cached is not None:
             return cached
         P = self.P
+        st_off = P["stack"]
         non_g = [self.nodes[k]["needW"] for k in row if not self.nodes[k]["group"]]
-        if non_g and (max(non_g) - min(non_g) <= 22):
+        if non_g and (max(non_g) - min(non_g) <= 18):
             uni_w = max(non_g)
             w_uni = {k: max(uni_w, self.nodes[k]["needW"]) if self.nodes[k]["group"] else uni_w for k in row}
-            stack = 8 if any(self.nodes[k]["group"] for k in row) else 0
+            stack = st_off if any(self.nodes[k]["group"] for k in row) else 0
             tot_uni = sum(w_uni.values()) + max(0, len(row) - 1) * P["gapMin"] + stack + 24
             res = w_uni if tot_uni <= self.S else {k: float(self.nodes[k]["needW"]) for k in row}
         else:
@@ -1411,7 +1489,7 @@ class HierarchyOptimizer:
     def _row_min_width(self, row: list[str]) -> float:
         P = self.P
         ws = self._row_box_widths(row)
-        stack = 8 if any(self.nodes[k]["group"] for k in row) else 0
+        stack = P["stack"] if any(self.nodes[k]["group"] for k in row) else 0
         return sum(ws.values()) + max(0, len(row) - 1) * P["gapMin"] + stack + 24
 
     def _wrap_oversized_rows(self):
@@ -1455,30 +1533,45 @@ class HierarchyOptimizer:
         if not self.foundations:
             return 0.0
         P = self.P
+        fn_fs = P["slabNameFs"]
+        fs_fs = P["slabSubFs"]
         k = len(self.foundations)
         slab_w = (self.S - (k - 1) * 16.0) / k
         tw = slab_w - 38.0
         max_lines = 1
         for fn in self.foundations:
-            cnt_fits = text_width(fn["label"], P["nameFs"] + 0.5, 700) + text_width(fn["cnt"], P["subFs"]) + 40 <= slab_w
+            cnt_fits = text_width(fn["label"], fn_fs, 700) + text_width(fn["cnt"], fs_fs) + 40 <= slab_w
             n_lines = 0 if cnt_fits else 1
             dlines = [abbr_tech(s.strip()) for s in str(fn["desc"]).split("\n") if s.strip()]
             pairs = []
             for s in dlines:
                 m = re.match(r"^([^:]+:)\s*(.*)$", s)
                 pairs.append((m.group(1), m.group(2)) if m else ("", s))
-            kw = max((text_width(k_, P["subFs"]) for k_, _ in pairs if k_), default=0.0)
+            kw = max((text_width(k_, fs_fs) for k_, _ in pairs if k_), default=0.0)
             for k_, v_ in pairs:
                 if k_ and kw + 5 + 60 <= tw:
                     vw = tw - kw - 5
-                    n_lines += len(wrap_lines(v_, P["subFs"], 400, vw, 6))
+                    n_lines += len(wrap_lines(v_, fs_fs, 400, vw, 6))
                 else:
                     full = f"{k_} {v_}" if k_ else v_
-                    n_lines += len(wrap_lines(full, P["subFs"], 400, tw, 6))
+                    n_lines += len(wrap_lines(full, fs_fs, 400, tw, 6))
             if fn["who"]:
-                n_lines += len(wrap_lines(fn["who"], P["subFs"], 400, tw, 4))
+                n_lines += len(wrap_lines(fn["who"], fs_fs, 400, tw, 4))
             max_lines = max(max_lines, n_lines)
         return 36.0 + 17.0 * max_lines
+
+    def _base_gap_h(self, t: int, FL: int, nl: int) -> float:
+        """Scale vertical gap height by actual connection clutter (horizontal tracks nl) and boundary type."""
+        is_fl = (t + 1 == FL)
+        is_inter_comp = (not is_fl) and (self.band[t] != self.band[t + 1])
+        if is_fl:
+            return min(48.0, max(38.0, 38.0 + max(0, nl - 1) * 6.0))
+        if is_inter_comp:
+            return min(104.0, max(44.0, 42.0 + nl * 3.2))
+        # Intra-tier gap: keep TIER 1 (bottom component band) sub-rows crisp & compact (22-35px)
+        if self.band[t] == self.max_tier_lv:
+            return min(35.0, 22.0 + min(nl, 6) * 2.1)
+        return min(80.0, (24.0 + nl * 2.5) if nl <= 5 else (36.5 + (nl - 5) * 3.6))
 
     # ------------------------------------------------------------------------- State construction & routing
     def build_state(self, rows: list[list[str]], f_order: list[str],
@@ -1522,13 +1615,14 @@ class HierarchyOptimizer:
                     x_pos[k] = box_x[k]
                     cx_pos[k] = box_x[k] + 0.5 * box_w[k]
             else:
-                sw = sum(box_w[k] + (8.0 if self.nodes[k]["group"] else 0.0) for k in row)
+                st_off = P["stack"]
+                sw = sum(box_w[k] + (st_off if self.nodes[k]["group"] else 0.0) for k in row)
                 g = max(P["gapMin"], min(P["gapMax"], (self.S - sw) / max(1.0, n - 0.35))) if n > 1 else 0.0
                 x = self.sx0 + 0.5 * (self.S - (sw + (n - 1) * g))
                 for k in row:
                     x_pos[k] = x
                     cx_pos[k] = x + 0.5 * box_w[k]
-                    x += box_w[k] + (8.0 if self.nodes[k]["group"] else 0.0) + g
+                    x += box_w[k] + (st_off if self.nodes[k]["group"] else 0.0) + g
 
         # Foundation slab placements
         slab_w = (self.S - (len(f_order) - 1) * 16.0) / len(f_order) if f_order else 0.0
@@ -1555,7 +1649,7 @@ class HierarchyOptimizer:
             gaps = []
             prev_r = self.sx0 - P["padL"]
             for idx_k, k in enumerate(rows[t]):
-                stack_x = 8.0 if self.nodes[k]["group"] else 0.0
+                stack_x = P["stack"] if self.nodes[k]["group"] else 0.0
                 raw_w = x_pos[k] - prev_r
                 clr = min(15.0, max(10.0, raw_w * 0.20)) if idx_k > 0 else 10.0
                 gaps.append({
@@ -1712,11 +1806,11 @@ class HierarchyOptimizer:
             cnt = len(outs)
             if cnt:
                 if not baseline_mode and self.sep_weight > 0.0:
-                    inset = 12.0
-                    max_sp = min(36.0, max(26.0, 4.0 + self.sep_target * 1.4))
+                    inset = 10.0
+                    max_sp = min(30.0, max(22.0, 4.0 + self.sep_target * 1.4))
                 else:
-                    inset = 16.0
-                    max_sp = 26.0
+                    inset = 12.8
+                    max_sp = 22.0
                 sp = min(max_sp, (box_w[k] - 2.0 * inset) / (cnt - 1)) if cnt > 1 else 0.0
                 half_span = 0.5 * (cnt - 1) * sp
                 shift = outport_shift.get(k, 0.0) if outport_shift else 0.0
@@ -1733,7 +1827,7 @@ class HierarchyOptimizer:
                 t = row_of[k]
                 px = cx_pos[k]
                 if inport_x and k in inport_x:
-                    lim = min(22.0, box_w[k] * 0.20) if (not baseline_mode and self.sep_weight > 0.0) else min(14.0, box_w[k] * 0.12)
+                    lim = min(18.0, box_w[k] * 0.20) if (not baseline_mode and self.sep_weight > 0.0) else min(12.0, box_w[k] * 0.12)
                     px = max(cx_pos[k] - lim, min(cx_pos[k] + lim, inport_x[k]))
                 for e in ins:
                     edge_xs[edge_idx[id(e)]][t] = px
@@ -1787,34 +1881,34 @@ class HierarchyOptimizer:
             gap_segs.append(segs)
             total_crossings += cross
 
-        # Vertical coordinates (relative to topH = 0): keep intra-tier rows compact while adding
-        # clear extra vertical breathing room across inter-tier boundaries
+        # Vertical coordinates (relative to topH = 0): scale gap heights by connection clutter so
+        # clean gaps (TIER 1 sub-rows, TIER 1->TIER 0) stay compact while busy upper gaps keep breathing room
+        st_off = P["stack"]
         def row_h_fn(t: int) -> float:
             if t == FL:
                 return self.slabH + P["depth"]
-            return node_h[t] + (8.0 if any(self.nodes[k]["group"] for k in rows[t]) else 0.0)
+            return node_h[t] + (st_off if any(self.nodes[k]["group"] for k in rows[t]) else 0.0)
 
         row_top: list[float] = []
         gap_h: list[float] = []
-        y = 24.0
+        y = 20.0
         for t in range(tiers):
             row_top.append(y)
             y += row_h_fn(t)
             if t < tiers - 1:
                 nl = gap_tracks[t]
-                is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
-                base_gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
-                extra_gh = max(0.0, min(48.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
-                gh = base_gh + (32.0 if is_inter else 0.0) + extra_gh
+                base_gh = self._base_gap_h(t, FL, nl)
+                extra_gh = max(0.0, min(44.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
+                gh = base_gh + extra_gh
                 gap_h.append(gh)
                 y += gh
-        H_body = int(math.ceil(y + 24.0))
+        H_body = int(math.ceil(y + 20.0))
 
         # Box AABBs for exact collision checking
         all_boxes = []
         for t, row in enumerate(rows):
             for k in row:
-                st = 8.0 if self.nodes[k]["group"] else 0.0
+                st = st_off if self.nodes[k]["group"] else 0.0
                 all_boxes.append((k, t, x_pos[k], row_top[t], x_pos[k] + box_w[k] + st, row_top[t] + node_h[t] + st))
         for fk in f_order:
             all_boxes.append((fk, FL, x_pos[fk], row_top[FL], x_pos[fk] + box_w[fk], row_top[FL] + self.slabH + P["depth"]))
@@ -1929,7 +2023,7 @@ class HierarchyOptimizer:
 
                 for e in fresh:
                     ak = e["a"]
-                    y0 = row_top[t] + node_h[t] + (8.0 if self.nodes[ak]["group"] else 0.0)
+                    y0 = row_top[t] + node_h[t] + (st_off if self.nodes[ak]["group"] else 0.0)
                     ex0 = edge_xs[edge_idx[id(e)]][t]
                     raw.append({"x": ex0, "yTop": y0, "w": 1, "es": [e]})
                     if emit_svg:
@@ -2014,10 +2108,14 @@ class HierarchyOptimizer:
                         spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top, u_p, a1, a2, b1, b2, sf, one_c)
                     else:
                         adx = abs(x_target - outer["x"])
+                        dy_s = y_merge - outer["yTop"]
                         u_def = max(0.32, u_flex) if len(side) > 1 else u_flex
                         if adx < 55.0:
                             spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
                                                      u_def, 0.58, 0.54 if multi_side else 0.58, 1.5, 1.5, 0.35, one_cubic=True)
+                        elif dy_s < 52.0 and adx > dy_s * 3.2:
+                            spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                     u_def, 0.88, 0.88, 1.0, 1.0, 0.24, one_cubic=2)
                         else:
                             spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
                                                      u_def, 0.88, 0.84 if multi_side else 0.88,
@@ -2197,7 +2295,7 @@ class HierarchyOptimizer:
                 ak, bk = e["a"], e["b"]
                 ta, tb = row_of[ak], row_of[bk]
                 x0 = edge_xs[i][ta]
-                y0 = row_top[ta] + node_h[ta] + (8.0 if self.nodes[ak]["group"] else 0.0)
+                y0 = row_top[ta] + node_h[ta] + (st_off if self.nodes[ak]["group"] else 0.0)
                 xe = edge_xs[i][tb]
                 ye = row_top[tb]
                 tip_y = ye - 2.2
@@ -2304,8 +2402,10 @@ class HierarchyOptimizer:
                 cx[k] = x + 0.5 * wk
                 x += wk + g
             ry[t] = y
-            is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
-            y += nh + (8.0 if has_g else 0.0) + (84.0 if is_inter else 52.0)
+            is_fl = (t + 1 == FL)
+            is_inter_comp = (not is_fl) and (self.band[t] != self.band[t + 1])
+            intra_g = 30.0 if self.band[t] == self.max_tier_lv else 56.0
+            y += nh + (P["stack"] if has_g else 0.0) + (84.0 if is_inter_comp else (42.0 if is_fl else intra_g))
         slab_w = 0.0
         if f_order:
             slab_w = (S - (len(f_order) - 1) * 16.0) / len(f_order)
@@ -2415,7 +2515,7 @@ class HierarchyOptimizer:
         inter-node routing channels so pass-through bundles stay spacious and uncluttered."""
         P = self.P
         n = len(row)
-        widths = [box_w[k] + (8.0 if self.nodes[k]["group"] else 0.0) for k in row]
+        widths = [box_w[k] + (P["stack"] if self.nodes[k]["group"] else 0.0) for k in row]
         kp_l = gap_pass.get((t, 0), 0)
         kp_r = gap_pass.get((t, n), 0)
         left_pad = max(0.0, (14.0 + kp_l * 13.0) - P["padL"]) if kp_l else 0.0
@@ -2612,6 +2712,26 @@ class HierarchyOptimizer:
         st1 = self.build_state(cur_rows, cur_f)
         if not accept(st1):
             cur_rows = [list(r) for r in best_state["rows"]]
+        # Also test balancing any lopsided non-bottom multi-row tier (e.g. TIER 2 1+7 -> 4+4) directly under true J
+        for b_id, r_indices in band_rows.items():
+            if len(r_indices) != 2 or b_id == self.max_tier_lv:
+                continue
+            r_top, r_bot = r_indices[0], r_indices[1]
+            if len(cur_rows[r_bot]) - len(cur_rows[r_top]) >= 3:
+                bal_rows = [list(r) for r in cur_rows]
+                # Move highest in-degree (from above) legal blocks up to balance the two sub-rows
+                in_deg_top = {k: sum(1 for e in self.by_prov.get(k, []) if e["a"] not in set(bal_rows[r_top] + bal_rows[r_bot]))
+                              for k in bal_rows[r_bot]}
+                movable = [k for k in sorted(bal_rows[r_bot], key=lambda x: (-in_deg_top.get(x, 0), self.nodes[x]["ord"]))
+                           if self._can_place_in_row(k, r_top, bal_rows)]
+                need_mv = (len(bal_rows[r_bot]) - len(bal_rows[r_top])) // 2
+                for k in movable[:need_mv]:
+                    bal_rows[r_bot].remove(k)
+                    bal_rows[r_top].append(k)
+                if len(bal_rows[r_top]) > len(cur_rows[r_top]):
+                    st_bal = self.build_state(bal_rows, cur_f)
+                    if accept(st_bal):
+                        cur_rows = [list(r) for r in bal_rows]
         history.append({"iter": 1, "stage": "intra-tier row moves", **best_state["metrics"]})
 
         # ---- Iteration 2: Unconstrained intra-tier ordering (exhaustive small rows + multi-start swaps/relocations) ----
@@ -2783,17 +2903,18 @@ class HierarchyOptimizer:
             return floors_m, pads_m
 
         # Direct coordinate descent on individual box X positions while preserving demand-aware routing channels
+        st_off = self.P["stack"]
         for step in ((20.0,) if dense_graph else (24.0, 9.0)):
             ch_floors, ch_pads = cur_row_channel_floors(relax_empty=True)
             for t, row in enumerate(cur_rows):
                 lp_t, rp_t = ch_pads[t]
                 for idx_i, k in enumerate(row):
-                    w_k = best_state["boxW"][k] + (8.0 if self.nodes[k]["group"] else 0.0)
+                    w_k = best_state["boxW"][k] + (st_off if self.nodes[k]["group"] else 0.0)
                     g_left = ch_floors.get((t, idx_i - 1), 28.0) if idx_i > 0 else 0.0
                     g_right = ch_floors.get((t, idx_i), 28.0) if idx_i < len(row) - 1 else 0.0
                     lo_k = (self.sx0 + lp_t) if idx_i == 0 else (
                         box_x[row[idx_i - 1]] + best_state["boxW"][row[idx_i - 1]]
-                        + (8.0 if self.nodes[row[idx_i - 1]]["group"] else 0.0) + g_left
+                        + (st_off if self.nodes[row[idx_i - 1]]["group"] else 0.0) + g_left
                     )
                     hi_k = (self.sx1 - rp_t - w_k) if idx_i == len(row) - 1 else (box_x[row[idx_i + 1]] - w_k - g_right)
                     if hi_k <= lo_k + 1.0:
@@ -2832,7 +2953,7 @@ class HierarchyOptimizer:
                             if self.sep_weight > 0.0
                             else [bary, cur_px - 45.0, cur_px + 45.0, cur_px - 18.0, cur_px + 18.0])
             else:
-                lim = min(22.0, best_state["boxW"][pk] * 0.20) if self.sep_weight > 0.0 else min(14.0, best_state["boxW"][pk] * 0.12)
+                lim = min(18.0, best_state["boxW"][pk] * 0.20) if self.sep_weight > 0.0 else min(12.0, best_state["boxW"][pk] * 0.12)
                 lo_p = best_state["cxPos"][pk] - lim
                 hi_p = best_state["cxPos"][pk] + lim
                 if dense_graph:
@@ -2918,11 +3039,21 @@ class HierarchyOptimizer:
                     else:
                         gutter_pref.pop((pk, t), None)
 
-        # Adapt inter-tier / intra-tier gap heights directly under J for smoothness and trace separation
+        # Adapt cluttered gap heights directly under J for smoothness and trace separation
+        # (keep clean low-clutter gaps — TIER 1 sub-rows and TIER 1->TIER 0 — compact)
         n_gaps = len(best_state["gapH"])
+        fl_idx = len(cur_rows)
         for t_g in range(n_gaps):
+            if t_g + 1 == fl_idx:
+                continue
+            if self.band[t_g] == self.band[t_g + 1] == self.max_tier_lv:
+                continue
+            nl_g = best_state["gapTracks"][t_g]
+            if nl_g <= 5:
+                continue
+            cands_ex = (10.0, 22.0, 34.0, 44.0) if nl_g >= 10 else (8.0, 16.0, 24.0)
             best_ex = gap_h_extra.get(t_g, 0.0)
-            for cand_ex in (10.0, 22.0, 34.0, 46.0):
+            for cand_ex in cands_ex:
                 gap_h_extra[t_g] = cand_ex
                 st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                         inport_x=inport_x, outport_shift=outport_shift,
@@ -2992,12 +3123,12 @@ class HierarchyOptimizer:
             for idx_i, k in enumerate(row):
                 if k not in self.by_user and k not in self.by_prov:
                     continue
-                w_k = best_state["boxW"][k] + (8.0 if self.nodes[k]["group"] else 0.0)
+                w_k = best_state["boxW"][k] + (st_off if self.nodes[k]["group"] else 0.0)
                 g_left = ch_floors8.get((t, idx_i - 1), 28.0) if idx_i > 0 else 0.0
                 g_right = ch_floors8.get((t, idx_i), 28.0) if idx_i < len(row) - 1 else 0.0
                 lo_k = (self.sx0 + lp_t) if idx_i == 0 else (
                     box_x[row[idx_i - 1]] + best_state["boxW"][row[idx_i - 1]]
-                    + (8.0 if self.nodes[row[idx_i - 1]]["group"] else 0.0) + g_left
+                    + (st_off if self.nodes[row[idx_i - 1]]["group"] else 0.0) + g_left
                 )
                 hi_k = (self.sx1 - rp_t - w_k) if idx_i == len(row) - 1 else (box_x[row[idx_i + 1]] - w_k - g_right)
                 if hi_k <= lo_k + 1.0:
@@ -3155,16 +3286,17 @@ class HierarchyOptimizer:
         sep_w = self.sep_weight
         sep_t = self.sep_target
 
+        st_off = P["stack"]
         all_boxes = []
         for t, row in enumerate(rows):
             for k in row:
-                st = 8.0 if self.nodes[k]["group"] else 0.0
+                st = st_off if self.nodes[k]["group"] else 0.0
                 all_boxes.append((k, t, x_pos[k], row_top[t], x_pos[k] + box_w[k] + st, row_top[t] + node_h[t] + st))
         for fk in state["fOrder"]:
             all_boxes.append((fk, FL, x_pos[fk], row_top[FL], x_pos[fk] + box_w[fk], row_top[FL] + self.slabH + P["depth"]))
 
         def row_h_fn(t: int) -> float:
-            return node_h[t] + (8.0 if any(self.nodes[k]["group"] for k in rows[t]) else 0.0)
+            return node_h[t] + (st_off if any(self.nodes[k]["group"] for k in rows[t]) else 0.0)
 
         boxes_by_gap = [[b for b in all_boxes if b[1] in (tg, tg + 1)] for tg in range(n_gaps)]
 
@@ -3221,7 +3353,7 @@ class HierarchyOptimizer:
                     raw.append({"x": edge_xs[edge_idx[id(cont[0])]][t], "yTop": gap_top, "w": len(cont)})
                 for e in fresh:
                     ak = e["a"]
-                    y0 = row_top[t] + node_h[t] + (8.0 if self.nodes[ak]["group"] else 0.0)
+                    y0 = row_top[t] + node_h[t] + (st_off if self.nodes[ak]["group"] else 0.0)
                     raw.append({"x": edge_xs[edge_idx[id(e)]][t], "yTop": y0, "w": 1})
                 streams = []
                 for u_item in raw:
@@ -3425,6 +3557,26 @@ class HierarchyOptimizer:
                                         best_cubics = c
                                         best_seg = seg_c
 
+                    # Candidate 3-cubic smooth rounded-elbow glide (ideal for wide sweeps in compact gaps!)
+                    dy_sp = y_merge - outer["yTop"]
+                    if dy_sp < 58.0 and adx > max(36.0, dy_sp * 2.2):
+                        u_3c_set = {0.5, round(max(u_lo_sp, min(u_hi_sp, u_base)), 3)}
+                        if sep_w > 0.0:
+                            u_3c_set.update({0.36, 0.64})
+                        for u_p in sorted(u_3c_set):
+                            for asp in (1.0, 1.25):
+                                c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
+                                                     u_p, 0.88, 0.88, asp, asp, 0.24, one_cubic=2)
+                                sc, seg_c = eval_cand(c, 0.01, hw0_sp, hw1_sp, 5)
+                                if sc is not None:
+                                    if has_tribs:
+                                        sc += trib_coupling_pen(c)
+                                    if sc < best_sc:
+                                        best_sc = sc
+                                        best_sp = (u_p, 0.88, 0.88, asp, asp, 0.24, 2)
+                                        best_cubics = c
+                                        best_seg = seg_c
+
                     # Candidate 2-cubic curves
                     if adx >= 28.0:
                         if sep_w > 0.0:
@@ -3619,8 +3771,8 @@ def precompute_hierarchy(catalog: dict, verbose: bool = True, jobs: int | None =
             prev_sub, clist = unique[k]
             clist.append((tech, stage, fb, ver))
             for nk, nd in sub["nodes"].items():
-                w_new = max((text_width(a, WIDE_MODE["subFs"]) + text_width(b, WIDE_MODE["subFs"]) for a, b in nd["subPairs"]), default=0.0)
-                w_old = max((text_width(a, WIDE_MODE["subFs"]) + text_width(b, WIDE_MODE["subFs"]) for a, b in prev_sub["nodes"][nk]["subPairs"]), default=0.0)
+                w_new = max((text_width(a, WIDE_MODE["subFs"], 500, 0.01) + text_width(b, WIDE_MODE["subFs"], 500, 0.01) for a, b in nd["subPairs"]), default=0.0)
+                w_old = max((text_width(a, WIDE_MODE["subFs"], 500, 0.01) + text_width(b, WIDE_MODE["subFs"], 500, 0.01) for a, b in prev_sub["nodes"][nk]["subPairs"]), default=0.0)
                 if w_new > w_old:
                     prev_sub["nodes"][nk]["subPairs"] = nd["subPairs"]
 

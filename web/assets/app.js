@@ -397,8 +397,20 @@ function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTi
 /** the one design count used everywhere (nav badges, overview cards, hierarchy nodes) */
 const shownRows = (c) => c.rows.filter((r) => passGlobalRow(r) && resolveMask(r[3], r[5], r[6] ?? r[3]));
 const HIER_EXPANDED_GROUPS = new Set(['Aux blocks']);
+const HIER_MERGED_GROUPS = {
+  'aux-dco_vco': 'DCOs & VCOs',
+  'aux-ro': 'DCOs & VCOs',
+  'cml-cells': 'DCOs & VCOs',
+};
+const HIER_MERGED_LEAD = {
+  'DCOs & VCOs': 'aux-dco_vco',
+};
 const isDemotedModule = (k) => k === 'g:SerDes Cores' || k.startsWith('serdes-core-');
-const hierNodeGroup = (c) => (c?.group && !HIER_EXPANDED_GROUPS.has(c.group) ? c.group : null);
+const hierNodeGroup = (c) => {
+  if (!c) return null;
+  if (HIER_MERGED_GROUPS[c.id]) return HIER_MERGED_GROUPS[c.id];
+  return c.group && !HIER_EXPANDED_GROUPS.has(c.group) ? c.group : null;
+};
 const TIER_TITLES = { 3: 'Tier 3 · IP', 2: 'Tier 2 · Module', 1: 'Tier 1 · Building blocks' };
 function catalogComponentTiers() {
   const comps = CAT.components || [];
@@ -481,6 +493,7 @@ function renderTabs() {
    widening organic rivers. Pointing at or focusing a block traces its links and spells them out in the caption
    under the drawing; the <details> list repeats everything as text. */
 const HIER = { ctx: null, font: '', avail: 0, info: new Map(), hint: '', quiet: false };
+const HIER_SUB_FONT = "'Inter', 'IBM Plex Sans', 'Roboto', 'Segoe UI', system-ui, sans-serif";
 /** Deterministic dual 32-bit FNV-1a hash matching tools/hierarchy_opt.py:sig_hash */
 function hierSigHash(sig) {
   const b = new TextEncoder().encode(sig);
@@ -499,16 +512,18 @@ function hierAvail() {
   const cs = getComputedStyle(m);
   return Math.floor(m.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 38);
 }
-/** rendered text width (px) in the page font, so boxes are sized before the SVG exists */
-function hierTextW(s, px, wt = 400) {
+/** rendered text width (px) in the page font (or an explicit font/tracking), so boxes are sized before the SVG exists */
+function hierTextW(s, px, wt = 400, font = null, lsEm = 0) {
   if (!HIER.ctx) { HIER.ctx = document.createElement('canvas').getContext('2d'); HIER.font = getComputedStyle(document.body).fontFamily; }
-  HIER.ctx.font = `${wt} ${px}px ${HIER.font}`;
-  return HIER.ctx.measureText(String(s)).width;
+  HIER.ctx.font = `${wt} ${px}px ${font || HIER.font}`;
+  const str = String(s);
+  return HIER.ctx.measureText(str).width + (lsEm && str.length > 1 ? (str.length - 1) * px * lsEm : 0);
 }
-function hierFit(s, px, wt, max) {
+const hierSubTextW = (s, px) => hierTextW(s, px, 500, HIER_SUB_FONT, 0.01);
+function hierFit(s, px, wt, max, font = null, lsEm = 0) {
   s = String(s);
-  if (hierTextW(s, px, wt) <= max) return s;
-  while (s.length > 1 && hierTextW(`${s}…`, px, wt) > max) s = s.slice(0, -1);
+  if (hierTextW(s, px, wt, font, lsEm) <= max) return s;
+  while (s.length > 1 && hierTextW(`${s}…`, px, wt, font, lsEm) > max) s = s.slice(0, -1);
   return `${s.trimEnd()}…`;
 }
 function hierWrap(s, px, wt, max, lines = 2) {
@@ -627,6 +642,11 @@ function hierarchyHtml() {
   });
   if (!N.size) return '';
   for (const n of N.values()) {
+    const lead = HIER_MERGED_LEAD[n.group];
+    if (lead) {
+      const li = n.ids.indexOf(lead);
+      if (li > 0) { n.ids.splice(li, 1); n.ids.unshift(lead); }
+    }
     const rows = n.ids.flatMap((id) => shownById.get(id));
     n.count = rows.length;
     n.byTech = Object.fromEntries(allTechs.map((t) => [t, 0]));
@@ -753,28 +773,29 @@ function hierarchyHtml() {
   let R, band, P, W, sx0, sx1, stageW, gapTracks = [], gapSegs = [], rowTop = [], gapH = [], H = 0, topH = 0, emptyH = 54, topBandH = 82;
 
   const fillSlabLines = () => {
+    const fnFs = P.slabNameFs || (P.wide ? 14 : 13), fsFs = P.slabSubFs || (P.wide ? 11.5 : 11);
     for (const fn of F) {
       const tw = fn.w - 38;
       fn.lines = [];
-      fn.cntFits = hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 40 <= fn.w;
-      if (!fn.cntFits) fn.lines.push({ cls: 'h-fdesc', text: hierFit(fn.cnt, P.subFs, 400, tw) });
+      fn.cntFits = hierTextW(fn.label, fnFs, 700) + hierTextW(fn.cnt, fsFs) + 40 <= fn.w;
+      if (!fn.cntFits) fn.lines.push({ cls: 'h-fdesc', text: hierFit(fn.cnt, fsFs, 400, tw) });
       const pairs = dlines(fn).map((s) => {
         const m = s.match(/^([^:]+:)\s*(.*)$/);
         return m ? [m[1], m[2]] : ['', s];
       });
-      const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
+      const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, fsFs) : 0)));
       fn.colonX = kw ? fn.x + 16 + kw : 0;
       for (const [k, v] of pairs) {
         if (k && kw + 5 + 60 <= tw) {
           const vw = tw - kw - 5;
-          const wrapped = hierTextW(v, P.subFs) <= vw ? [v] : hierWrap(v, P.subFs, 400, vw, 6);
+          const wrapped = hierTextW(v, fsFs) <= vw ? [v] : hierWrap(v, fsFs, 400, vw, 6);
           wrapped.forEach((ws, i) => fn.lines.push({ cls: 'h-fdesc', k: i === 0 ? k : '', v: ws }));
         } else {
           const full = k ? `${k} ${v}` : v;
-          hierWrap(full, P.subFs, 400, tw, 6).forEach((ws) => fn.lines.push({ cls: 'h-fdesc', text: ws }));
+          hierWrap(full, fsFs, 400, tw, 6).forEach((ws) => fn.lines.push({ cls: 'h-fdesc', text: ws }));
         }
       }
-      if (fn.who) hierWrap(fn.who, P.subFs, 400, tw, 4).forEach((s) => fn.lines.push({ cls: 'h-fwho', text: s }));
+      if (fn.who) hierWrap(fn.who, fsFs, 400, tw, 4).forEach((s) => fn.lines.push({ cls: 'h-fwho', text: s }));
     }
   };
 
@@ -782,14 +803,15 @@ function hierarchyHtml() {
     /* ---- fast O(1) path: consume CI-precalculated iteratively optimized layout & spline rivers */
     P = {
       wide: true, gut: pre.gut, padL: pre.padL, padR: pre.padR,
-      nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5,
-      minW: 96, maxW: 192, depth: 7, r: 8,
+      nodeH: 48, subLh: 10.5, nameLhAdd: 1.4, nameFs: 10.8, subFs: 8.8, metaFs: 8.4,
+      slabNameFs: 14, slabSubFs: 11.5,
+      minW: 77, maxW: 154, stack: 6, depth: 7, r: 7.2,
       h: pre.nodeH.slice(), slabH: pre.slabH,
     };
-    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 24 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 24, 2));
+    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 19.2 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 19.2, 2));
     P.subW = (n) => {
-      const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierTextW(v, P.subFs)));
-      return { ps, lw, rw, w: lw ? lw + 4 + rw : rw };
+      const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierSubTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierSubTextW(v, P.subFs)));
+      return { ps, lw, rw, w: lw ? lw + 3.2 + rw : rw };
     };
     R = [];
     band = [];
@@ -821,7 +843,7 @@ function hierarchyHtml() {
       const needSlabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
       if (needSlabH > P.slabH) { slabExtra = needSlabH - P.slabH; P.slabH = needSlabH; }
     }
-    emptyH = 54; topBandH = emptyH + 56; topH = TOP_TIERS.length * topBandH;
+    emptyH = 44; topBandH = emptyH + 46; topH = TOP_TIERS.length * topBandH;
     W = pre.W;
     sx0 = P.gut + P.padL; sx1 = W - P.padR; stageW = sx1 - sx0;
     rowTop = pre.rowTop.map((v) => v + topH);
@@ -903,31 +925,31 @@ function hierarchyHtml() {
   };
   relevel();
   const MODES = {
-    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 96, maxW: 192, gapMin: 34, gapMax: 144, pitch: 11.5, depth: 7, gapH: 38, r: 8 },
-    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 68, subLh: 14.5, nameFs: 13.5, subFs: 11, metaFs: 10.5, minW: 92, maxW: 184, gapMin: 28, gapMax: 124, pitch: 11.0, depth: 7, gapH: 36, r: 8 },
-    compact: { wide: false, gut: 34, padL: 14, padR: 14, nodeH: 62, subLh: 13.5, nameFs: 12.5, subFs: 10, metaFs: 9.5, minW: 84, maxW: 164, gapMin: 24, gapMax: 92, pitch: 9.5, depth: 6, gapH: 34, r: 7 },
+    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 48, subLh: 10.5, nameLhAdd: 1.4, nameFs: 10.8, subFs: 8.8, metaFs: 8.4, slabNameFs: 14, slabSubFs: 11.5, minW: 77, maxW: 154, stack: 6, gapMin: 30, gapMax: 144, pitch: 11.5, depth: 7, gapH: 32, r: 7.2 },
+    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 48, subLh: 10.5, nameLhAdd: 1.4, nameFs: 10.8, subFs: 8.8, metaFs: 8.4, slabNameFs: 14, slabSubFs: 11.5, minW: 74, maxW: 148, stack: 6, gapMin: 26, gapMax: 124, pitch: 11.0, depth: 7, gapH: 30, r: 7.2 },
+    compact: { wide: false, gut: 34, padL: 14, padR: 14, nodeH: 44, subLh: 9.6, nameLhAdd: 1.2, nameFs: 10, subFs: 8, metaFs: 7.6, slabNameFs: 13, slabSubFs: 11, minW: 68, maxW: 132, stack: 5, gapMin: 22, gapMax: 92, pitch: 9.5, depth: 6, gapH: 28, r: 6 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
     if (tight) Object.assign(P, { padL: 8, padR: 8, gapMin: P.gapMin - 6, minW: P.minW - 6 });   // to avoid a short scroll
     const room = avail - P.gut - P.padL - P.padR;
     // a name too long for the widest box wraps onto two lines (and makes its tier's boxes taller)
-    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 24 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 24, 2));
+    P.names = (n) => (hierTextW(n.label, P.nameFs, 700) + 19.2 <= P.maxW ? [n.label] : hierWrap(n.label, P.nameFs, 700, P.maxW - 19.2, 2));
     P.subW = (n) => {
-      const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierTextW(v, P.subFs)));
-      return { ps, lw, rw, w: lw ? lw + 4 + rw : rw };
+      const ps = subPairs(n), lw = Math.max(0, ...ps.map(([k]) => (k ? hierSubTextW(k, P.subFs) : 0))), rw = Math.max(0, ...ps.map(([, v]) => hierSubTextW(v, P.subFs)));
+      return { ps, lw, rw, w: lw ? lw + 3.2 + rw : rw };
     };
-    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 24), P.subW(n).w + 20, hierTextW(metaOf(n).text, P.metaFs) + 18));
-    const needH = (n) => P.nodeH + Math.max(0, subPairs(n).length - 1) * P.subLh + (P.names(n).length > 1 ? P.nameFs + 2.5 : 0);
+    const need = (n) => Math.min(P.maxW, Math.max(P.minW, ...P.names(n).map((s) => hierTextW(s, P.nameFs, 700) + 19.2), P.subW(n).w + 16, hierTextW(metaOf(n).text, P.metaFs) + 14.4));
+    const needH = (n) => P.nodeH + Math.max(0, subPairs(n).length - 1) * P.subLh + (P.names(n).length > 1 ? P.nameFs + P.nameLhAdd : 0);
     P.h = R.map((row) => Math.max(P.nodeH, ...row.map(needH)));
-    // unify row widths only when boxes are already similar in width (<=22px spread) so saved width goes to routing channels
+    // unify row widths only when boxes are already similar in width (<=18px spread) so saved width goes to routing channels
     P.w = R.map((row) => Math.max(P.minW, ...row.filter((n) => !n.group).map(need)));
     P.uni = R.map((row) => {
       const ws = row.filter((n) => !n.group).map(need);
-      return ws.length > 0 && (Math.max(...ws) - Math.min(...ws) <= 22);
+      return ws.length > 0 && (Math.max(...ws) - Math.min(...ws) <= 18);
     });
     P.nw = (n) => (!P.uni[n.t] ? need(n) : n.group ? Math.max(P.w[n.t], need(n)) : P.w[n.t]);
-    const stack = (row) => (row.some((n) => n.group) ? 8 : 0);
+    const stack = (row) => (row.some((n) => n.group) ? P.stack : 0);
     const capMin = Math.floor((P.gapMin - 20) / P.pitch) + 1;
     const rowW = (row, t) => row.reduce((a, n) => a + P.nw(n), 0) + (row.length - 1) * P.gapMin + stack(row) + 20 + Math.max(0, pass[t] - (row.length + 1) * capMin) * P.pitch;
     R.forEach((row, t) => { if (rowW(row, t) > room) P.uni[t] = false; });
@@ -935,19 +957,20 @@ function hierarchyHtml() {
     // a slab fits its name and counts on one line and its description / users on one line each (wrapped beyond
     // that); when the libraries are what makes the stage too wide, the counts go under the name and the texts
     // wrap onto more lines instead, keeping all foundation slabs the same width
+    const fnFs = P.slabNameFs, fsFs = P.slabSubFs;
     const slabDescW = (fn, wrapLines) => {
       const pairs = dlines(fn).map((s) => { const m = s.match(/^([^:]+:)\s*(.*)$/); return m ? [m[1], m[2]] : ['', s]; });
-      const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, P.subFs) : 0)));
-      const vw = Math.max(0, ...pairs.map(([, v]) => (wrapLines > 1 ? hierWrapW(v, P.subFs, 400, wrapLines) : hierTextW(v, P.subFs))));
+      const kw = Math.max(0, ...pairs.map(([k]) => (k ? hierTextW(k, fsFs) : 0)));
+      const vw = Math.max(0, ...pairs.map(([, v]) => (wrapLines > 1 ? hierWrapW(v, fsFs, 400, wrapLines) : hierTextW(v, fsFs))));
       return kw + (kw ? 5 : 0) + vw + 36;
     };
-    const line = (s) => (s ? Math.min(hierTextW(s, P.subFs), wide ? 520 : 250) + 32 : 0);
+    const line = (s) => (s ? Math.min(hierTextW(s, fsFs), wide ? 520 : 250) + 32 : 0);
     const slabRow = (ws) => (F.length ? ws.reduce((a, b) => a + b, 0) + (F.length - 1) * 16 : 0);
     const eqSlabs = (ws) => { const m = Math.max(0, ...ws); return ws.map(() => m); };
-    P.slabMin = eqSlabs(F.map((fn) => Math.max(wide ? 220 : 160, hierTextW(fn.label, P.nameFs + 0.5, 700) + hierTextW(fn.cnt, P.subFs) + 56, slabDescW(fn, 1), line(fn.who))));
+    P.slabMin = eqSlabs(F.map((fn) => Math.max(wide ? 220 : 160, hierTextW(fn.label, fnFs, 700) + hierTextW(fn.cnt, fsFs) + 56, slabDescW(fn, 1), line(fn.who))));
     for (const nLines of [2, 3, 4]) {
       if (slabRow(P.slabMin) <= room) break;
-      P.slabMin = eqSlabs(F.map((fn) => Math.max(wide ? 200 : 160, hierTextW(fn.label, P.nameFs + 0.5, 700) + 32, hierTextW(fn.cnt, P.subFs) + 32, slabDescW(fn, nLines))));
+      P.slabMin = eqSlabs(F.map((fn) => Math.max(wide ? 200 : 160, hierTextW(fn.label, fnFs, 700) + 32, hierTextW(fn.cnt, fsFs) + 32, slabDescW(fn, nLines))));
     }
     P.slabW = slabRow(P.slabMin);
     P.need = Math.max(...P.rowW, P.slabW);
@@ -962,7 +985,7 @@ function hierarchyHtml() {
   if (P.W > avail && avail >= 900 && P.slabW <= avail - P.gut - P.padL - P.padR) {
     const inDeg = new Map();
     for (const e of CE) inDeg.set(e.b, (inDeg.get(e.b) || 0) + 1);
-    const sliceW = (sl, Pm) => sl.reduce((a, n) => a + Pm.nw(n), 0) + Math.max(0, sl.length - 1) * Pm.gapMin + (sl.some((n) => n.group) ? 8 : 0) + 20;
+    const sliceW = (sl, Pm) => sl.reduce((a, n) => a + Pm.nw(n), 0) + Math.max(0, sl.length - 1) * Pm.gapMin + (sl.some((n) => n.group) ? Pm.stack : 0) + 20;
     for (let wrapPass = 0; wrapPass < 2 && P.W > avail; wrapPass++) {
       const room = avail - P.gut - P.padL - P.padR;
       let split = false;
@@ -1003,11 +1026,12 @@ function hierarchyHtml() {
   sx0 = P.gut + P.padL; sx1 = W - P.padR; stageW = sx1 - sx0;
 
   /* ---- x: turn saved horizontal block width into wider inter-node routing channels */
+  const stOff = P.stack;
   R.forEach((row) => {
-    const n = row.length, sw = row.reduce((a, nd) => a + P.nw(nd) + (nd.group ? 8 : 0), 0);
+    const n = row.length, sw = row.reduce((a, nd) => a + P.nw(nd) + (nd.group ? stOff : 0), 0);
     const g = n > 1 ? Math.max(P.gapMin, Math.min(P.gapMax, (stageW - sw) / Math.max(1, n - 0.35))) : 0;
     let x = sx0 + (stageW - (sw + (n - 1) * g)) / 2;
-    row.forEach((nd) => { nd.w = P.nw(nd); nd.x = x; nd.cx = x + nd.w / 2; x += nd.w + (nd.group ? 8 : 0) + g; });
+    row.forEach((nd) => { nd.w = P.nw(nd); nd.x = x; nd.cx = x + nd.w / 2; x += nd.w + (nd.group ? stOff : 0) + g; });
   });
   // foundation slabs: one platform across the stage; order and boundaries chosen so most links drop straight down
   // cost of one slab: sideways jogs (a link arriving beside it; any jog costs, a small one looks like a mistake),
@@ -1015,7 +1039,7 @@ function hierarchyHtml() {
   const rowGaps = (dx) => {              // free x ranges of the tier right above the slabs, where a trunk can pass
     const out = [];
     let l = sx0 - P.padL + 10;
-    for (const nd of R[RL]) { out.push([l, nd.x + dx - 10]); l = nd.x + dx + nd.w + (nd.group ? 8 : 0) + 10; }
+    for (const nd of R[RL]) { out.push([l, nd.x + dx - 10]); l = nd.x + dx + nd.w + (nd.group ? stOff : 0) + 10; }
     out.push([l, sx1 + P.padR - 10]);
     return out.filter(([g0, g1]) => g1 >= g0);
   };
@@ -1065,7 +1089,7 @@ function hierarchyHtml() {
   // cramped landing) so its blocks sit over their slab
   const slideRow = () => {
     const row = R[RL], last = row[row.length - 1];
-    const d0 = sx0 - row[0].x, d1 = sx1 - (last.x + last.w + (last.group ? 8 : 0));
+    const d0 = sx0 - row[0].x, d1 = sx1 - (last.x + last.w + (last.group ? stOff : 0));
     let bestD = 0, bestC = Infinity;
     for (let d = Math.ceil(d0); d <= d1; d += 2) {
       const c = F.reduce((a, fn) => a + slabCost(fn.x + 16, fn.x + fn.w - 16, slabUsers(fn, d), 0.1), 0) + 0.3 * Math.abs(d);
@@ -1084,7 +1108,7 @@ function hierarchyHtml() {
       const rawW = nd.x - prevR;
       const clr = idx > 0 ? Math.min(15, Math.max(10, rawW * 0.2)) : 10;
       gaps.push({ l: prevR + clr, r: nd.x - clr, used: [], inner: idx > 0 });
-      prevR = nd.x + nd.w + (nd.group ? 8 : 0);
+      prevR = nd.x + nd.w + (nd.group ? stOff : 0);
     });
     gaps.push({ l: prevR + 10, r: sx1 + P.padR - 10, used: [], inner: false });
     gaps.forEach((g) => { g.cap = Math.max(0, Math.floor((g.r - g.l) / P.pitch) + 1); });
@@ -1141,7 +1165,7 @@ function hierarchyHtml() {
      ports spread along its top, each ordered by where it goes; then the runs in every gap are put on tracks */
   const spread = (list, n, inset) => {
     const k = list.length;
-    const sp = k > 1 ? Math.min(26, (n.w - 2 * inset) / (k - 1)) : 0;
+    const sp = k > 1 ? Math.min(22, (n.w - 2 * inset) / (k - 1)) : 0;
     list.forEach((it, i) => { it.e.xs[n.t] = n.cx + (i - (k - 1) / 2) * sp; });
   };
   const clampF = (fn, x) => Math.min(fn.x + fn.w - 16, Math.max(fn.x + 16, x));
@@ -1167,7 +1191,7 @@ function hierarchyHtml() {
       }).sort((p, q) => p.k - q.k || p.o - q.o);
       const o = order.get(n.key);
       if (o) outs.sort((p, q) => o.indexOf(p.e) - o.indexOf(q.e));
-      spread(outs, n, 16);
+      spread(outs, n, 12.8);
     }
     for (const n of N.values()) {
       const ins = byProv.get(n.key);
@@ -1332,30 +1356,38 @@ function hierarchyHtml() {
   fillSlabLines();
   P.slabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
 
-  /* ---- y: rows and the routing gaps between them (compact intra-tier, extra breathing room inter-tier) */
-  emptyH = P.wide ? 54 : 50;
-  topBandH = P.wide ? emptyH + 56 : emptyH + 28;
+  /* ---- y: rows and clutter-scaled routing gaps (compact on clean sub-rows & foundation drops) */
+  emptyH = P.wide ? 44 : 40;
+  topBandH = P.wide ? emptyH + 46 : emptyH + 24;
   topH = TOP_TIERS.length * topBandH;
-  const rowHrt = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
-  const top = topH + (P.wide ? 24 : 16), bot = P.wide ? 24 : 16;
+  const rowHrt = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? P.stack : 0));
+  const top = topH + (P.wide ? 20 : 14), bot = P.wide ? 20 : 14;
   rowTop = []; gapH = [];
   let y = top;
   for (let t = 0; t < tiers; t++) {
     rowTop[t] = y; y += rowHrt(t);
     if (t < tiers - 1) {
       const nl = gapTracks[t];
-      const minG = P.wide ? 40 : 36, maxG = P.wide ? 68 : 60, step = P.wide ? 2.8 : 2.5;
-      const isInter = t + 1 === FL || band[t] !== band[t + 1];
-      const interExtra = isInter ? (P.wide ? 32 : 24) : 0;
-      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 33 : 30) + Math.max(0, nl - 1) * step)) + interExtra;
+      const isFl = t + 1 === FL;
+      const isInterComp = !isFl && band[t] !== band[t + 1];
+      if (isFl) {
+        gapH[t] = Math.min(P.wide ? 48 : 42, Math.max(P.wide ? 38 : 34, (P.wide ? 38 : 34) + Math.max(0, nl - 1) * (P.wide ? 6 : 5)));
+      } else if (isInterComp) {
+        gapH[t] = Math.min(P.wide ? 104 : 88, Math.max(P.wide ? 44 : 38, (P.wide ? 42 : 36) + nl * (P.wide ? 3.2 : 2.8)));
+      } else if (band[t] === maxTierLv) {
+        gapH[t] = Math.min(P.wide ? 35 : 30, (P.wide ? 22 : 20) + Math.min(nl, 6) * (P.wide ? 2.1 : 1.8));
+      } else {
+        const lo = P.wide ? 24 : 20, k1 = P.wide ? 2.5 : 2.0, k2 = P.wide ? 3.6 : 3.0, hi = P.wide ? 80 : 68;
+        gapH[t] = Math.min(hi, nl <= 5 ? lo + nl * k1 : lo + 5 * k1 + (nl - 5) * k2);
+      }
       y += gapH[t];
     }
   }
   H = Math.ceil(y + bot);
   } /* end else runtime fallback */
-  const rowH = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? 8 : 0));
+  const rowH = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? P.stack : 0));
   const yIn = (k) => rowTop[byKey(k).t];
-  const yOut = (n) => rowTop[n.t] + P.h[n.t] + (n.group ? 8 : 0);
+  const yOut = (n) => rowTop[n.t] + P.h[n.t] + (n.group ? P.stack : 0);
 
   /* ---- texts shared by tooltips, the caption and the list */
   const lvOf = (t) => maxTierLv - band[t];
@@ -1552,6 +1584,23 @@ function hierarchyHtml() {
       return [[[x0, y0], [x0, y1c], [x1, y2c], [x1, y1]]];
     }
     const dir = dx >= 0 ? 1 : -1;
+    if (dy < 52 && adx > dy * 3.2) {
+      const topD = Math.max(4, ym - y0), botD = Math.max(4, y1 - ym), k = 0.55228475;
+      let ry1 = Math.min(topD * 0.92, Math.max(4, topD - 1)), ry2 = Math.min(botD * 0.92, Math.max(4, botD - 1));
+      const p01y = Math.max(yClear, y0 + ry1 * k);
+      if (y0 + ry1 < p01y + 1.2) ry1 = Math.min(dy - ry2 - 0.8, p01y - y0 + 1.2);
+      const rx1 = Math.min(adx * 0.36, Math.max(4, ry1)), rx2 = Math.min(adx * 0.36, Math.max(4, ry2));
+      const xa = x0 + dir * rx1, xb = x1 - dir * rx2;
+      let ya = y0 + ry1, yb = y1 - ry2;
+      if (yb <= ya + 0.4) { const midY = (ya + yb) / 2; ya = midY - 0.25; yb = midY + 0.25; }
+      const m = Math.max(0.5, yb - ya) / Math.max(1, Math.abs(xb - xa));
+      const h1x = rx1 * k, h1y = Math.min(ry1 * 0.35, h1x * m), h2x = rx2 * k, h2y = Math.min(ry2 * 0.35, h2x * m);
+      return [
+        [[x0, y0], [x0, Math.min(ya - 0.5, p01y)], [xa - dir * h1x, ya - h1y], [xa, ya]],
+        [[xa, ya], [xa + (xb - xa) / 3, ya + (yb - ya) / 3], [xa + 2 * (xb - xa) / 3, ya + 2 * (yb - ya) / 3], [xb, yb]],
+        [[xb, yb], [xb + dir * h2x, yb + h2y], [x1, Math.max(yb + 0.5, y1 - ry2 * k)], [x1, y1]],
+      ];
+    }
     const uEff = (ym - y0) / dy;
     const xFrac = Math.max(0.32, Math.min(0.68, 0.5 + 0.40 * (uEff - 0.5)));
     const xm = x0 + dx * xFrac;
@@ -1880,24 +1929,25 @@ function hierarchyHtml() {
     info.set(n.key, [`<b>${esc(n.label)}</b> · ${n.group ? `${plural(n.ids.length, 'generator')} (${esc(names(n.ids).join(', '))}) · ` : ''}${subs.map(esc).join(' · ')}${m.text ? ` · <code>${esc(m.sha)}</code>${m.date ? ` (${esc(m.date)})` : ''}` : ''}`,
       from.length ? `Built from ${items(from.map((e) => [byKey(e.b).label, cut(why(e), 120)]))}` : '',
       used.length ? `Used in ${items(usedE.map((e) => [byKey(e.a).label, cut(why(e), 80)]))}` : ''].filter(Boolean).join('<br>'));
-    const stack = n.group ? `<rect class="h-stack" x="${f1(x + 8)}" y="${f1(y0 + 8)}" width="${f1(w)}" height="${f1(h)}" rx="9"/><rect class="h-stack" x="${f1(x + 4)}" y="${f1(y0 + 4)}" width="${f1(w)}" height="${f1(h)}" rx="9"/>` : '';
-    const nm = P.names(n), lh = P.nameFs + 2.5, slh = P.wide ? 14.5 : 13.5;
-    const { ps, lw, rw } = P.subW(n), colonX = n.cx + (lw - 4 - rw) / 2;
-    const topPad = P.wide ? 22.35 : 20.6, botPad = P.wide ? 14.65 : 12.9;
+    const st = P.stack, stHalf = st / 2, boxR = P.r, ringR = boxR + 2.4;
+    const stack = n.group ? `<rect class="h-stack" x="${f1(x + st)}" y="${f1(y0 + st)}" width="${f1(w)}" height="${f1(h)}" rx="${f1(boxR)}"/><rect class="h-stack" x="${f1(x + stHalf)}" y="${f1(y0 + stHalf)}" width="${f1(w)}" height="${f1(h)}" rx="${f1(boxR)}"/>` : '';
+    const nm = P.names(n), lh = P.nameFs + P.nameLhAdd, slh = P.subLh;
+    const { ps, lw, rw } = P.subW(n), colonX = n.cx + (lw - 3.2 - rw) / 2;
+    const topPad = P.wide ? 15.5 : 14.2, botPad = P.wide ? 9.5 : 8.8;
     const ny = y0 + topPad;
     const my = y0 + h - botPad;
-    const titleBot = ny + (nm.length - 1) * lh + 1.7;
-    const subCap = P.subFs * 0.72, metaCap = P.metaFs * 0.72;
-    const zoneBot = m.text ? my - metaCap : y0 + h - (P.wide ? 12.5 : 11.0);
+    const titleBot = ny + (nm.length - 1) * lh + 1.4;
+    const subCap = P.subFs * 0.73, metaCap = P.metaFs * 0.73;
+    const zoneBot = m.text ? my - metaCap : y0 + h - (P.wide ? 8.5 : 7.5);
     const sy = (titleBot + zoneBot) / 2 + subCap / 2 - (Math.max(0, ps.length - 1) * slh) / 2;
     const pi = portInfo.get(n.key);
     const portEl = pi ? `<rect class="h-port" x="${f1(pi.x - pi.w / 2)}" y="${f1(pi.y - 2)}" width="${f1(pi.w)}" height="4" rx="2"/>` : '';
     return `<a class="h-node t${band[n.t] === 0 && L > 0 ? ' top' : ''}" data-k="${esc(n.key)}" href="${tabHref(n.ids[0])}" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
-      <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8 + (n.group ? 8 : 0))}" height="${f1(h + 8 + (n.group ? 8 : 0))}" rx="12"/>${stack}
-      <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${f1(h)}" rx="9"/>${portEl}
-      ${nm.map((s, i) => `<text class="h-name" x="${f1(n.cx)}" y="${f1(ny + i * lh)}">${esc(hierFit(s, P.nameFs, 700, w - 18))}</text>`).join('')}
-      ${ps.map(([k, v], i) => (k ? `<text class="h-sub-k" x="${f1(colonX)}" y="${f1(sy + i * slh)}">${esc(k)}</text><text class="h-sub-v" x="${f1(colonX + 4)}" y="${f1(sy + i * slh)}">${esc(v)}</text>` : `<text class="h-sub" x="${f1(n.cx)}" y="${f1(sy + i * slh)}">${esc(hierFit(v, P.subFs, 400, w - 16))}</text>`)).join('')}
-      ${m.text ? `<text class="h-meta" x="${f1(n.cx)}" y="${f1(my)}">${esc(hierFit(m.text, P.metaFs, 400, w - 14))}</text>` : ''}</a>`;
+      <rect class="h-ring" x="${f1(x - 3.5)}" y="${f1(y0 - 3.5)}" width="${f1(w + 7 + (n.group ? st : 0))}" height="${f1(h + 7 + (n.group ? st : 0))}" rx="${f1(ringR)}"/>${stack}
+      <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${f1(h)}" rx="${f1(boxR)}"/>${portEl}
+      ${nm.map((s, i) => `<text class="h-name" x="${f1(n.cx)}" y="${f1(ny + i * lh)}">${esc(hierFit(s, P.nameFs, 700, w - 14))}</text>`).join('')}
+      ${ps.map(([k, v], i) => (k ? `<text class="h-sub-k" x="${f1(colonX)}" y="${f1(sy + i * slh)}">${esc(k)}</text><text class="h-sub-v" x="${f1(colonX + 3.2)}" y="${f1(sy + i * slh)}">${esc(v)}</text>` : `<text class="h-sub" x="${f1(n.cx)}" y="${f1(sy + i * slh)}">${esc(hierFit(v, P.subFs, 500, w - 12, HIER_SUB_FONT, 0.01))}</text>`)).join('')}
+      ${m.text ? `<text class="h-meta" x="${f1(n.cx)}" y="${f1(my)}">${esc(hierFit(m.text, P.metaFs, 400, w - 11))}</text>` : ''}</a>`;
   };
   // foundation slabs (not tabs: focusable for the trace, tooltip and caption list the users and their roles)
   const slabSvg = (fn) => {
@@ -1908,12 +1958,13 @@ function hierarchyHtml() {
     const aria = `${fn.label}, foundation library${tech ? ` (${tech})` : ''}${ds.length ? `: ${ds.join('; ')}` : ''}. ${used.length ? `Used by ${plural(used.length, 'generator')} with ${plural(fn.designs, 'design')}: ${[...fn.use].map(([id, s]) => `${byId[id]?.name || id}${s.size ? ` as ${[...s].join('; ')}` : ''}`).join(', ')}` : 'Not used by any generator yet'}.`;
     info.set(fn.key, `<b>${esc(fn.label)}</b> · ${used.length ? `used by ${plural(used.length, 'generator')} (${plural(fn.designs, 'design')})` : 'not used by any generator yet'}${ds.length ? `<br>${ds.map(esc).join(' · ')}` : ''}${used.length ? `<br>${items([...byRole(fn.use)].map(([r, ids]) => [names(ids).join(', '), r]), 420)}` : ''}`);
     let yy = y0 + 23 + (h - slabBody(fn.lines.length)) / 2;
-    let txt = `<text class="h-fname" x="${f1(x + 16)}" y="${f1(yy)}">${esc(hierFit(fn.label, P.nameFs + 0.5, 700, w - 32))}</text>`;
+    const fnFs = P.slabNameFs || (P.wide ? 14 : 13);
+    let txt = `<text class="h-fname" x="${f1(x + 16)}" y="${f1(yy)}">${esc(hierFit(fn.label, fnFs, 700, w - 32))}</text>`;
     if (fn.cntFits) txt += `<text class="h-fcount" x="${f1(x + w - 16)}" y="${f1(yy)}">${esc(fn.cnt)}</text>`;
     for (const ln of fn.lines) {
       yy += 17;
       if (ln.v !== undefined) {
-        if (ln.k) txt += `<text class="h-sub-k" x="${f1(fn.colonX)}" y="${f1(yy)}">${esc(ln.k)}</text>`;
+        if (ln.k) txt += `<text class="h-fsub-k" x="${f1(fn.colonX)}" y="${f1(yy)}">${esc(ln.k)}</text>`;
         txt += `<text class="${ln.cls}" x="${f1(fn.colonX + 5)}" y="${f1(yy)}">${esc(ln.v)}</text>`;
       } else {
         txt += `<text class="${ln.cls}" x="${f1(x + 16)}" y="${f1(yy)}">${esc(ln.text)}</text>`;
@@ -1927,17 +1978,17 @@ function hierarchyHtml() {
       <rect class="h-slab" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="8"/>${portEl}${txt}</g>`;
   };
   const emptySvg = (tp, i) => {
-    const h = emptyH, y0 = i * topBandH + (topBandH - h) / 2;
-    const w = Math.min(stageW - 20, Math.max(P.minW, hierTextW(tp.boxName, P.nameFs, 700) + 36, hierTextW(tp.boxSub, P.subFs) + 32));
-    const x = sx0 + (stageW - w) / 2, cx = x + w / 2, ny = y0 + h / 2 - 2, sy = ny + 16;
+    const h = emptyH, y0 = i * topBandH + (topBandH - h) / 2, boxR = P.r, ringR = boxR + 2.4;
+    const w = Math.min(stageW - 20, Math.max(P.minW, hierTextW(tp.boxName, P.nameFs, 700) + 28, hierSubTextW(tp.boxSub, P.subFs) + 26));
+    const x = sx0 + (stageW - w) / 2, cx = x + w / 2, ny = y0 + h / 2 - 2, sy = ny + 12.8;
     const tip = `${tp.name} tier — ${tp.desc}\n${tp.boxSub}`;
     const aria = `${tp.name} tier (${tp.desc}): ${tp.boxSub}.`;
     info.set(tp.key, `<b>${esc(tp.name)} tier</b> · ${esc(tp.desc)} — ${esc(tp.boxSub)}`);
     return `<g class="h-node empty" data-k="${esc(tp.key)}" tabindex="0" role="graphics-symbol" aria-label="${esc(aria)}"><title>${esc(tip)}</title>
-      <rect class="h-ring" x="${f1(x - 4)}" y="${f1(y0 - 4)}" width="${f1(w + 8)}" height="${h + 8}" rx="12"/>
-      <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="9"/>
-      <text class="h-name" x="${f1(cx)}" y="${f1(ny)}">${esc(hierFit(tp.boxName, P.nameFs, 700, w - 18))}</text>
-      <text class="h-sub" x="${f1(cx)}" y="${f1(sy)}">${esc(hierFit(tp.boxSub, P.subFs, 400, w - 16))}</text></g>`;
+      <rect class="h-ring" x="${f1(x - 3.5)}" y="${f1(y0 - 3.5)}" width="${f1(w + 7)}" height="${h + 7}" rx="${f1(ringR)}"/>
+      <rect class="h-box" x="${f1(x)}" y="${f1(y0)}" width="${f1(w)}" height="${h}" rx="${f1(boxR)}"/>
+      <text class="h-name" x="${f1(cx)}" y="${f1(ny)}">${esc(hierFit(tp.boxName, P.nameFs, 700, w - 14))}</text>
+      <text class="h-sub" x="${f1(cx)}" y="${f1(sy)}">${esc(hierFit(tp.boxSub, P.subFs, 500, w - 12, HIER_SUB_FONT, 0.01))}</text></g>`;
   };
   const nodesSvg = TOP_TIERS.map(emptySvg).join('') + R.flat().map(nodeSvg).join('') + F.map(slabSvg).join('');
 
@@ -2066,6 +2117,10 @@ function hierCaptionFit() {
     HIER.quiet = false;
   }, 80);
   try { new ResizeObserver(relayout).observe($('#main')); } catch (e) { window.addEventListener('resize', relayout); }
+  document.fonts?.ready?.then(() => {
+    const sec = document.querySelector('section.hier');
+    if (sec && CAT) { HIER.ctx = null; HIER.font = ''; sec.outerHTML = hierarchyHtml(); }
+  });
 })();
 
 /* ------------------------------------------------------------------ overview */
