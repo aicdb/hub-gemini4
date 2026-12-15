@@ -370,21 +370,51 @@ function renderGlobals() {
   fb.checked = S.fb === '1';
   fb.onchange = () => go({ fb: fb.checked ? '1' : '0' });
 
-  // supplies used by >= 2 generators get a button; the rest (e.g. level-shifter domains) go in a dropdown
+  // snapping discrete VDD slider: stop 0 = All, stops 1..N = sorted distinct supplies from the catalog
   const used = new Map();
   for (const c of CAT.components) for (const v of new Set(c.rows.map((r) => r[1]))) if (v !== null) used.set(v, (used.get(v) || 0) + 1);
   const vdds = [...used.keys()].sort((a, b) => a - b);
-  const common = vdds.filter((v) => used.get(v) >= 2 || CAT.components.length < 2);
-  const rare = vdds.filter((v) => !common.includes(v));
+  const commonSet = new Set(vdds.filter((v) => used.get(v) >= 2 || CAT.components.length < 2).map(String));
   const hasVdd = (v) => scope.some((c) => c.rows.some((r) => (!S.tech || r[0] === S.tech) && r[1] === v));
-  segButtons($('#g-vdd'), [['', 'All'], ...common.map((v) => [String(v), `${v} V`,
-    hasVdd(v) ? '' : `No ${v} V designs in ${S.tab ? 'this tab' : 'the hub'}${S.tech ? ` for ${techLabel(S.tech)}` : ''}`, !hasVdd(v)])], S.vdd, 'vdd');
-  const v2 = $('#g-vdd2');
-  v2.hidden = !rare.length;
-  v2.innerHTML = `<option value="">other…</option>` + rare.map((v) => `<option value="${v}">${v} V</option>`).join('');
-  v2.value = rare.map(String).includes(S.vdd) ? S.vdd : '';
-  v2.classList.toggle('on', !!v2.value);
-  v2.onchange = () => go({ vdd: v2.value });
+  const vddStops = ['', ...vdds.map(String)];
+  const curIdx = Math.max(0, vddStops.indexOf(S.vdd));
+  const rng = $('#g-vdd-range');
+  const valEl = $('#g-vdd-val');
+  const dl = $('#g-vdd-list');
+  const ticksEl = $('#g-vdd-ticks');
+  const maxIdx = Math.max(0, vddStops.length - 1);
+  if (rng.max !== String(maxIdx)) {
+    rng.min = '0';
+    rng.max = String(maxIdx);
+    rng.step = '1';
+    dl.innerHTML = vddStops.map((v, i) => `<option value="${i}" label="${v ? `${v} V` : 'All'}"></option>`).join('');
+  }
+  if (rng.value !== String(curIdx)) rng.value = String(curIdx);
+  const paintVdd = (idx) => {
+    const v = vddStops[idx] || '';
+    const txt = v ? `${v} V` : 'All';
+    valEl.innerHTML = `V<sub>DD</sub>: <b>${esc(txt)}</b>`;
+    valEl.classList.toggle('active', !!v);
+    rng.setAttribute('aria-valuetext', txt);
+    rng.title = `Supply voltage: ${txt}`;
+    ticksEl.querySelectorAll('i').forEach((el, i) => el.classList.toggle('on', i === idx));
+  };
+  ticksEl.innerHTML = vddStops.map((v, i) => {
+    const pct = maxIdx > 0 ? (100 * i) / maxIdx : 0;
+    const maj = i === 0 || commonSet.has(v);
+    const dim = v !== '' && !hasVdd(Number(v));
+    const cls = [maj ? 'maj' : '', dim ? 'dim' : '', i === curIdx ? 'on' : ''].filter(Boolean).join(' ');
+    return `<i${cls ? ` class="${cls}"` : ''} style="left:${pct.toFixed(2)}%"></i>`;
+  }).join('');
+  paintVdd(curIdx);
+  const applyVdd = () => {
+    const idx = Math.max(0, Math.min(maxIdx, parseInt(rng.value, 10) || 0));
+    paintVdd(idx);
+    const nextV = vddStops[idx] || '';
+    if (nextV !== S.vdd) go({ vdd: nextV });
+  };
+  rng.oninput = applyVdd;
+  rng.onchange = applyVdd;
   segButtons($('#g-ver'), [['', 'All'], ['clean', 'DRC+LVS', 'DRC and LVS clean layout'],
     ['robust', 'PVT-robust', "Meets the generator's own PVT/MC criterion at the selected stage"]], S.ver, 'ver');
 
@@ -2861,6 +2891,9 @@ async function render() {
   if (!sameView) limit = PAGE;
   const cur = CAT.components.find((c) => c.id === S.tab);
   document.title = S.tab ? `${cur ? `${cur.group ? `${cur.group} · ` : ''}${cur.name}` : S.tab} · Analog IC DB` : 'Analog IC DB';
+  document.body.classList.toggle('overview', !S.tab);
+  const tabsEl = $('#tabs');
+  if (tabsEl) tabsEl.hidden = !S.tab;
   renderGlobals();
   renderTabs();
   const main = $('#main');
