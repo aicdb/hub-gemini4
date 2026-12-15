@@ -13,6 +13,10 @@ let HIER_PRE = null;            // data/hierarchy.json (CI-precalculated optimiz
 const COMPS = new Map();        // id -> component (loaded lazily)
 let S = {};                     // current route state
 let limit = PAGE;
+let vddRangeMode = null;        // null until initialized from URL; false = single-point, true = dual-thumb range
+let vddLastSpec = null;         // last S.vdd seen by renderGlobals
+let vddPendingSpec = null;      // S.vdd target committed by our own slider (preserves range mode across drag)
+let vddSplitDrag = null;        // { anchor, el } when dragging a stacked lo===hi thumb outward in either direction
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -354,6 +358,10 @@ function formatVddSpec(loIdx, hiIdx, vdds) {
   if (!vdds.length || (loIdx <= 0 && hiIdx >= vdds.length - 1)) return '';
   return loIdx === hiIdx ? String(vdds[loIdx]) : `${vdds[loIdx]}-${vdds[hiIdx]}`;
 }
+function isVddRangeFilter(spec, vdds) {
+  const rng = parseVddRange(spec, vdds);
+  return !!(rng && rng.hi - rng.lo > 1e-6);
+}
 function passGlobalRow(row) {
   const [tech, vdd, , mask, phys, robust, verMask = mask] = row;
   if (CAT.technologies && tech && !(tech in CAT.technologies)) return false;
@@ -409,71 +417,123 @@ function renderGlobals() {
   fb.checked = S.fb === '1';
   fb.onchange = () => go({ fb: fb.checked ? '1' : '0' });
 
-  // dual-thumb snapping discrete VDD range slider: stops 0..N-1 = sorted distinct supplies; full span = All
+  // VDD selector: unchecked = single-point (0=All, 1..N=vdds), checked = dual-thumb range (0..N-1=vdds)
   const used = new Map();
   for (const c of CAT.components) for (const v of new Set(c.rows.map((r) => r[1]))) if (v !== null) used.set(v, (used.get(v) || 0) + 1);
   const vdds = [...used.keys()].sort((a, b) => a - b);
   const commonSet = new Set(vdds.filter((v) => used.get(v) >= 2 || CAT.components.length < 2));
   const hasVdd = (v) => scope.some((c) => c.rows.some((r) => (!S.tech || r[0] === S.tech) && r[1] === v));
   const maxIdx = Math.max(0, vdds.length - 1);
-  let [loIdx, hiIdx] = vddRangeIndices(S.vdd, vdds);
+  const maxPt = vdds.length;
+
+  const isRangeSpec = isVddRangeFilter(S.vdd, vdds);
+  if (vddRangeMode === null) {
+    vddRangeMode = isRangeSpec;
+  } else if (S.vdd !== vddLastSpec) {
+    if (isRangeSpec) vddRangeMode = true;
+    else if (vddPendingSpec !== S.vdd) vddRangeMode = false;
+  }
+  vddPendingSpec = null;
+  vddLastSpec = S.vdd;
+
   const sliderEl = $('#g-vdd-slider');
   const fillEl = $('#g-vdd-fill');
+  const ptEl = $('#g-vdd-pt');
   const loEl = $('#g-vdd-lo');
   const hiEl = $('#g-vdd-hi');
+  const rngEl = $('#g-vdd-rng');
   const valEl = $('#g-vdd-val');
   const ticksEl = $('#g-vdd-ticks');
   const labelsEl = $('#g-vdd-labels');
+
+  rngEl.checked = vddRangeMode;
+  rngEl.disabled = vdds.length <= 1;
+  sliderEl.classList.toggle('ranged', vddRangeMode);
+  ptEl.hidden = vddRangeMode;
+  loEl.hidden = !vddRangeMode;
+  hiEl.hidden = !vddRangeMode;
+
+  let [loIdx, hiIdx] = vddRangeIndices(S.vdd, vdds);
+  const parsedRng = parseVddRange(S.vdd, vdds);
+  let ptIdx = parsedRng && vdds.length ? loIdx + 1 : 0;
+
+  if (ptEl.max !== String(maxPt)) { ptEl.min = '0'; ptEl.max = String(maxPt); ptEl.step = '1'; }
   if (loEl.max !== String(maxIdx)) {
     loEl.min = '0'; loEl.max = String(maxIdx); loEl.step = '1';
     hiEl.min = '0'; hiEl.max = String(maxIdx); hiEl.step = '1';
   }
+  ptEl.disabled = vdds.length === 0;
   loEl.disabled = vdds.length <= 1;
   hiEl.disabled = vdds.length <= 1;
-  if (loEl.value !== String(loIdx)) loEl.value = String(loIdx);
-  if (hiEl.value !== String(hiIdx)) hiEl.value = String(hiIdx);
+  if (ptEl.value !== String(ptIdx)) ptEl.value = String(ptIdx);
+  if (!vddSplitDrag) {
+    if (loEl.value !== String(loIdx)) loEl.value = String(loIdx);
+    if (hiEl.value !== String(hiIdx)) hiEl.value = String(hiIdx);
+  }
 
-  // Pick well-spaced non-overlapping tick labels (always min & max + highest-usage key standard voltages)
+  // Pick well-spaced non-overlapping tick labels (endpoints + highest-usage key standard voltages)
+  const nMax = vddRangeMode ? maxIdx : maxPt;
   const labelIdxs = [];
-  if (vdds.length === 1) {
+  const keyStd = new Set([0.5, 0.7, 0.9, 1.0, 1.2, 1.8, 2.5, 3.3, 5, 6]);
+  if (nMax === 0) {
     labelIdxs.push(0);
-  } else if (vdds.length > 1) {
-    const keyStd = new Set([0.5, 0.7, 0.9, 1.0, 1.2, 1.8, 2.5, 3.3, 5, 6]);
-    const picked = [0, maxIdx];
+  } else {
+    const picked = [0, nMax];
     const minGap = 0.17;
     const cands = [];
-    for (let i = 1; i < maxIdx; i++) {
-      const v = vdds[i];
-      const pri = (used.get(v) || 0) * 10 + (keyStd.has(v) ? 5 : 0);
-      cands.push([i, pri]);
+    for (let s = 1; s < nMax; s++) {
+      const v = vdds[vddRangeMode ? s : s - 1];
+      cands.push([s, (used.get(v) || 0) * 10 + (keyStd.has(v) ? 5 : 0)]);
     }
     cands.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
-    for (const [i] of cands) {
-      const f = i / maxIdx;
-      if (picked.every((p) => Math.abs(f - p / maxIdx) >= minGap)) picked.push(i);
+    for (const [s] of cands) {
+      const f = s / nMax;
+      if (picked.every((p) => Math.abs(f - p / nMax) >= minGap)) picked.push(s);
     }
     picked.sort((a, b) => a - b);
     labelIdxs.push(...picked);
   }
-  const tickSig = `${vdds.join(',')}|${S.tech}|${S.tab}|${labelIdxs.join(',')}`;
+  const tickSig = `${vddRangeMode ? 'R' : 'P'}|${vdds.join(',')}|${S.tech}|${S.tab}|${labelIdxs.join(',')}`;
   if (ticksEl.dataset.sig !== tickSig) {
     ticksEl.dataset.sig = tickSig;
     const labelSet = new Set(labelIdxs);
-    ticksEl.innerHTML = vdds.map((v, i) => {
-      const pct = maxIdx > 0 ? (100 * i) / maxIdx : 0;
-      const maj = i === 0 || i === maxIdx || commonSet.has(v) || labelSet.has(i);
-      const dim = !hasVdd(v);
+    ticksEl.innerHTML = Array.from({ length: nMax + 1 }, (_, s) => {
+      const pct = nMax > 0 ? (100 * s) / nMax : 0;
+      const v = vddRangeMode ? vdds[s] : (s === 0 ? null : vdds[s - 1]);
+      const maj = s === 0 || s === nMax || (v !== null && commonSet.has(v)) || labelSet.has(s);
+      const dim = v !== null && !hasVdd(v);
       const cls = [maj ? 'maj' : '', dim ? 'dim' : ''].filter(Boolean).join(' ');
       return `<i${cls ? ` class="${cls}"` : ''} style="left:${pct.toFixed(2)}%"></i>`;
     }).join('');
-    labelsEl.innerHTML = labelIdxs.map((i) => {
-      const pct = maxIdx > 0 ? (100 * i) / maxIdx : 0;
-      const pos = i === 0 ? 'first' : i === maxIdx ? 'last' : '';
-      return `<span data-i="${i}"${pos ? ` class="${pos}"` : ''} style="left:${pct.toFixed(2)}%">${esc(String(vdds[i]))}</span>`;
+    labelsEl.innerHTML = labelIdxs.map((s) => {
+      const pct = nMax > 0 ? (100 * s) / nMax : 0;
+      const pos = s === 0 ? 'first' : s === nMax ? 'last' : '';
+      const txt = !vddRangeMode && s === 0 ? 'All' : String(vdds[vddRangeMode ? s : s - 1]);
+      return `<span data-i="${s}"${pos ? ` class="${pos}"` : ''} style="left:${pct.toFixed(2)}%">${esc(txt)}</span>`;
     }).join('');
   }
 
-  const paintVdd = (lo, hi) => {
+  const paintSingle = (idx) => {
+    const active = idx > 0 && idx <= vdds.length;
+    const txt = active ? `${vdds[idx - 1]}V` : 'All';
+    valEl.innerHTML = `V<sub>DD</sub>: <b>${esc(txt)}</b>`;
+    valEl.classList.toggle('active', active);
+    sliderEl.classList.toggle('active', active);
+    sliderEl.classList.remove('lo-top');
+    ptEl.setAttribute('aria-valuetext', active ? `${vdds[idx - 1]} V` : 'All');
+    ptEl.title = `VDD: ${active ? `${vdds[idx - 1]} V` : 'All'}`;
+    ticksEl.querySelectorAll('i').forEach((el, s) => {
+      el.classList.toggle('on', active && s === idx);
+      el.classList.remove('in');
+    });
+    labelsEl.querySelectorAll('span').forEach((el) => {
+      const s = parseInt(el.dataset.i, 10);
+      el.classList.toggle('on', active && s === idx);
+      el.classList.remove('in');
+      el.classList.toggle('out', active && s !== idx);
+    });
+  };
+  const paintRange = (lo, hi) => {
     const isFull = !vdds.length || (lo <= 0 && hi >= maxIdx);
     const active = !isFull;
     const txt = isFull ? 'All' : lo === hi ? `${vdds[lo]}V` : `${vdds[lo]}–${vdds[hi]}V`;
@@ -500,29 +560,93 @@ function renderGlobals() {
       el.classList.toggle('out', active && (i < lo || i > hi));
     });
   };
-  paintVdd(loIdx, hiIdx);
+  if (vddRangeMode) paintRange(loIdx, hiIdx); else paintSingle(ptIdx);
 
-  const commitVdd = (lo, hi) => {
+  const commitSingle = (idx) => {
+    ptIdx = Math.max(0, Math.min(maxPt, idx));
+    ptEl.value = String(ptIdx);
+    paintSingle(ptIdx);
+    const nextV = ptIdx > 0 ? String(vdds[ptIdx - 1]) : '';
+    if (nextV !== S.vdd) {
+      vddPendingSpec = nextV;
+      go({ vdd: nextV });
+    }
+  };
+  const commitRange = (lo, hi, syncInputs = true) => {
     loIdx = lo; hiIdx = hi;
-    loEl.value = String(lo);
-    hiEl.value = String(hi);
-    paintVdd(lo, hi);
+    if (syncInputs) {
+      loEl.value = String(lo);
+      hiEl.value = String(hi);
+    }
+    paintRange(lo, hi);
     const nextV = formatVddSpec(lo, hi, vdds);
-    if (nextV !== S.vdd) go({ vdd: nextV });
+    if (nextV !== S.vdd) {
+      vddPendingSpec = nextV;
+      go({ vdd: nextV });
+    }
   };
-  const onLo = () => {
+  const finishSplitDrag = () => {
+    if (!vddSplitDrag) return;
+    vddSplitDrag = null;
+    loEl.value = String(loIdx);
+    hiEl.value = String(hiIdx);
+  };
+  const onPt = () => commitSingle(parseInt(ptEl.value, 10) || 0);
+  const onLo = (ev) => {
     const raw = Math.max(0, Math.min(maxIdx, parseInt(loEl.value, 10) || 0));
-    commitVdd(Math.min(raw, hiIdx), hiIdx);
+    if (vddSplitDrag && vddSplitDrag.el === loEl) {
+      const a = vddSplitDrag.anchor;
+      hiEl.value = String(a);
+      commitRange(Math.min(raw, a), Math.max(raw, a), false);
+      if (ev.type === 'change') finishSplitDrag();
+      return;
+    }
+    vddSplitDrag = null;
+    if (loIdx === hiIdx && raw > hiIdx && ev.type === 'input') {
+      vddSplitDrag = { anchor: hiIdx, el: loEl };
+      hiEl.value = String(hiIdx);
+      commitRange(hiIdx, raw, false);
+      return;
+    }
+    commitRange(Math.min(raw, hiIdx), hiIdx);
   };
-  const onHi = () => {
+  const onHi = (ev) => {
     const raw = Math.max(0, Math.min(maxIdx, parseInt(hiEl.value, 10) || 0));
-    commitVdd(loIdx, Math.max(raw, loIdx));
+    if (vddSplitDrag && vddSplitDrag.el === hiEl) {
+      const a = vddSplitDrag.anchor;
+      loEl.value = String(a);
+      commitRange(Math.min(raw, a), Math.max(raw, a), false);
+      if (ev.type === 'change') finishSplitDrag();
+      return;
+    }
+    vddSplitDrag = null;
+    if (loIdx === hiIdx && raw < loIdx && ev.type === 'input') {
+      vddSplitDrag = { anchor: loIdx, el: hiEl };
+      loEl.value = String(loIdx);
+      commitRange(raw, loIdx, false);
+      return;
+    }
+    commitRange(loIdx, Math.max(raw, loIdx));
   };
+  ptEl.oninput = onPt;
+  ptEl.onchange = onPt;
   loEl.oninput = onLo;
   loEl.onchange = onLo;
+  loEl.onpointerup = finishSplitDrag;
+  loEl.onblur = finishSplitDrag;
   hiEl.oninput = onHi;
   hiEl.onchange = onHi;
+  hiEl.onpointerup = finishSplitDrag;
+  hiEl.onblur = finishSplitDrag;
   sliderEl.onpointerdown = (e) => {
+    if (!vddRangeMode) {
+      if (vdds.length === 0 || e.target === ptEl) return;
+      const rect = sliderEl.getBoundingClientRect();
+      const span = Math.max(1, rect.width - 12);
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 6) / span));
+      commitSingle(Math.round(frac * maxPt));
+      return;
+    }
     if (vdds.length <= 1 || e.target === loEl || e.target === hiEl) return;
     const rect = sliderEl.getBoundingClientRect();
     const span = Math.max(1, rect.width - 12);
@@ -530,10 +654,20 @@ function renderGlobals() {
     const idx = Math.round(frac * maxIdx);
     const dLo = Math.abs(idx - loIdx), dHi = Math.abs(idx - hiIdx);
     if (idx < loIdx || (idx <= hiIdx && dLo < dHi) || (dLo === dHi && idx < loIdx)) {
-      commitVdd(Math.min(idx, hiIdx), hiIdx);
+      commitRange(Math.min(idx, hiIdx), hiIdx);
     } else {
-      commitVdd(loIdx, Math.max(idx, loIdx));
+      commitRange(loIdx, Math.max(idx, loIdx));
     }
+  };
+  rngEl.onchange = () => {
+    vddSplitDrag = null;
+    vddRangeMode = rngEl.checked;
+    if (!vddRangeMode && loIdx < hiIdx && S.vdd) {
+      vddPendingSpec = '';
+      go({ vdd: '' });
+      return;
+    }
+    renderGlobals();
   };
   segButtons($('#g-ver'), [['', 'All'], ['clean', 'DRC+LVS', 'DRC and LVS clean layout'],
     ['robust', 'PVT-robust', "Meets the generator's own PVT/MC criterion at the selected stage"]], S.ver, 'ver');

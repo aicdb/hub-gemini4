@@ -32,15 +32,17 @@
         <div class="opt opt-stage"><span class="lbl sr-only">Simulation</span><div class="seg" id="g-stage" role="group" aria-label="Simulation stage"></div>
           <label class="check" title="When a design has no result at the selected stage or higher, show its nearest earlier stage (marked)"><input type="checkbox" id="g-fb"><span>earlier stage</span></label>
         </div>
-        <div class="opt opt-vdd" title="Filter by supply voltage range (VDD)">
+        <div class="opt opt-vdd" title="Filter by supply voltage (VDD)">
           <span class="vdd-val" id="g-vdd-val">V<sub>DD</sub>: <b>All</b></span>
           <div class="vdd-slider" id="g-vdd-slider">
             <div class="vdd-rail" aria-hidden="true"><div class="vdd-fill" id="g-vdd-fill"></div></div>
-            <input type="range" class="vdd-lo" id="g-vdd-lo" min="0" max="0" step="1" value="0" aria-label="Minimum supply voltage VDD">
-            <input type="range" class="vdd-hi" id="g-vdd-hi" min="0" max="0" step="1" value="0" aria-label="Maximum supply voltage VDD">
+            <input type="range" class="vdd-pt" id="g-vdd-pt" min="0" max="0" step="1" value="0" aria-label="Supply voltage VDD">
+            <input type="range" class="vdd-lo" id="g-vdd-lo" min="0" max="0" step="1" value="0" aria-label="Minimum supply voltage VDD" hidden>
+            <input type="range" class="vdd-hi" id="g-vdd-hi" min="0" max="0" step="1" value="0" aria-label="Maximum supply voltage VDD" hidden>
             <div class="vdd-ticks" id="g-vdd-ticks" aria-hidden="true"></div>
             <div class="vdd-labels" id="g-vdd-labels" aria-hidden="true"></div>
           </div>
+          <label class="check" title="Select a supply voltage range instead of a single voltage"><input type="checkbox" id="g-vdd-rng"><span>range</span></label>
         </div>
         <div class="opt opt-ver"><span class="lbl sr-only">Verified</span><div class="seg" id="g-ver" role="group" aria-label="Verification filter"></div></div>
         <label class="opt opt-q"><input type="search" id="g-q" placeholder="Search designs…" aria-label="Search designs"></label>
