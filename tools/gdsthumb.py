@@ -12,12 +12,16 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import io
 import os
 import shutil
 import tempfile
 from pathlib import Path
 
 RENDER_VERSION = "3"  # bump to invalidate cached thumbnails
+GALLERY_VERSION = "1"  # bump to invalidate cached gallery JPEG packs
+GALLERY_MAX_DIM = 200
+GALLERY_JPEG_QUALITY = 48
 
 # (layer, datatype): (name, rgb, alpha, kind)  kind: fill | cut | mark(hidden)
 LAYERS = {
@@ -220,6 +224,27 @@ def render(gds: Path, out: Path, cell: str | None = None, size: int = 960, tech:
     os.replace(tmp_out, out)  # atomic: safe with concurrent builds sharing a cache
     return {"cell": top.name, "width_um": round(w, 3), "height_um": round(h, 3),
             "cells": sorted(cells), "px": [W, H]}
+
+
+def make_gallery_jpeg(img_bytes: bytes, max_dim: int = GALLERY_MAX_DIM,
+                      quality: int = GALLERY_JPEG_QUALITY) -> tuple[bytes, int, int]:
+    """Convert a rendered WebP/PNG/JPEG layout image into a compact high-compression JPEG."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(img_bytes)) as src_im:
+        if src_im.mode != "RGB":
+            if src_im.mode in ("RGBA", "LA") or (src_im.mode == "P" and "transparency" in src_im.info):
+                rgba = src_im.convert("RGBA")
+                im = Image.new("RGB", rgba.size, BG)
+                im.paste(rgba, mask=rgba.split()[-1])
+            else:
+                im = src_im.convert("RGB")
+        else:
+            im = src_im.copy()
+    im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=quality, optimize=True, progressive=False, subsampling=2)
+    return buf.getvalue(), im.width, im.height
 
 
 if __name__ == "__main__":

@@ -433,7 +433,11 @@ def validate(ex: Export, rep: Report, exclude=()) -> Refs:
     return refs
 
 
-# ----------------------------------------------------------------------------- thumbnails
+# ----------------------------------------------------------------------------- thumbnails & gallery
+GALLERY_VERSION = "1"
+GALLERY_PACK_MAX_BYTES = 1_500_000
+
+
 def _thumb_job(args):
     gds, cell, tech, cache_dir = args
     sys.path.insert(0, str(HUB_ROOT / "tools"))
@@ -452,15 +456,15 @@ def _thumb_job(args):
         return key, None, f"{type(e).__name__}: {e}"
 
 
-def render_thumbs(ex: Export, refs: Refs, cache_dir: Path, rep: Report, jobs: int) -> tuple[dict, dict[str, bytes]]:
+def render_thumbs(ex: Export, refs: Refs, cache_dir: Path, rep: Report, jobs: int) -> tuple[dict, dict[str, bytes], dict[str, bytes]]:
     if not refs.gds:
-        return {}, {}
+        return {}, {}, {}
     try:
         import gdstk  # noqa: F401
         import PIL  # noqa: F401
     except ImportError:
         rep.warn("gdstk/Pillow not installed — layout thumbnails skipped (pip install gdstk pillow)")
-        return {}, {}
+        return {}, {}, {}
     cache_dir.mkdir(parents=True, exist_ok=True)
     default_tech = ex.comp.get("technology", "gf180mcuD")
     gds_tech = {d.get("files", {}).get("gds"): d.get("technology") or default_tech
@@ -475,6 +479,7 @@ def render_thumbs(ex: Export, refs: Refs, cache_dir: Path, rep: Report, jobs: in
         keys.append((g, cell))
     thumbs = {}
     blobs: dict[str, bytes] = {}
+    raw_thumbs: dict[str, bytes] = {}
     with cf.ProcessPoolExecutor(max_workers=max(1, jobs)) as pool:
         for (g, cell), (key, info, err) in zip(keys, pool.map(_thumb_job, tasks, chunksize=4)):
             if err:
@@ -485,9 +490,172 @@ def render_thumbs(ex: Export, refs: Refs, cache_dir: Path, rep: Report, jobs: in
             rel_t = f"thumbs/{wkey}.webp"
             if rel_t not in blobs:
                 blobs[rel_t] = json.dumps(base64.b64encode(raw_webp).decode("ascii")).encode("ascii")
+                raw_thumbs[rel_t] = raw_webp
             thumbs[f"{g}|{cell}"] = {"src": rel_t, "cell": info.get("cell"),
                                      "width_um": info.get("width_um"), "height_um": info.get("height_um")}
-    return thumbs, blobs
+    return thumbs, blobs, raw_thumbs
+
+
+def _gallery_jpeg_job(args):
+    src_key, raw_bytes = args
+    sys.path.insert(0, str(HUB_ROOT / "tools"))
+    import gdsthumb  # noqa: E402
+    try:
+        jpg, w, h = gdsthumb.make_gallery_jpeg(raw_bytes)
+        return src_key, jpg, w, h, None
+    except Exception as e:  # noqa: BLE001
+        return src_key, None, 0, 0, f"{type(e).__name__}: {e}"
+
+
+def _design_gallery_src(comp: dict, d: dict) -> str | None:
+    files = d.get("files") or {}
+    gds = files.get("gds")
+    if gds:
+        t = (comp.get("thumbs") or {}).get(f"{gds}|")
+        if t and t.get("src"):
+            return t["src"]
+    th = files.get("thumbnail")
+    if th and not str(th).lower().endswith(".svg"):
+        return th
+    return None
+
+
+def extract_raw_images_from_dst(comp: dict, dst: Path) -> dict[str, bytes]:
+    """Read already-rendered layout WebP/thumbnail bytes from a component's shard dir."""
+    needed: set[str] = set()
+    for d in comp.get("designs") or []:
+        src = _design_gallery_src(comp, d)
+        if src:
+            needed.add(src)
+    if not needed:
+        return {}
+    raw_images: dict[str, bytes] = {}
+    pack_of: dict[str, str] = {}
+    for pk in comp.get("packs") or []:
+        pid = pk["id"] if isinstance(pk, dict) else pk
+        for f in (pk.get("files") if isinstance(pk, dict) else []):
+            if f in needed:
+                pack_of[f] = pid
+    by_pack: dict[str, list[str]] = {}
+    for rel in needed:
+        if rel in pack_of:
+            by_pack.setdefault(pack_of[rel], []).append(rel)
+        else:
+            fp = dst / rel
+            if fp.is_file():
+                raw_images[rel] = fp.read_bytes()
+    for pid, rels in by_pack.items():
+        pf = dst / f"_pack_{pid}.bin"
+        if not pf.is_file():
+            continue
+        pk = json.loads(gzip.decompress(pf.read_bytes()))
+        for rel in rels:
+            val = pk.get(rel)
+            if isinstance(val, str):
+                raw_images[rel] = base64.b64decode(val)
+    return raw_images
+
+
+def build_gallery_packs(comp: dict, dst: Path, raw_images: dict[str, bytes], tech_order: list[str],
+                        jobs: int, rep: Report | None = None,
+                        allowed_techs: set[str] | None = None) -> tuple[dict, int]:
+    """Build compact high-compression binary JPEG gallery packs grouped by technology."""
+    try:
+        import PIL  # noqa: F401
+    except ImportError:
+        if rep:
+            rep.warn("Pillow not installed — chip gallery JPEGs skipped (pip install pillow)")
+        return {"v": GALLERY_VERSION, "packs": [], "items": {}}, 0
+
+    t_default = comp.get("technology") or ""
+    t_rank = {t: i for i, t in enumerate(tech_order)}
+    entries: list[tuple[int, str, int, str, str]] = []
+    unique_srcs: dict[str, bytes] = {}
+    for idx, d in enumerate(comp.get("designs") or []):
+        tech = d.get("technology") or t_default
+        if allowed_techs and tech and tech not in allowed_techs:
+            continue
+        src = _design_gallery_src(comp, d)
+        if src and src in raw_images:
+            entries.append((t_rank.get(tech, 999), tech, idx, d["id"], src))
+            if src not in unique_srcs:
+                unique_srcs[src] = raw_images[src]
+
+    # remove stale gallery packs before writing fresh ones
+    if dst.is_dir():
+        for old in dst.glob("_gpack_*.bin"):
+            old.unlink()
+
+    if not unique_srcs:
+        return {"v": GALLERY_VERSION, "packs": [], "items": {}}, 0
+
+    tasks = list(unique_srcs.items())
+    encoded: dict[str, tuple[bytes, int, int]] = {}
+    if len(tasks) >= 32 and jobs > 1:
+        with cf.ProcessPoolExecutor(max_workers=max(1, jobs)) as pool:
+            for src_key, jpg, w, h, err in pool.map(_gallery_jpeg_job, tasks, chunksize=16):
+                if err:
+                    if rep:
+                        rep.warn(f"gallery JPEG failed for {src_key}: {err}")
+                elif jpg:
+                    encoded[src_key] = (jpg, w, h)
+    else:
+        for task in tasks:
+            src_key, jpg, w, h, err = _gallery_jpeg_job(task)
+            if err:
+                if rep:
+                    rep.warn(f"gallery JPEG failed for {src_key}: {err}")
+            elif jpg:
+                encoded[src_key] = (jpg, w, h)
+
+    entries.sort(key=lambda x: (x[0], x[1], x[2]))
+    packs: list[str] = []
+    items: dict[str, list[int]] = {}
+    buf = bytearray()
+    in_pack: dict[str, tuple[int, int, int, int]] = {}
+    pending_ids: list[tuple[str, int, int, int, int]] = []
+    cur_tech: str | None = None
+    total_bytes = 0
+
+    def flush():
+        nonlocal total_bytes
+        if not buf:
+            return
+        raw = bytes(buf)
+        h = hashlib.sha1(raw).hexdigest()[:16]
+        fname = f"_gpack_{h}.bin"
+        pidx = len(packs)
+        dst.mkdir(parents=True, exist_ok=True)
+        (dst / fname).write_bytes(raw)
+        packs.append(fname)
+        for did, off, ln, w, hh in pending_ids:
+            items[did] = [pidx, off, ln, w, hh]
+        total_bytes += len(raw)
+        buf.clear()
+        in_pack.clear()
+        pending_ids.clear()
+
+    for _, tech, _, did, src in entries:
+        enc = encoded.get(src)
+        if not enc:
+            continue
+        jpg, w, hh = enc
+        if cur_tech is not None and tech != cur_tech:
+            flush()
+        cur_tech = tech
+        if src in in_pack:
+            off, ln, pw, ph = in_pack[src]
+            pending_ids.append((did, off, ln, pw, ph))
+            continue
+        if buf and len(buf) + len(jpg) > GALLERY_PACK_MAX_BYTES:
+            flush()
+        off = len(buf)
+        buf.extend(jpg)
+        ln = len(jpg)
+        in_pack[src] = (off, ln, w, hh)
+        pending_ids.append((did, off, ln, w, hh))
+    flush()
+    return {"v": GALLERY_VERSION, "packs": packs, "items": items}, total_bytes
 
 
 # ----------------------------------------------------------------------------- normalization
@@ -559,7 +727,7 @@ def git_clean(path: Path) -> bool:
         return False
 
 
-PACK_SCHEMA_VERSION = "pack-sha1-v2"
+PACK_SCHEMA_VERSION = "pack-sha1-v3"
 
 
 def source_cache_key(cfg: dict, src: dict, commit: str | None, docs: Path | None = None) -> str | None:
@@ -608,7 +776,7 @@ def _sync_dir(src_dir: Path, dst_dir: Path):
             p.unlink()
     for rel in want:
         s, d = src_dir / rel, dst_dir / rel
-        if d.is_file() and d.stat().st_size == s.stat().st_size and rel.name.startswith("_pack_"):
+        if d.is_file() and d.stat().st_size == s.stat().st_size and rel.name.startswith(("_pack_", "_gpack_")):
             continue
         d.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(s, d)
@@ -728,11 +896,23 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
     dst = _comp_dst(cfg, src, cid, out, link)
     if dst.exists():
         shutil.rmtree(dst)
-    comp["thumbs"], thumb_blobs = render_thumbs(ex, refs, cache_dir, rep, jobs)
+    comp["thumbs"], thumb_blobs, raw_thumbs = render_thumbs(ex, refs, cache_dir, rep, jobs)
     nt = len(thumb_blobs)
     nfiles, size, packs = publish_files(ex, refs, dst, link, extra_blobs=thumb_blobs)
     if packs:
         comp["packs"] = packs
+    for d in comp["designs"]:
+        th = (d.get("files") or {}).get("thumbnail")
+        if th and not str(th).lower().endswith(".svg") and th not in raw_thumbs:
+            tp = ex.path(th)
+            if tp.is_file():
+                raw_thumbs[th] = tp.read_bytes()
+    tech_order = list((cfg.get("technologies") or {}).keys())
+    gallery, gsize = build_gallery_packs(comp, dst, raw_thumbs, tech_order, jobs, rep=rep,
+                                         allowed_techs=set(tech_order) or None)
+    comp["gallery"] = gallery
+    size += gsize
+    nfiles += len(gallery["packs"])
     mb = size / 1e6
     comp["size_mb"] = round(mb, 1)
     comp["group"] = group
@@ -755,11 +935,12 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
     catalog["components"].append(cat_item)
     b_info = {"repo": src.get("repo"), "source": src["id"], "commit": commit, "commit_date": comp.get("commit_date"),
               "origin": ex.origin, "designs": len(comp["designs"]), "pages": len(comp.get("pages") or []),
-              "hosted_files": nfiles, "thumbnails": nt, "size_mb": comp["size_mb"]}
+              "hosted_files": nfiles, "thumbnails": nt, "gallery_items": len(gallery["items"]),
+              "gallery_mb": round(gsize / 1e6, 2), "size_mb": comp["size_mb"]}
     build_info["sources"][cid] = b_info
     rep.print()
     log_msg = (f"✓ {cid}: {len(comp['designs'])} designs, {len(comp.get('pages') or [])} pages, "
-               f"{nfiles} hosted files + {nt} thumbnails, {mb:.1f} MB, origin={ex.origin}")
+               f"{nfiles} hosted files + {nt} thumbnails + {len(gallery['items'])} gallery ({gsize / 1e6:.1f} MB), {mb:.1f} MB, origin={ex.origin}")
     print(log_msg)
     return True, size, {"cid": cid, "size": size, "catalog_item": cat_item, "build_info": b_info, "log": log_msg}
 
@@ -909,7 +1090,17 @@ def _shard_cache_file(cfg: dict, src: dict, skey: str | None) -> Path | None:
     return None
 
 
-def _is_shard_cached(cfg: dict, src: dict, skey: str | None, out: Path) -> bool:
+def _gallery_ready(comp: dict, dst: Path) -> bool:
+    gal = comp.get("gallery")
+    if not isinstance(gal, dict) or gal.get("v") != GALLERY_VERSION:
+        return False
+    for gp in gal.get("packs") or []:
+        if not (dst / gp).is_file():
+            return False
+    return True
+
+
+def _is_shard_cached(cfg: dict, src: dict, skey: str | None, out: Path, require_gallery: bool = False) -> bool:
     scf = _shard_cache_file(cfg, src, skey)
     if not scf or not scf.is_file():
         return False
@@ -921,10 +1112,14 @@ def _is_shard_cached(cfg: dict, src: dict, skey: str | None, out: Path) -> bool:
             sub_cid = e["cid"]
             comp = json.loads(data["components"][sub_cid])
             dst = _comp_dst(cfg, src, sub_cid, out, False)
+            if any((d.get("files") or {}).get("gds") for d in comp.get("designs") or []) and not comp.get("thumbs"):
+                return False
             for pk in comp.get("packs") or []:
                 pid = pk["id"] if isinstance(pk, dict) else pk
                 if not (dst / f"_pack_{pid}.bin").is_file():
                     return False
+            if require_gallery and not _gallery_ready(comp, dst):
+                return False
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -961,21 +1156,66 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
             scf = _shard_cache_file(cfg, src, use_skey)
             data = json.loads(gzip.decompress(scf.read_bytes()))
             shard_base = _shard_base(cfg, src, link)
+            tech_order = list((cfg.get("technologies") or {}).keys())
+            allowed_techs = set(tech_order) or None
+            upgraded = False
             for e in data["entries"]:
                 sub_cid = e["cid"]
                 c_txt = data["components"][sub_cid]
                 c_obj = json.loads(c_txt)
+                dst = _comp_dst(cfg, src, sub_cid, out, False)
+                changed = False
                 want_base = f"{shard_base}c/{sub_cid}/"
                 if c_obj.get("base") != want_base:
                     c_obj["base"] = want_base
+                    changed = True
+                if not _gallery_ready(c_obj, dst):
+                    raw_imgs = extract_raw_images_from_dst(c_obj, dst)
+                    rep_g = Report(sub_cid)
+                    gal, gsize = build_gallery_packs(c_obj, dst, raw_imgs, tech_order, jobs, rep=rep_g,
+                                                     allowed_techs=allowed_techs)
+                    rep_g.print()
+                    c_obj["gallery"] = gal
+                    new_size = sum(p.stat().st_size for p in dst.rglob("*") if p.is_file())
+                    mb = new_size / 1e6
+                    c_obj["size_mb"] = round(mb, 1)
+                    e["size"] = new_size
+                    e["catalog_item"]["size_mb"] = c_obj["size_mb"]
+                    e["build_info"]["size_mb"] = c_obj["size_mb"]
+                    e["build_info"]["gallery_items"] = len(gal["items"])
+                    e["build_info"]["gallery_mb"] = round(gsize / 1e6, 2)
+                    nt_i = e["build_info"].get("thumbnails", 0)
+                    nf_i = sum(1 for p in dst.rglob("*") if p.is_file())
+                    e["build_info"]["hosted_files"] = nf_i
+                    e["log"] = (f"✓ {sub_cid}: {len(c_obj['designs'])} designs, {len(c_obj.get('pages') or [])} pages, "
+                                f"{nf_i} hosted files + {nt_i} thumbnails + {len(gal['items'])} gallery ({gsize / 1e6:.1f} MB), {mb:.1f} MB, origin={c_obj.get('origin', 'cached')}")
+                    if mb > cfg.get("component_budget_mb", 1e9):
+                        print(f"  [warn] {sub_cid}: hosted size {mb:.0f} MB exceeds the per-component budget of {cfg.get('component_budget_mb')} MB")
+                        if gha:
+                            print(f"::warning title=hub component '{sub_cid}' over size budget::{mb:.0f} MB")
+                    changed = True
+                    upgraded = True
+                if changed:
                     c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
+                    data["components"][sub_cid] = c_txt
                 (out / "data" / "components" / f"{sub_cid}.json").write_text(c_txt)
                 catalog["components"].append(e["catalog_item"])
                 build_info["sources"][sub_cid] = e["build_info"]
                 total += e["size"]
-                print(f"{e['log']} [cached]")
-            active_skeys.add(use_skey)
-            active_skeys.add(scf.name[:-8])
+                print(f"{e['log']} [{'gallery-upgraded' if upgraded else 'cached'}]")
+            if upgraded:
+                exact_scf = scf.parent / f"{use_skey}.json.gz"
+                exact_scf.parent.mkdir(parents=True, exist_ok=True)
+                tmp_scf = exact_scf.with_name(f".{exact_scf.name}.{os.getpid()}.tmp")
+                tmp_scf.write_bytes(gzip.compress(json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                                                  compresslevel=6, mtime=0))
+                os.replace(tmp_scf, exact_scf)
+                if scf != exact_scf and scf.is_file():
+                    scf.unlink()
+                active_skeys.add(use_skey)
+            else:
+                active_skeys.add(use_skey)
+                active_skeys.add(scf.name[:-8])
             continue
 
         if scache and (scache / "meta.json").is_file():

@@ -101,6 +101,12 @@ async function getPack(url) {
   if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
   return new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json();
 }
+async function getGalleryPack(url) {
+  const immutable = /_gpack_[0-9a-f]{16}\.bin$/.test(url);
+  const r = await fetch(url, { cache: immutable ? 'force-cache' : 'no-cache' });
+  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+  return r.arrayBuffer();
+}
 async function loadComp(id) {
   if (!COMPS.has(id)) {
     const c = await getJSON(`data/components/${id}.json`);
@@ -2039,19 +2045,21 @@ async function renderComponent(main) {
   main.innerHTML = `<div class="empty-state">Loading ${esc(meta.name)}…</div>`;
   const c = await loadComp(S.tab);
   if (S.design) return renderDetail(main, c);
-  const page = (c.pages || []).find((p) => p.id === S.page);
-  if (c.families?.length && !c._fam[S.fam]) S.fam = c.families[0].id;
+  const isGallery = S.page === 'gallery';
+  const page = isGallery ? null : (c.pages || []).find((p) => p.id === S.page);
+  if (!isGallery && c.families?.length && !c._fam[S.fam]) S.fam = c.families[0].id;
 
-  const famDesigns = c.designs.filter((d) => !c.families?.length || d.family === S.fam);
-  const base = famDesigns.filter((d) => passGlobal(c, d));
+  const allGlobal = c.designs.filter((d) => passGlobal(c, d));
+  const famDesigns = isGallery ? c.designs : c.designs.filter((d) => !c.families?.length || d.family === S.fam);
+  const base = isGallery ? allGlobal : famDesigns.filter((d) => passGlobal(c, d));
   // axis filters (only axes with >1 value present in this family)
-  const axesUsed = Object.keys(c.axes).filter((ak) => new Set(famDesigns.map((d) => d.axes[ak]).filter((v) => v !== undefined)).size > 1);
-  const list = base.filter((d) => axesUsed.every((ak) => !S.f[ak] || d.axes[ak] === S.f[ak]));
+  const axesUsed = isGallery ? [] : Object.keys(c.axes).filter((ak) => new Set(famDesigns.map((d) => d.axes[ak]).filter((v) => v !== undefined)).size > 1);
+  const list = isGallery ? allGlobal : base.filter((d) => axesUsed.every((ak) => !S.f[ak] || d.axes[ak] === S.f[ak]));
   const withStage = list.filter((d) => resolve(d));
   const exact = list.filter((d) => resolve(d, S.stage, false)).length;
   const robust = list.filter((d) => vinfo(d).robust).length;
 
-  const fam = c._fam[S.fam];
+  const fam = isGallery ? null : c._fam[S.fam];
   const famTabs = c.families?.length ? `<div class="subtabs">${c.families.map((f) => {
     const n = c.designs.filter((d) => d.family === f.id && passGlobal(c, d)).length;
     return `<button class="chip ${f.id === S.fam ? 'on' : ''}" data-fam="${esc(f.id)}">${esc(f.label)}<span class="n">${n}</span></button>`;
@@ -2068,6 +2076,7 @@ async function renderComponent(main) {
   const extraStats = (c.stats || []).map((s) => `<div class="stat"><b>${esc(s.value)}</b><span>${esc(s.label)}</span></div>`).join('');
   const { card } = viewCfg(c);
   const sortOpts = [['', 'Generator order'], ...card.flatMap((k) => { const m = c._metric[k]; if (!m) return []; const best = m.better === 'low' ? 'asc' : 'desc'; return [[`${k}:${best}`, `Best ${m.label}`], [`${k}:${best === 'asc' ? 'desc' : 'asc'}`, `Worst ${m.label}`]]; })];
+  const activePageId = isGallery ? 'gallery' : (page ? page.id : '');
 
   main.innerHTML = `
     <section class="intro">
@@ -2089,14 +2098,14 @@ async function renderComponent(main) {
         </div>
       </div>
       <div class="stats">
-        <div class="stat"><b>${list.length}</b><span>designs shown</span></div>
-        <div class="stat"><b>${exact}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''}</span></div>
-        <div class="stat"><b>${list.filter(physOk).length}</b><span>DRC + LVS clean</span></div>
-        ${c.designs.some((d) => STAGES.some((st) => d.results?.[st]?.robust != null)) ? `<div class="stat"><b>${robust}</b><span>robust at shown stage</span></div>` : ''}
+        <div class="stat"><b>${list.length.toLocaleString('en-US')}</b><span>designs shown</span></div>
+        <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''}</span></div>
+        <div class="stat"><b>${list.filter(physOk).length.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
+        ${c.designs.some((d) => STAGES.some((st) => d.results?.[st]?.robust != null)) ? `<div class="stat"><b>${robust.toLocaleString('en-US')}</b><span>robust at shown stage</span></div>` : ''}
         ${extraStats}
       </div>
     </section>
-    <nav class="pagenav">${[{ id: '', title: 'Designs' }, ...(c.pages || [])].map((p) => `<a href="${tabHref(c.id, '', p.id)}" class="${(page ? page.id : '') === p.id ? 'on' : ''}">${esc(p.title)}</a>`).join('')}</nav>
+    <nav class="pagenav">${[{ id: '', title: 'Designs' }, { id: 'gallery', title: 'Chip gallery' }, ...(c.pages || [])].map((p) => `<a href="${tabHref(c.id, '', p.id)}" class="${activePageId === p.id ? 'on' : ''}">${esc(p.title)}</a>`).join('')}</nav>
     <div id="pagebody">
     ${famTabs}
     <div class="panel">
@@ -2108,6 +2117,11 @@ async function renderComponent(main) {
       </div>
       <div id="view"></div>
     </div></div>`;
+
+  if (isGallery) {
+    renderChipGallery($('#pagebody'), c, allGlobal);
+    return;
+  }
 
   if (page) {
     const body = $('#pagebody');
@@ -2316,6 +2330,228 @@ function renderTable(view, c, list) {
   };
 }
 
+/* ------------------------------------------------------------------ chip gallery */
+const CGAL = { gen: 0, io: null, raf: 0, urls: [], packs: new Map() };
+function cleanupGallery() {
+  CGAL.gen++;
+  if (CGAL.io) { CGAL.io.disconnect(); CGAL.io = null; }
+  if (CGAL.raf) { cancelAnimationFrame(CGAL.raf); CGAL.raf = 0; }
+  for (const u of CGAL.urls) URL.revokeObjectURL(u);
+  CGAL.urls.length = 0;
+  CGAL.packs.clear();
+}
+
+function renderChipGallery(body, c, list) {
+  cleanupGallery();
+  const myGen = CGAL.gen;
+  if (!list.length) {
+    body.innerHTML = `<div class="panel"><div class="empty-state">No designs match the current options.</div></div>`;
+    return;
+  }
+  const gal = c.gallery || null;
+  const galItems = gal?.items || null;
+  const galPacks = gal?.packs || [];
+  const techOrder = Object.keys(CAT.technologies || {});
+  const byTech = new Map();
+  for (const d of list) {
+    const t = d.technology || c.technology || '';
+    if (!byTech.has(t)) byTech.set(t, []);
+    byTech.get(t).push(d);
+  }
+  const groups = [...byTech.entries()]
+    .sort(([a], [b]) => {
+      const ia = techOrder.indexOf(a), ib = techOrder.indexOf(b);
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+      return a.localeCompare(b);
+    })
+    .map(([tech, designs]) => {
+      const withLayout = designs.filter((d) => Boolean(galItems?.[d.id] || thumbFor(c, d.files?.gds))).length;
+      return { tech, label: techLabel(tech), shortLabel: techShort(tech), designs, withLayout };
+    });
+
+  const totalLayouts = groups.reduce((s, g) => s + g.withLayout, 0);
+  const missingLayouts = list.length - totalLayouts;
+  const jumpsHtml = groups.length > 1 ? `<div class="cgal-jumps" aria-label="Jump to technology">${groups.map((g) => `<button type="button" class="chip" data-jump="${esc(g.tech)}">${esc(g.shortLabel)}<span class="n">${g.designs.length.toLocaleString('en-US')}</span></button>`).join('')}</div>` : '';
+
+  body.innerHTML = `<div class="panel cgal-panel">
+    <div class="cgal-bar">
+      <div class="cgal-summary">
+        <b>${list.length.toLocaleString('en-US')}</b> design${list.length === 1 ? '' : 's'}
+        ${groups.length > 1 ? `across <b>${groups.length}</b> technologies` : `in <b>${esc(groups[0].label)}</b>`}
+        <span class="subtle">· ${totalLayouts.toLocaleString('en-US')} pre-rendered layouts${missingLayouts ? ` · ${missingLayouts.toLocaleString('en-US')} without layout` : ''} · click any chip to inspect</span>
+      </div>
+      ${jumpsHtml}
+    </div>
+    <div class="cgal-sections">${groups.map((g) => `<section class="cgal-sec" data-tech="${esc(g.tech)}">
+      <div class="cgal-head">
+        <h2>${esc(g.label)}</h2>
+        <span class="badge acc">${g.designs.length.toLocaleString('en-US')} design${g.designs.length === 1 ? '' : 's'}</span>
+        ${g.withLayout < g.designs.length ? `<span class="subtle">${g.withLayout.toLocaleString('en-US')} with layout · ${(g.designs.length - g.withLayout).toLocaleString('en-US')} without layout</span>` : ''}
+      </div>
+      <div class="cgal-grid"></div>
+    </section>`).join('')}</div>
+  </div>`;
+
+  const fetchPack = (pidx) => {
+    const fname = galPacks[pidx];
+    if (!fname) return Promise.reject(new Error('missing gallery pack'));
+    const url = asset(c, fname);
+    if (!CGAL.packs.has(url)) {
+      CGAL.packs.set(url, getGalleryPack(url).catch((e) => { CGAL.packs.delete(url); throw e; }));
+    }
+    return CGAL.packs.get(url);
+  };
+
+  const batchMap = new WeakMap();
+  const hydrateBatch = (batch) => {
+    if (batch.hydrated) return;
+    batch.hydrated = true;
+    const byPack = new Map();
+    for (const tile of batch.tiles) {
+      const img = tile.querySelector('img[data-gp]');
+      if (!img) continue;
+      const pidx = +img.dataset.gp;
+      if (!byPack.has(pidx)) byPack.set(pidx, []);
+      byPack.get(pidx).push(img);
+    }
+    for (const [pidx, pImgs] of byPack) {
+      fetchPack(pidx).then((buf) => {
+        if (CGAL.gen !== myGen) return;
+        for (const img of pImgs) {
+          const off = +img.dataset.go, len = +img.dataset.gl;
+          const blob = new Blob([buf.slice(off, off + len)], { type: 'image/jpeg' });
+          const u = URL.createObjectURL(blob);
+          CGAL.urls.push(u);
+          const wrap = img.parentElement;
+          img.onload = () => wrap?.classList.remove('loading');
+          img.onerror = () => wrap?.classList.remove('loading');
+          img.src = u;
+        }
+      }).catch(() => {
+        if (CGAL.gen !== myGen) return;
+        for (const img of pImgs) img.parentElement?.classList.remove('loading');
+      });
+    }
+  };
+
+  if (typeof IntersectionObserver !== 'undefined') {
+    CGAL.io = new IntersectionObserver((entries) => {
+      if (CGAL.gen !== myGen) return;
+      for (const ent of entries) {
+        if (ent.isIntersecting) {
+          const batch = batchMap.get(ent.target);
+          CGAL.io.unobserve(ent.target);
+          if (batch) {
+            for (const s of batch.sentinels) CGAL.io.unobserve(s);
+            hydrateBatch(batch);
+          }
+        }
+      }
+    }, { rootMargin: '700px 0px' });
+  }
+
+  const tileHtml = (d) => {
+    const r = resolve(d);
+    const vi = r ? vinfo(d, r) : {};
+    const gi = galItems?.[d.id];
+    let imgHtml;
+    if (gi) {
+      imgHtml = `<div class="cgal-img loading"><img data-gp="${gi[0]}" data-go="${gi[1]}" data-gl="${gi[2]}" width="${gi[3]}" height="${gi[4]}" alt="${esc(d.title)}" decoding="async"></div>`;
+    } else {
+      const t = thumbFor(c, d.files?.gds);
+      if (t) {
+        imgHtml = `<div class="cgal-img"><img loading="lazy" decoding="async" src="${asset(c, t.src)}" alt="${esc(d.title)}"></div>`;
+      } else {
+        imgHtml = `<div class="cgal-img empty"><span>No layout</span></div>`;
+      }
+    }
+    const p = d.physical || {};
+    const vddPill = d.vdd != null ? `<span class="badge">${fmtV(d.vdd)}</span>` : '';
+    const stPill = d.na ? '<span class="badge">n/a</span>'
+      : r ? `<span class="badge ${r.fallback ? 'warn' : r.higher ? 'good' : 'acc'}" title="${esc(STAGE_LABEL[r.st])}">${STAGE_SHORT[r.st]}</span>` : '';
+    const verPill = r?.r.status === 'fail' ? '<span class="badge bad">fail</span>'
+      : physOk(d) ? '<span class="badge good">DRC/LVS ✓</span>'
+      : (p.drc === false || p.lvs === false) ? '<span class="badge bad">DRC/LVS ✗</span>' : '';
+    const robPill = vi.robust === true ? '<span class="badge good">robust</span>'
+      : vi.robust === false ? '<span class="badge warn">!robust</span>' : '';
+    const tip = `${d.title}\n${d.id}${d.vdd != null ? ` · ${fmtV(d.vdd)}` : ''}${r ? ` · ${STAGE_LABEL[r.st]}` : ''}`;
+    return `<a class="cgal-tile" href="${tabHref(c.id, d.id)}" title="${esc(tip)}">${imgHtml}<div class="cgal-cap"><div class="cgal-title">${esc(d.title)}</div><div class="cgal-id">${esc(d.id)}</div><div class="cgal-meta">${vddPill}${stPill}${verPill}${robPill}</div></div></a>`;
+  };
+
+  const BATCH_SIZE = 24;
+  const secEls = new Map();
+  const queue = [];
+  for (const g of groups) {
+    const sec = body.querySelector(`.cgal-sec[data-tech="${CSS.escape(g.tech)}"]`);
+    const grid = sec.querySelector('.cgal-grid');
+    secEls.set(g.tech, sec);
+    for (let i = 0; i < g.designs.length; i += BATCH_SIZE) {
+      queue.push({ tech: g.tech, grid, slice: g.designs.slice(i, i + BATCH_SIZE) });
+    }
+  }
+
+  let qIdx = 0;
+  const techBatches = new Map();
+  const tpl = document.createElement('template');
+  const mountOne = () => {
+    const item = queue[qIdx++];
+    tpl.innerHTML = item.slice.map(tileHtml).join('');
+    const tiles = [...tpl.content.children];
+    const frag = document.createDocumentFragment();
+    for (const t of tiles) frag.appendChild(t);
+    item.grid.appendChild(frag);
+    const sentinels = tiles.length > 1 ? [tiles[0], tiles[tiles.length - 1]] : tiles;
+    const batch = { tiles, sentinels, hydrated: false };
+    if (!techBatches.has(item.tech)) techBatches.set(item.tech, []);
+    techBatches.get(item.tech).push(batch);
+    if (CGAL.io) {
+      for (const s of sentinels) {
+        batchMap.set(s, batch);
+        CGAL.io.observe(s);
+      }
+    } else {
+      hydrateBatch(batch);
+    }
+  };
+
+  const mountBatch = (count) => {
+    const end = Math.min(queue.length, qIdx + count);
+    while (qIdx < end) mountOne();
+  };
+
+  // Mount initial above-the-fold batches synchronously for instant first paint
+  mountBatch(4);
+  const pump = () => {
+    if (CGAL.gen !== myGen || qIdx >= queue.length) { CGAL.raf = 0; return; }
+    mountBatch(8);
+    if (qIdx < queue.length) CGAL.raf = requestAnimationFrame(pump);
+    else CGAL.raf = 0;
+  };
+  if (qIdx < queue.length) CGAL.raf = requestAnimationFrame(pump);
+
+  body.querySelectorAll('.cgal-jumps [data-jump]').forEach((btn) => {
+    btn.onclick = () => {
+      const targetTech = btn.dataset.jump;
+      while (qIdx < queue.length && queue[qIdx].tech !== targetTech) mountOne();
+      if (qIdx < queue.length) mountBatch(4);
+      const tBatches = techBatches.get(targetTech) || [];
+      for (const b of tBatches.slice(0, 3)) hydrateBatch(b);
+      const sec = secEls.get(targetTech);
+      if (sec) {
+        const scrollToSec = () => {
+          const hdr = document.querySelector('header.top');
+          const hdrPos = hdr ? getComputedStyle(hdr).position : '';
+          const hdrH = hdrPos === 'sticky' || hdrPos === 'fixed' ? hdr.getBoundingClientRect().height : 0;
+          const top = sec.getBoundingClientRect().top + window.scrollY - hdrH - 12;
+          window.scrollTo({ top: Math.max(0, top), behavior: 'auto' });
+        };
+        scrollToSec();
+        requestAnimationFrame(scrollToSec);
+      }
+    };
+  });
+}
+
 /* ------------------------------------------------------------------ detail */
 // repo-linked standard files (private source repo, raw file at the exported commit)
 const FILE_LABEL = { gds: 'GDSII layout', netlist: 'Netlist (pre-PEX)', pex_netlist: 'Extracted netlist (PEX)', lvs_netlist: 'LVS reference netlist', data: 'Full evidence JSON' };
@@ -2425,6 +2661,7 @@ async function renderDetail(main, c) {
 
 /* ------------------------------------------------------------------ main */
 async function render() {
+  cleanupGallery();
   const prevTab = S.tab, prevDesign = S.design, prevPage = S.page;
   const y = window.scrollY;
   S = parseHash();
