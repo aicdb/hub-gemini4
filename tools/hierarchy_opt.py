@@ -39,15 +39,29 @@ MERGED_GROUPS = {
     "aux-dco_vco": "DCOs & VCOs",
     "aux-ro": "DCOs & VCOs",
     "cml-cells": "DCOs & VCOs",
+    "rf-pa": "RF PAs",
+    "hstx": "RF PAs",
+    "aux-tcap": "Tunable R/C",
+    "aux-tres": "Tunable R/C",
+    "aux-bm_iref": "I/V Reference",
+    "aux-vref_2t": "I/V Reference",
 }
 MERGED_GROUP_LEAD = {
     "DCOs & VCOs": "aux-dco_vco",
+    "RF PAs": "rf-pa",
+    "Tunable R/C": "aux-tcap",
+    "I/V Reference": "aux-bm_iref",
 }
 DEMOTE_TO_MODULE = frozenset({"g:SerDes Cores", "serdes-core-rx", "serdes-core-tx"})
+DEMOTE_TO_BLOCK = frozenset({"ctle"})
 
 
 def is_demoted_module(k: str) -> bool:
     return k in DEMOTE_TO_MODULE or k.startswith("serdes-core-")
+
+
+def is_demoted_block(k: str) -> bool:
+    return k in DEMOTE_TO_BLOCK
 
 
 def node_group_of(c: dict | None) -> str | None:
@@ -861,57 +875,10 @@ def make_spine_baseline(x0: float, y0: float, x1: float, y1: float, u: float,
     ]
 
 
-def make_wide_shallow_spine(x0: float, y0: float, x1: float, y1: float, y_clear: float,
-                            u: float, aspect: float = 1.0):
-    """Smooth C1 3-cubic rounded-elbow glide for wide horizontal sweeps across compact vertical gaps.
-    Uses near-circular quarter-arc elbows (k ≈ 1/R) joined by a gentle strictly-downward glide."""
-    dx = x1 - x0
-    adx = abs(dx)
-    dy = y1 - y0
-    if dy <= 0.5:
-        return [((x0, y0), (x0, y0), (x1, y1), (x1, y1))]
-    d = 1.0 if dx >= 0 else -1.0
-    pad = min(14.0, dy * 0.28)
-    ym_lo = max(y_clear + 2.0, y0 + pad)
-    ym_hi = y1 - pad
-    ym = max(ym_lo, min(ym_hi, y0 + u * dy)) if ym_lo <= ym_hi else 0.5 * (y0 + y1)
-    top_d = max(4.0, ym - y0)
-    bot_d = max(4.0, y1 - ym)
-    ry1 = min(top_d * 0.92, max(4.0, top_d - 1.0))
-    ry2 = min(bot_d * 0.92, max(4.0, bot_d - 1.0))
-    # Guarantee clearance below y_clear on segment 0
-    k = 0.55228475
-    p0_1_y = max(y_clear, y0 + ry1 * k)
-    if y0 + ry1 < p0_1_y + 1.2:
-        ry1 = min(dy - ry2 - 0.8, p0_1_y - y0 + 1.2)
-    rx1 = min(adx * 0.36, max(4.0, ry1 * aspect))
-    rx2 = min(adx * 0.36, max(4.0, ry2 * aspect))
-    xa, ya = x0 + d * rx1, y0 + ry1
-    xb, yb = x1 - d * rx2, y1 - ry2
-    if yb <= ya + 0.4:
-        mid_y = 0.5 * (ya + yb)
-        ya = mid_y - 0.25
-        yb = mid_y + 0.25
-    gx = max(1.0, abs(xb - xa))
-    gy = max(0.5, yb - ya)
-    m = gy / gx
-    h1x = rx1 * k
-    h1y = min(ry1 * 0.35, h1x * m)
-    h2x = rx2 * k
-    h2y = min(ry2 * 0.35, h2x * m)
-    seg0 = ((x0, y0), (x0, min(ya - 0.5, p0_1_y)), (xa - d * h1x, ya - h1y), (xa, ya))
-    seg1 = ((xa, ya),
-            (xa + (xb - xa) / 3.0, ya + (yb - ya) / 3.0),
-            (xa + 2.0 * (xb - xa) / 3.0, ya + 2.0 * (yb - ya) / 3.0),
-            (xb, yb))
-    seg2 = ((xb, yb), (xb + d * h2x, yb + h2y), (x1, max(yb + 0.5, y1 - ry2 * k)), (x1, y1))
-    return [seg0, seg1, seg2]
-
-
 def make_spine_param(x0: float, y0: float, x1: float, y1: float, y_clear: float,
                      u: float, a1: float, a2: float, t1_f: float, t2_f: float, slope_f: float,
-                     one_cubic: bool | int = False):
-    """Parameterized smooth C1 vertical-in / vertical-out spline (1-cubic, 2-cubic, or 3-cubic glide).
+                     one_cubic: bool = False):
+    """Parameterized smooth C1 vertical-in / vertical-out spline (1-cubic or 2-cubic).
     For 2-cubic sweeps, horizontal elbow turns scale with vertical leg heights (d1, d2) rather than
     half_x, preventing endpoint curvature spikes on wide spans, and inflection xm shifts gently with u."""
     dx = x1 - x0
@@ -919,9 +886,7 @@ def make_spine_param(x0: float, y0: float, x1: float, y1: float, y_clear: float,
     dy = y1 - y0
     if dy <= 0.5:
         return [((x0, y0), (x0, y0), (x1, y1), (x1, y1))]
-    if one_cubic == 2 and adx > max(36.0, dy * 2.2):
-        return make_wide_shallow_spine(x0, y0, x1, y1, y_clear, u, aspect=t1_f)
-    if one_cubic is True or one_cubic == 1 or adx < 18.0:
+    if one_cubic or adx < 18.0:
         h1 = max(y_clear - y0, dy * a1)
         h2 = dy * a2
         # Keep strictly downward: dy - h1 - h2 > -0.75*sqrt(h1*h2)
@@ -1318,7 +1283,7 @@ class HierarchyOptimizer:
         self.lvl: dict[str, int] = dict(sub["lvl"])
         self.L = max(self.lvl.values()) if self.lvl else 0
         self.tier_lv: dict[str, int] = {
-            k: min(1 if is_demoted_module(k) else 2, self.lvl[k])
+            k: 0 if is_demoted_block(k) else min(1 if is_demoted_module(k) else 2, self.lvl[k])
             for k in self.nodes
         }
         self.max_tier_lv = max(self.tier_lv.values()) if self.tier_lv else 0
@@ -1500,26 +1465,74 @@ class HierarchyOptimizer:
         while t >= 0:
             row = self.R[t]
             if len(row) >= 2 and self._row_min_width(row) > self.S:
-                # Prioritize heavily-used blocks on upper sub-rows so fewer trunks pass through lower rows;
-                # choose the smallest balanced row count (2, 3, ...) that fits cleanly inside stage width S.
-                orig_idx = {k: i for i, k in enumerate(row)}
-                ranked = sorted(row, key=lambda k: (-in_deg.get(k, 0), orig_idx[k]))
+                # Merge the entire band containing this oversized row so intra-tier edges (e.g. ctle -> cap-array
+                # inside TIER 1) stay integrated in a balanced 2/3-row band instead of stranding a 1-node row.
+                b_id = self.band[t]
+                b0 = t
+                while b0 > 0 and self.band[b0 - 1] == b_id:
+                    b0 -= 1
+                b1 = t
+                while b1 + 1 < len(self.R) and self.band[b1 + 1] == b_id:
+                    b1 += 1
+                band_nodes = [k for r in self.R[b0 : b1 + 1] for k in r]
+                b_set = set(band_nodes)
+                intra_ce = [(a, b) for a, b in self.ce if a in b_set and b in b_set]
+                sub_lvl: dict[str, int] = {}
+                dep_lvl: dict[str, int] = {}
+
+                def calc_sub(k: str) -> int:
+                    if k in sub_lvl:
+                        return sub_lvl[k]
+                    ds = [b for a, b in intra_ce if a == k]
+                    v = 1 + max((calc_sub(x) for x in ds), default=-1) if ds else 0
+                    sub_lvl[k] = v
+                    return v
+
+                def calc_dep(k: str) -> int:
+                    if k in dep_lvl:
+                        return dep_lvl[k]
+                    ps = [a for a, b in intra_ce if b == k]
+                    v = 1 + max((calc_dep(x) for x in ps), default=-1) if ps else 0
+                    dep_lvl[k] = v
+                    return v
+
+                for k in band_nodes:
+                    calc_sub(k)
+                    calc_dep(k)
+                min_rows = max(2, max(sub_lvl.values(), default=0) + 1)
+                orig_idx = {k: i for i, k in enumerate(band_nodes)}
+                constrained = [k for k in band_nodes if sub_lvl[k] > 0 or dep_lvl[k] > 0]
+                constrained.sort(key=lambda k: (dep_lvl[k], -sub_lvl[k], -in_deg.get(k, 0), orig_idx[k]))
+                free_nodes = sorted(
+                    (k for k in band_nodes if k not in set(constrained)),
+                    key=lambda k: (-in_deg.get(k, 0), orig_idx[k]),
+                )
                 chosen_slices: list[list[str]] | None = None
-                for n_split in range(2, len(row) + 1):
-                    base, rem = divmod(len(row), n_split)
-                    slices: list[list[str]] = []
-                    pos = 0
-                    for si in range(n_split):
-                        sz = base + (1 if si < rem else 0)
-                        chunk = set(ranked[pos : pos + sz])
-                        pos += sz
-                        slices.append([k for k in row if k in chunk])
+                for n_split in range(min_rows, len(band_nodes) + 1):
+                    base, rem = divmod(len(band_nodes), n_split)
+                    targets = [base + (1 if si < rem else 0) for si in range(n_split)]
+                    slices: list[list[str]] = [[] for _ in range(n_split)]
+                    assigned: dict[str, int] = {}
+                    for k in constrained:
+                        lo = max((assigned[a] + 1 for a, b in intra_ce if b == k and a in assigned), default=dep_lvl[k])
+                        hi = n_split - 1 - sub_lvl[k]
+                        si = max(range(lo, hi + 1), key=lambda s: (targets[s] - len(slices[s]), -s))
+                        slices[si].append(k)
+                        assigned[k] = si
+                    cur_s = 0
+                    for k in free_nodes:
+                        while cur_s < n_split - 1 and len(slices[cur_s]) >= targets[cur_s]:
+                            cur_s += 1
+                        slices[cur_s].append(k)
+                    slices = [sorted(sl, key=lambda k: orig_idx[k]) for sl in slices if sl]
                     chosen_slices = slices
                     if all(self._row_min_width(sl) <= self.S for sl in slices):
                         break
                 if chosen_slices:
-                    self.R[t : t + 1] = chosen_slices
-                    self.band[t : t + 1] = [self.band[t]] * len(chosen_slices)
+                    self.R[b0 : b1 + 1] = chosen_slices
+                    self.band[b0 : b1 + 1] = [b_id] * len(chosen_slices)
+                    t = b0 - 1
+                    continue
             t -= 1
         # Expand W if a single row still needs slightly more than TARGET_AVAIL
         need = max((self._row_min_width(r) for r in self.R), default=0.0)
@@ -1559,19 +1572,6 @@ class HierarchyOptimizer:
                 n_lines += len(wrap_lines(fn["who"], fs_fs, 400, tw, 4))
             max_lines = max(max_lines, n_lines)
         return 36.0 + 17.0 * max_lines
-
-    def _base_gap_h(self, t: int, FL: int, nl: int) -> float:
-        """Scale vertical gap height by actual connection clutter (horizontal tracks nl) and boundary type."""
-        is_fl = (t + 1 == FL)
-        is_inter_comp = (not is_fl) and (self.band[t] != self.band[t + 1])
-        if is_fl:
-            return min(48.0, max(38.0, 38.0 + max(0, nl - 1) * 6.0))
-        if is_inter_comp:
-            return min(104.0, max(44.0, 42.0 + nl * 3.2))
-        # Intra-tier gap: keep TIER 1 (bottom component band) sub-rows crisp & compact (22-35px)
-        if self.band[t] == self.max_tier_lv:
-            return min(35.0, 22.0 + min(nl, 6) * 2.1)
-        return min(80.0, (24.0 + nl * 2.5) if nl <= 5 else (36.5 + (nl - 5) * 3.6))
 
     # ------------------------------------------------------------------------- State construction & routing
     def build_state(self, rows: list[list[str]], f_order: list[str],
@@ -1881,8 +1881,8 @@ class HierarchyOptimizer:
             gap_segs.append(segs)
             total_crossings += cross
 
-        # Vertical coordinates (relative to topH = 0): scale gap heights by connection clutter so
-        # clean gaps (TIER 1 sub-rows, TIER 1->TIER 0) stay compact while busy upper gaps keep breathing room
+        # Vertical coordinates (relative to topH = 0): keep intra-tier rows compact while adding
+        # clear extra vertical breathing room across inter-tier boundaries (c8a86bb smooth spacing)
         st_off = P["stack"]
         def row_h_fn(t: int) -> float:
             if t == FL:
@@ -1891,18 +1891,19 @@ class HierarchyOptimizer:
 
         row_top: list[float] = []
         gap_h: list[float] = []
-        y = 20.0
+        y = 24.0
         for t in range(tiers):
             row_top.append(y)
             y += row_h_fn(t)
             if t < tiers - 1:
                 nl = gap_tracks[t]
-                base_gh = self._base_gap_h(t, FL, nl)
-                extra_gh = max(0.0, min(44.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
-                gh = base_gh + extra_gh
+                is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
+                base_gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
+                extra_gh = max(0.0, min(48.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
+                gh = base_gh + (32.0 if is_inter else 0.0) + extra_gh
                 gap_h.append(gh)
                 y += gh
-        H_body = int(math.ceil(y + 20.0))
+        H_body = int(math.ceil(y + 24.0))
 
         # Box AABBs for exact collision checking
         all_boxes = []
@@ -2108,14 +2109,10 @@ class HierarchyOptimizer:
                         spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top, u_p, a1, a2, b1, b2, sf, one_c)
                     else:
                         adx = abs(x_target - outer["x"])
-                        dy_s = y_merge - outer["yTop"]
                         u_def = max(0.32, u_flex) if len(side) > 1 else u_flex
                         if adx < 55.0:
                             spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
                                                      u_def, 0.58, 0.54 if multi_side else 0.58, 1.5, 1.5, 0.35, one_cubic=True)
-                        elif dy_s < 52.0 and adx > dy_s * 3.2:
-                            spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_def, 0.88, 0.88, 1.0, 1.0, 0.24, one_cubic=2)
                         else:
                             spine = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
                                                      u_def, 0.88, 0.84 if multi_side else 0.88,
@@ -2402,10 +2399,8 @@ class HierarchyOptimizer:
                 cx[k] = x + 0.5 * wk
                 x += wk + g
             ry[t] = y
-            is_fl = (t + 1 == FL)
-            is_inter_comp = (not is_fl) and (self.band[t] != self.band[t + 1])
-            intra_g = 30.0 if self.band[t] == self.max_tier_lv else 56.0
-            y += nh + (P["stack"] if has_g else 0.0) + (84.0 if is_inter_comp else (42.0 if is_fl else intra_g))
+            is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
+            y += nh + (P["stack"] if has_g else 0.0) + (84.0 if is_inter else 52.0)
         slab_w = 0.0
         if f_order:
             slab_w = (S - (len(f_order) - 1) * 16.0) / len(f_order)
@@ -3039,21 +3034,11 @@ class HierarchyOptimizer:
                     else:
                         gutter_pref.pop((pk, t), None)
 
-        # Adapt cluttered gap heights directly under J for smoothness and trace separation
-        # (keep clean low-clutter gaps — TIER 1 sub-rows and TIER 1->TIER 0 — compact)
+        # Adapt inter-tier / intra-tier gap heights directly under J for smoothness and trace separation
         n_gaps = len(best_state["gapH"])
-        fl_idx = len(cur_rows)
         for t_g in range(n_gaps):
-            if t_g + 1 == fl_idx:
-                continue
-            if self.band[t_g] == self.band[t_g + 1] == self.max_tier_lv:
-                continue
-            nl_g = best_state["gapTracks"][t_g]
-            if nl_g <= 5:
-                continue
-            cands_ex = (10.0, 22.0, 34.0, 44.0) if nl_g >= 10 else (8.0, 16.0, 24.0)
             best_ex = gap_h_extra.get(t_g, 0.0)
-            for cand_ex in cands_ex:
+            for cand_ex in (10.0, 22.0, 34.0, 46.0):
                 gap_h_extra[t_g] = cand_ex
                 st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                         inport_x=inport_x, outport_shift=outport_shift,
@@ -3554,26 +3539,6 @@ class HierarchyOptimizer:
                                     if sc < best_sc:
                                         best_sc = sc
                                         best_sp = (u_base, a1, a2, 1.5, 1.5, 0.35, True)
-                                        best_cubics = c
-                                        best_seg = seg_c
-
-                    # Candidate 3-cubic smooth rounded-elbow glide (ideal for wide sweeps in compact gaps!)
-                    dy_sp = y_merge - outer["yTop"]
-                    if dy_sp < 58.0 and adx > max(36.0, dy_sp * 2.2):
-                        u_3c_set = {0.5, round(max(u_lo_sp, min(u_hi_sp, u_base)), 3)}
-                        if sep_w > 0.0:
-                            u_3c_set.update({0.36, 0.64})
-                        for u_p in sorted(u_3c_set):
-                            for asp in (1.0, 1.25):
-                                c = make_spine_param(outer["x"], outer["yTop"], x_target, y_merge, gap_top,
-                                                     u_p, 0.88, 0.88, asp, asp, 0.24, one_cubic=2)
-                                sc, seg_c = eval_cand(c, 0.01, hw0_sp, hw1_sp, 5)
-                                if sc is not None:
-                                    if has_tribs:
-                                        sc += trib_coupling_pen(c)
-                                    if sc < best_sc:
-                                        best_sc = sc
-                                        best_sp = (u_p, 0.88, 0.88, asp, asp, 0.24, 2)
                                         best_cubics = c
                                         best_seg = seg_c
 

@@ -431,11 +431,21 @@ const HIER_MERGED_GROUPS = {
   'aux-dco_vco': 'DCOs & VCOs',
   'aux-ro': 'DCOs & VCOs',
   'cml-cells': 'DCOs & VCOs',
+  'rf-pa': 'RF PAs',
+  'hstx': 'RF PAs',
+  'aux-tcap': 'Tunable R/C',
+  'aux-tres': 'Tunable R/C',
+  'aux-bm_iref': 'I/V Reference',
+  'aux-vref_2t': 'I/V Reference',
 };
 const HIER_MERGED_LEAD = {
   'DCOs & VCOs': 'aux-dco_vco',
+  'RF PAs': 'rf-pa',
+  'Tunable R/C': 'aux-tcap',
+  'I/V Reference': 'aux-bm_iref',
 };
 const isDemotedModule = (k) => k === 'g:SerDes Cores' || k.startsWith('serdes-core-');
+const isDemotedBlock = (k) => k === 'ctle';
 const hierNodeGroup = (c) => {
   if (!c) return null;
   if (HIER_MERGED_GROUPS[c.id]) return HIER_MERGED_GROUPS[c.id];
@@ -467,7 +477,7 @@ function catalogComponentTiers() {
   const tierOf = new Map();
   for (const c of comps) {
     const k = nKey(c.id);
-    const tv = Math.min(isDemotedModule(k) ? 1 : 2, lvl.get(k) || 0);
+    const tv = isDemotedBlock(k) ? 0 : Math.min(isDemotedModule(k) ? 1 : 2, lvl.get(k) || 0);
     tierOf.set(c.id, tv + 1);
   }
   return tierOf;
@@ -745,8 +755,8 @@ function hierarchyHtml() {
     fn.who = used.length && used.length <= 3 ? `used by ${and(names(used))}` : '';
   }
 
-  const tierLv = (k) => Math.min(isDemotedModule(k) ? 1 : 2, lvl.get(k));
-  const maxTierLv = Math.max(0, ...[...N.keys()].map(tierLv));     // cap at IP (lv 2), with SerDes Cores demoted to Module (lv 1)
+  const tierLv = (k) => (isDemotedBlock(k) ? 0 : Math.min(isDemotedModule(k) ? 1 : 2, lvl.get(k)));
+  const maxTierLv = Math.max(0, ...[...N.keys()].map(tierLv));     // cap at IP (lv 2), with SerDes Cores in Module (lv 1) & CTLE in Building blocks (lv 0)
   const avail = hierAvail();
   HIER.avail = avail;
   const byProv = new Map();
@@ -1021,27 +1031,71 @@ function hierarchyHtml() {
       let split = false;
       for (let t = R.length - 1; t >= 0; t--) {
         if (P.rowW[t] <= room || R[t].length < 2) continue;
-        const row = R[t];
-        const origIdx = new Map(row.map((n, i) => [n, i]));
-        const ranked = row.slice().sort((a, b) => (inDeg.get(b.key) || 0) - (inDeg.get(a.key) || 0) || origIdx.get(a) - origIdx.get(b));
+        const bId = band[t];
+        let b0 = t, b1 = t;
+        while (b0 > 0 && band[b0 - 1] === bId) b0--;
+        while (b1 + 1 < R.length && band[b1 + 1] === bId) b1++;
+        const bandNodes = R.slice(b0, b1 + 1).flat();
+        const bSet = new Set(bandNodes.map((n) => n.key));
+        const intraCe = CE.filter((e) => bSet.has(e.a) && bSet.has(e.b));
+        const subLvl = new Map(), depLvl = new Map();
+        const calcSub = (k) => {
+          if (subLvl.has(k)) return subLvl.get(k);
+          const ds = intraCe.filter((e) => e.a === k).map((e) => e.b);
+          const v = ds.length ? 1 + Math.max(...ds.map(calcSub)) : 0;
+          subLvl.set(k, v);
+          return v;
+        };
+        const calcDep = (k) => {
+          if (depLvl.has(k)) return depLvl.get(k);
+          const ps = intraCe.filter((e) => e.b === k).map((e) => e.a);
+          const v = ps.length ? 1 + Math.max(...ps.map(calcDep)) : 0;
+          depLvl.set(k, v);
+          return v;
+        };
+        bandNodes.forEach((n) => { calcSub(n.key); calcDep(n.key); });
+        const minRows = Math.max(2, Math.max(0, ...subLvl.values()) + 1);
+        const origIdx = new Map(bandNodes.map((n, i) => [n, i]));
+        const constrainedSet = new Set(bandNodes.filter((n) => subLvl.get(n.key) > 0 || depLvl.get(n.key) > 0));
+        const constrained = [...constrainedSet].sort((a, b) =>
+          depLvl.get(a.key) - depLvl.get(b.key)
+          || subLvl.get(b.key) - subLvl.get(a.key)
+          || (inDeg.get(b.key) || 0) - (inDeg.get(a.key) || 0)
+          || origIdx.get(a) - origIdx.get(b));
+        const freeNodes = bandNodes.filter((n) => !constrainedSet.has(n)).sort((a, b) =>
+          (inDeg.get(b.key) || 0) - (inDeg.get(a.key) || 0) || origIdx.get(a) - origIdx.get(b));
         let chosen = null;
-        for (let nSplit = 2; nSplit <= row.length; nSplit++) {
-          const base = Math.floor(row.length / nSplit), rem = row.length % nSplit;
-          const slices = [];
-          let pos = 0;
-          for (let si = 0; si < nSplit; si++) {
-            const sz = base + (si < rem ? 1 : 0);
-            const chunk = new Set(ranked.slice(pos, pos + sz));
-            pos += sz;
-            slices.push(row.filter((n) => chunk.has(n)));
+        for (let nSplit = minRows; nSplit <= bandNodes.length; nSplit++) {
+          const base = Math.floor(bandNodes.length / nSplit), rem = bandNodes.length % nSplit;
+          const targets = Array.from({ length: nSplit }, (_, si) => base + (si < rem ? 1 : 0));
+          const slices = Array.from({ length: nSplit }, () => []);
+          const assigned = new Map();
+          for (const n of constrained) {
+            let lo = depLvl.get(n.key);
+            for (const e of intraCe) if (e.b === n.key && assigned.has(e.a)) lo = Math.max(lo, assigned.get(e.a) + 1);
+            const hi = nSplit - 1 - subLvl.get(n.key);
+            let bestS = lo, bestScore = -Infinity;
+            for (let s = lo; s <= hi; s++) {
+              const sc = (targets[s] - slices[s].length) * 100 - s;
+              if (sc > bestScore) { bestScore = sc; bestS = s; }
+            }
+            slices[bestS].push(n);
+            assigned.set(n.key, bestS);
           }
-          chosen = slices;
-          if (slices.every((sl) => sliceW(sl, P) <= room)) break;
+          let curS = 0;
+          for (const n of freeNodes) {
+            while (curS < nSplit - 1 && slices[curS].length >= targets[curS]) curS++;
+            slices[curS].push(n);
+          }
+          const orderedSlices = slices.filter((sl) => sl.length).map((sl) => sl.sort((a, b) => origIdx.get(a) - origIdx.get(b)));
+          chosen = orderedSlices;
+          if (orderedSlices.every((sl) => sliceW(sl, P) <= room)) break;
         }
         if (chosen) {
-          R.splice(t, 1, ...chosen);
-          band.splice(t, 1, ...chosen.map(() => band[t]));
+          R.splice(b0, b1 - b0 + 1, ...chosen);
+          band.splice(b0, b1 - b0 + 1, ...chosen.map(() => bId));
           split = true;
+          t = b0;
         }
       }
       if (!split) break;
@@ -1386,30 +1440,22 @@ function hierarchyHtml() {
   fillSlabLines();
   P.slabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
 
-  /* ---- y: rows and clutter-scaled routing gaps (compact on clean sub-rows & foundation drops) */
+  /* ---- y: rows and the routing gaps between them (compact intra-tier, extra breathing room inter-tier) */
   emptyH = P.wide ? 44 : 40;
   topBandH = P.wide ? emptyH + 46 : emptyH + 24;
   topH = TOP_TIERS.length * topBandH;
   const rowHrt = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? P.stack : 0));
-  const top = topH + (P.wide ? 20 : 14), bot = P.wide ? 20 : 14;
+  const top = topH + (P.wide ? 24 : 16), bot = P.wide ? 24 : 16;
   rowTop = []; gapH = [];
   let y = top;
   for (let t = 0; t < tiers; t++) {
     rowTop[t] = y; y += rowHrt(t);
     if (t < tiers - 1) {
       const nl = gapTracks[t];
-      const isFl = t + 1 === FL;
-      const isInterComp = !isFl && band[t] !== band[t + 1];
-      if (isFl) {
-        gapH[t] = Math.min(P.wide ? 48 : 42, Math.max(P.wide ? 38 : 34, (P.wide ? 38 : 34) + Math.max(0, nl - 1) * (P.wide ? 6 : 5)));
-      } else if (isInterComp) {
-        gapH[t] = Math.min(P.wide ? 104 : 88, Math.max(P.wide ? 44 : 38, (P.wide ? 42 : 36) + nl * (P.wide ? 3.2 : 2.8)));
-      } else if (band[t] === maxTierLv) {
-        gapH[t] = Math.min(P.wide ? 35 : 30, (P.wide ? 22 : 20) + Math.min(nl, 6) * (P.wide ? 2.1 : 1.8));
-      } else {
-        const lo = P.wide ? 24 : 20, k1 = P.wide ? 2.5 : 2.0, k2 = P.wide ? 3.6 : 3.0, hi = P.wide ? 80 : 68;
-        gapH[t] = Math.min(hi, nl <= 5 ? lo + nl * k1 : lo + 5 * k1 + (nl - 5) * k2);
-      }
+      const minG = P.wide ? 40 : 36, maxG = P.wide ? 68 : 60, step = P.wide ? 2.8 : 2.5;
+      const isInter = t + 1 === FL || band[t] !== band[t + 1];
+      const interExtra = isInter ? (P.wide ? 32 : 24) : 0;
+      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 33 : 30) + Math.max(0, nl - 1) * step)) + interExtra;
       y += gapH[t];
     }
   }
@@ -1614,23 +1660,6 @@ function hierarchyHtml() {
       return [[[x0, y0], [x0, y1c], [x1, y2c], [x1, y1]]];
     }
     const dir = dx >= 0 ? 1 : -1;
-    if (dy < 52 && adx > dy * 3.2) {
-      const topD = Math.max(4, ym - y0), botD = Math.max(4, y1 - ym), k = 0.55228475;
-      let ry1 = Math.min(topD * 0.92, Math.max(4, topD - 1)), ry2 = Math.min(botD * 0.92, Math.max(4, botD - 1));
-      const p01y = Math.max(yClear, y0 + ry1 * k);
-      if (y0 + ry1 < p01y + 1.2) ry1 = Math.min(dy - ry2 - 0.8, p01y - y0 + 1.2);
-      const rx1 = Math.min(adx * 0.36, Math.max(4, ry1)), rx2 = Math.min(adx * 0.36, Math.max(4, ry2));
-      const xa = x0 + dir * rx1, xb = x1 - dir * rx2;
-      let ya = y0 + ry1, yb = y1 - ry2;
-      if (yb <= ya + 0.4) { const midY = (ya + yb) / 2; ya = midY - 0.25; yb = midY + 0.25; }
-      const m = Math.max(0.5, yb - ya) / Math.max(1, Math.abs(xb - xa));
-      const h1x = rx1 * k, h1y = Math.min(ry1 * 0.35, h1x * m), h2x = rx2 * k, h2y = Math.min(ry2 * 0.35, h2x * m);
-      return [
-        [[x0, y0], [x0, Math.min(ya - 0.5, p01y)], [xa - dir * h1x, ya - h1y], [xa, ya]],
-        [[xa, ya], [xa + (xb - xa) / 3, ya + (yb - ya) / 3], [xa + 2 * (xb - xa) / 3, ya + 2 * (yb - ya) / 3], [xb, yb]],
-        [[xb, yb], [xb + dir * h2x, yb + h2y], [x1, Math.max(yb + 0.5, y1 - ry2 * k)], [x1, y1]],
-      ];
-    }
     const uEff = (ym - y0) / dy;
     const xFrac = Math.max(0.32, Math.min(0.68, 0.5 + 0.40 * (uEff - 0.5)));
     const xm = x0 + dx * xFrac;
