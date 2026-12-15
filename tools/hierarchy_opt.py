@@ -1881,8 +1881,8 @@ class HierarchyOptimizer:
             gap_segs.append(segs)
             total_crossings += cross
 
-        # Vertical coordinates (relative to topH = 0): keep intra-tier rows compact while adding
-        # clear extra vertical breathing room across inter-tier boundaries (c8a86bb smooth spacing)
+        # Vertical coordinates (relative to topH = 0): 30%-tightened vertical spacings (0.7x)
+        # across top/bottom padding, intra-tier rows, inter-tier bonuses, and extra gap bounds
         st_off = P["stack"]
         def row_h_fn(t: int) -> float:
             if t == FL:
@@ -1891,19 +1891,19 @@ class HierarchyOptimizer:
 
         row_top: list[float] = []
         gap_h: list[float] = []
-        y = 24.0
+        y = 16.8
         for t in range(tiers):
             row_top.append(y)
             y += row_h_fn(t)
             if t < tiers - 1:
                 nl = gap_tracks[t]
                 is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
-                base_gh = min(68.0, max(40.0, 33.0 + max(0, nl - 1) * 2.8))
-                extra_gh = max(0.0, min(48.0, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
-                gh = base_gh + (32.0 if is_inter else 0.0) + extra_gh
+                base_gh = min(47.6, max(28.0, 23.1 + max(0, nl - 1) * 1.96))
+                extra_gh = max(0.0, min(33.6, gap_h_extra.get(t, 0.0))) if gap_h_extra else 0.0
+                gh = base_gh + (22.4 if is_inter else 0.0) + extra_gh
                 gap_h.append(gh)
                 y += gh
-        H_body = int(math.ceil(y + 24.0))
+        H_body = int(math.ceil(y + 16.8))
 
         # Box AABBs for exact collision checking
         all_boxes = []
@@ -2370,7 +2370,7 @@ class HierarchyOptimizer:
         row_of: dict[str, int] = {}
         cx: dict[str, float] = {}
         ry = [0.0] * (FL + 1)
-        y = 24.0
+        y = 16.8
         for t, row in enumerate(rows):
             ws = self._row_box_widths(row)
             n = len(row)
@@ -2400,7 +2400,7 @@ class HierarchyOptimizer:
                 x += wk + g
             ry[t] = y
             is_inter = (t + 1 == FL) or (self.band[t] != self.band[t + 1])
-            y += nh + (P["stack"] if has_g else 0.0) + (84.0 if is_inter else 52.0)
+            y += nh + (P["stack"] if has_g else 0.0) + (58.8 if is_inter else 36.4)
         slab_w = 0.0
         if f_order:
             slab_w = (S - (len(f_order) - 1) * 16.0) / len(f_order)
@@ -3038,7 +3038,7 @@ class HierarchyOptimizer:
         n_gaps = len(best_state["gapH"])
         for t_g in range(n_gaps):
             best_ex = gap_h_extra.get(t_g, 0.0)
-            for cand_ex in (10.0, 22.0, 34.0, 46.0):
+            for cand_ex in (7.0, 15.4, 23.8, 32.2):
                 gap_h_extra[t_g] = cand_ex
                 st_c = self.build_state(cur_rows, cur_f, box_x=box_x, gutter_pref=gutter_pref,
                                         inport_x=inport_x, outport_shift=outport_shift,

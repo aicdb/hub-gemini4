@@ -883,7 +883,7 @@ function hierarchyHtml() {
       const needSlabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
       if (needSlabH > P.slabH) { slabExtra = needSlabH - P.slabH; P.slabH = needSlabH; }
     }
-    emptyH = 44; topBandH = emptyH + 46; topH = TOP_TIERS.length * topBandH;
+    emptyH = 44; topBandH = emptyH + 32.2; topH = TOP_TIERS.length * topBandH;
     W = pre.W;
     sx0 = P.gut + P.padL; sx1 = W - P.padR; stageW = sx1 - sx0;
     rowTop = pre.rowTop.map((v) => v + topH);
@@ -965,9 +965,9 @@ function hierarchyHtml() {
   };
   relevel();
   const MODES = {
-    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 48, subLh: 10.5, nameLhAdd: 1.4, nameFs: 10.8, subFs: 8.8, metaFs: 8.4, slabNameFs: 14, slabSubFs: 11.5, minW: 77, maxW: 154, stack: 6, gapMin: 30, gapMax: 144, pitch: 11.5, depth: 7, gapH: 32, r: 7.2 },
-    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 48, subLh: 10.5, nameLhAdd: 1.4, nameFs: 10.8, subFs: 8.8, metaFs: 8.4, slabNameFs: 14, slabSubFs: 11.5, minW: 74, maxW: 148, stack: 6, gapMin: 26, gapMax: 124, pitch: 11.0, depth: 7, gapH: 30, r: 7.2 },
-    compact: { wide: false, gut: 34, padL: 14, padR: 14, nodeH: 44, subLh: 9.6, nameLhAdd: 1.2, nameFs: 10, subFs: 8, metaFs: 7.6, slabNameFs: 13, slabSubFs: 11, minW: 68, maxW: 132, stack: 5, gapMin: 22, gapMax: 92, pitch: 9.5, depth: 6, gapH: 28, r: 6 },
+    wide: { wide: true, gut: 188, padL: 22, padR: 20, nodeH: 48, subLh: 10.5, nameLhAdd: 1.4, nameFs: 10.8, subFs: 8.8, metaFs: 8.4, slabNameFs: 14, slabSubFs: 11.5, minW: 77, maxW: 154, stack: 6, gapMin: 30, gapMax: 144, pitch: 11.5, depth: 7, gapH: 22.4, r: 7.2 },
+    medium: { wide: true, gut: 142, padL: 18, padR: 16, nodeH: 48, subLh: 10.5, nameLhAdd: 1.4, nameFs: 10.8, subFs: 8.8, metaFs: 8.4, slabNameFs: 14, slabSubFs: 11.5, minW: 74, maxW: 148, stack: 6, gapMin: 26, gapMax: 124, pitch: 11.0, depth: 7, gapH: 21, r: 7.2 },
+    compact: { wide: false, gut: 34, padL: 14, padR: 14, nodeH: 44, subLh: 9.6, nameLhAdd: 1.2, nameFs: 10, subFs: 8, metaFs: 7.6, slabNameFs: 13, slabSubFs: 11, minW: 68, maxW: 132, stack: 5, gapMin: 22, gapMax: 92, pitch: 9.5, depth: 6, gapH: 19.6, r: 6 },
   };
   const mk = (mode, tight = false) => {
     const P = { ...MODES[mode] }, wide = P.wide;
@@ -1440,22 +1440,22 @@ function hierarchyHtml() {
   fillSlabLines();
   P.slabH = slabBody(Math.max(1, ...F.map((fn) => fn.lines.length)));
 
-  /* ---- y: rows and the routing gaps between them (compact intra-tier, extra breathing room inter-tier) */
+  /* ---- y: rows and 30%-tightened routing gaps (0.7x across padding, intra-tier & inter-tier gaps) */
   emptyH = P.wide ? 44 : 40;
-  topBandH = P.wide ? emptyH + 46 : emptyH + 24;
+  topBandH = P.wide ? emptyH + 32.2 : emptyH + 16.8;
   topH = TOP_TIERS.length * topBandH;
   const rowHrt = (t) => (t === FL ? P.slabH + P.depth : P.h[t] + (R[t].some((n) => n.group) ? P.stack : 0));
-  const top = topH + (P.wide ? 24 : 16), bot = P.wide ? 24 : 16;
+  const top = topH + (P.wide ? 16.8 : 11.2), bot = P.wide ? 16.8 : 11.2;
   rowTop = []; gapH = [];
   let y = top;
   for (let t = 0; t < tiers; t++) {
     rowTop[t] = y; y += rowHrt(t);
     if (t < tiers - 1) {
       const nl = gapTracks[t];
-      const minG = P.wide ? 40 : 36, maxG = P.wide ? 68 : 60, step = P.wide ? 2.8 : 2.5;
+      const minG = P.wide ? 28 : 25.2, maxG = P.wide ? 47.6 : 42, step = P.wide ? 1.96 : 1.75;
       const isInter = t + 1 === FL || band[t] !== band[t + 1];
-      const interExtra = isInter ? (P.wide ? 32 : 24) : 0;
-      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 33 : 30) + Math.max(0, nl - 1) * step)) + interExtra;
+      const interExtra = isInter ? (P.wide ? 22.4 : 16.8) : 0;
+      gapH[t] = Math.min(maxG, Math.max(minG, (P.wide ? 23.1 : 21) + Math.max(0, nl - 1) * step)) + interExtra;
       y += gapH[t];
     }
   }
@@ -1546,16 +1546,20 @@ function hierarchyHtml() {
         ...metas.map((m) => [m, 'h-tmeta']),
       ];
       const step = (cls) => (cls === 'h-tnum' ? 16 : cls === 'h-tier' ? 17 : 15);
-      let span = 0;
-      for (let i = 0; i < lines.length - 1; i++) span += step(lines[i][1]);
-      const visH = span + 13;
-      const pad = 8;
+      const bandH = y1 - y0;
+      const pad = Math.min(8, Math.max(4, (bandH - 13) * 0.08));
+      let rawSpan = 0;
+      for (let i = 0; i < lines.length - 1; i++) rawSpan += step(lines[i][1]);
+      const scale = rawSpan > 0 && rawSpan + 13 + 2 * pad > bandH
+        ? Math.max(0.76, (bandH - 13 - 2 * pad) / rawSpan)
+        : 1;
+      const visH = rawSpan * scale + 13;
       const maxTop = y1 - pad - visH;
       const visTop = maxTop >= y0 + pad
         ? Math.max(y0 + pad, Math.min(maxTop, cy - visH / 2))
         : (y0 + y1 - visH) / 2;
       let yy = visTop + 10.5;
-      return lines.map((l) => { const s = `<text class="${l[1]}" x="20" y="${f1(yy)}">${esc(l[0])}</text>`; yy += step(l[1]); return s; }).join('');
+      return lines.map((l) => { const s = `<text class="${l[1]}" x="20" y="${f1(yy)}">${esc(l[0])}</text>`; yy += step(l[1]) * scale; return s; }).join('');
     }
     const sep = ' · ';
     const availLen = Math.max(24, y1 - y0 - 12);
