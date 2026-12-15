@@ -315,11 +315,50 @@ const stTag = (st) => (st && st !== S.stage ? ` <span class="vfb" title="from ${
 const fmtM = (d, m, r) => { const x = mval(d, m.key, r); return x ? `${fmt(x.v, m)}${x.st !== (r?.st || S.stage) ? stTag(x.st) : ''}` : '—'; };
 
 /* global filters shared by every tab */
+function parseVddRange(spec, vdds = null) {
+  if (!spec) return null;
+  const m = String(spec).trim().match(/^([0-9]+(?:\.[0-9]+)?)(?:-([0-9]+(?:\.[0-9]+)?))?$/);
+  if (!m) return null;
+  const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  if (vdds && vdds.length && lo <= vdds[0] + 1e-6 && hi >= vdds[vdds.length - 1] - 1e-6) return null;
+  return { lo, hi };
+}
+function passVddVal(v, spec) {
+  if (!spec) return true;
+  const rng = parseVddRange(spec);
+  if (!rng) return true;
+  if (v === null || v === undefined || v === '') return false;
+  const nv = Number(v);
+  return !Number.isNaN(nv) && nv >= rng.lo - 1e-6 && nv <= rng.hi + 1e-6;
+}
+function vddRangeIndices(spec, vdds) {
+  if (!vdds.length) return [0, 0];
+  const maxIdx = vdds.length - 1;
+  const rng = parseVddRange(spec, vdds);
+  if (!rng) return [0, maxIdx];
+  const nearest = (val) => {
+    let best = 0, bestD = Infinity;
+    for (let i = 0; i < vdds.length; i++) {
+      const d = Math.abs(vdds[i] - val);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  };
+  let lo = nearest(rng.lo), hi = nearest(rng.hi);
+  if (lo > hi) [lo, hi] = [hi, lo];
+  return [lo, hi];
+}
+function formatVddSpec(loIdx, hiIdx, vdds) {
+  if (!vdds.length || (loIdx <= 0 && hiIdx >= vdds.length - 1)) return '';
+  return loIdx === hiIdx ? String(vdds[loIdx]) : `${vdds[loIdx]}-${vdds[hiIdx]}`;
+}
 function passGlobalRow(row) {
   const [tech, vdd, , mask, phys, robust, verMask = mask] = row;
   if (CAT.technologies && tech && !(tech in CAT.technologies)) return false;
   if (S.tech && tech !== S.tech) return false;
-  if (S.vdd && String(vdd) !== S.vdd) return false;
+  if (S.vdd && !passVddVal(vdd, S.vdd)) return false;
   if (S.ver === 'clean' && !phys) return false;
   if (S.ver === 'robust') { const r = resolveMask(mask, robust, verMask); if (!r || !r.robust) return false; }
   return true;
@@ -334,7 +373,7 @@ function designText(c, d) {
 function passGlobal(c, d) {
   if (CAT.technologies && d.technology && !(d.technology in CAT.technologies)) return false;
   if (S.tech && d.technology !== S.tech) return false;
-  if (S.vdd && String(d.vdd) !== S.vdd) return false;
+  if (S.vdd && !passVddVal(d.vdd, S.vdd)) return false;
   if (S.ver === 'clean' && !physOk(d)) return false;
   if (S.ver === 'robust' && !vinfo(d).robust) return false;
   if (S.q) {
@@ -370,51 +409,132 @@ function renderGlobals() {
   fb.checked = S.fb === '1';
   fb.onchange = () => go({ fb: fb.checked ? '1' : '0' });
 
-  // snapping discrete VDD slider: stop 0 = All, stops 1..N = sorted distinct supplies from the catalog
+  // dual-thumb snapping discrete VDD range slider: stops 0..N-1 = sorted distinct supplies; full span = All
   const used = new Map();
   for (const c of CAT.components) for (const v of new Set(c.rows.map((r) => r[1]))) if (v !== null) used.set(v, (used.get(v) || 0) + 1);
   const vdds = [...used.keys()].sort((a, b) => a - b);
-  const commonSet = new Set(vdds.filter((v) => used.get(v) >= 2 || CAT.components.length < 2).map(String));
+  const commonSet = new Set(vdds.filter((v) => used.get(v) >= 2 || CAT.components.length < 2));
   const hasVdd = (v) => scope.some((c) => c.rows.some((r) => (!S.tech || r[0] === S.tech) && r[1] === v));
-  const vddStops = ['', ...vdds.map(String)];
-  const curIdx = Math.max(0, vddStops.indexOf(S.vdd));
-  const rng = $('#g-vdd-range');
+  const maxIdx = Math.max(0, vdds.length - 1);
+  let [loIdx, hiIdx] = vddRangeIndices(S.vdd, vdds);
+  const sliderEl = $('#g-vdd-slider');
+  const fillEl = $('#g-vdd-fill');
+  const loEl = $('#g-vdd-lo');
+  const hiEl = $('#g-vdd-hi');
   const valEl = $('#g-vdd-val');
-  const dl = $('#g-vdd-list');
   const ticksEl = $('#g-vdd-ticks');
-  const maxIdx = Math.max(0, vddStops.length - 1);
-  if (rng.max !== String(maxIdx)) {
-    rng.min = '0';
-    rng.max = String(maxIdx);
-    rng.step = '1';
-    dl.innerHTML = vddStops.map((v, i) => `<option value="${i}" label="${v ? `${v} V` : 'All'}"></option>`).join('');
+  const labelsEl = $('#g-vdd-labels');
+  if (loEl.max !== String(maxIdx)) {
+    loEl.min = '0'; loEl.max = String(maxIdx); loEl.step = '1';
+    hiEl.min = '0'; hiEl.max = String(maxIdx); hiEl.step = '1';
   }
-  if (rng.value !== String(curIdx)) rng.value = String(curIdx);
-  const paintVdd = (idx) => {
-    const v = vddStops[idx] || '';
-    const txt = v ? `${v} V` : 'All';
+  loEl.disabled = vdds.length <= 1;
+  hiEl.disabled = vdds.length <= 1;
+  if (loEl.value !== String(loIdx)) loEl.value = String(loIdx);
+  if (hiEl.value !== String(hiIdx)) hiEl.value = String(hiIdx);
+
+  // Pick well-spaced non-overlapping tick labels (always min & max + highest-usage key standard voltages)
+  const labelIdxs = [];
+  if (vdds.length === 1) {
+    labelIdxs.push(0);
+  } else if (vdds.length > 1) {
+    const keyStd = new Set([0.5, 0.7, 0.9, 1.0, 1.2, 1.8, 2.5, 3.3, 5, 6]);
+    const picked = [0, maxIdx];
+    const minGap = 0.17;
+    const cands = [];
+    for (let i = 1; i < maxIdx; i++) {
+      const v = vdds[i];
+      const pri = (used.get(v) || 0) * 10 + (keyStd.has(v) ? 5 : 0);
+      cands.push([i, pri]);
+    }
+    cands.sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    for (const [i] of cands) {
+      const f = i / maxIdx;
+      if (picked.every((p) => Math.abs(f - p / maxIdx) >= minGap)) picked.push(i);
+    }
+    picked.sort((a, b) => a - b);
+    labelIdxs.push(...picked);
+  }
+  const tickSig = `${vdds.join(',')}|${S.tech}|${S.tab}|${labelIdxs.join(',')}`;
+  if (ticksEl.dataset.sig !== tickSig) {
+    ticksEl.dataset.sig = tickSig;
+    const labelSet = new Set(labelIdxs);
+    ticksEl.innerHTML = vdds.map((v, i) => {
+      const pct = maxIdx > 0 ? (100 * i) / maxIdx : 0;
+      const maj = i === 0 || i === maxIdx || commonSet.has(v) || labelSet.has(i);
+      const dim = !hasVdd(v);
+      const cls = [maj ? 'maj' : '', dim ? 'dim' : ''].filter(Boolean).join(' ');
+      return `<i${cls ? ` class="${cls}"` : ''} style="left:${pct.toFixed(2)}%"></i>`;
+    }).join('');
+    labelsEl.innerHTML = labelIdxs.map((i) => {
+      const pct = maxIdx > 0 ? (100 * i) / maxIdx : 0;
+      const pos = i === 0 ? 'first' : i === maxIdx ? 'last' : '';
+      return `<span data-i="${i}"${pos ? ` class="${pos}"` : ''} style="left:${pct.toFixed(2)}%">${esc(String(vdds[i]))}</span>`;
+    }).join('');
+  }
+
+  const paintVdd = (lo, hi) => {
+    const isFull = !vdds.length || (lo <= 0 && hi >= maxIdx);
+    const active = !isFull;
+    const txt = isFull ? 'All' : lo === hi ? `${vdds[lo]}V` : `${vdds[lo]}–${vdds[hi]}V`;
+    const loPct = maxIdx > 0 ? (100 * lo) / maxIdx : 0;
+    const hiPct = maxIdx > 0 ? (100 * hi) / maxIdx : 100;
     valEl.innerHTML = `V<sub>DD</sub>: <b>${esc(txt)}</b>`;
-    valEl.classList.toggle('active', !!v);
-    rng.setAttribute('aria-valuetext', txt);
-    rng.title = `Supply voltage: ${txt}`;
-    ticksEl.querySelectorAll('i').forEach((el, i) => el.classList.toggle('on', i === idx));
+    valEl.classList.toggle('active', active);
+    sliderEl.classList.toggle('active', active);
+    sliderEl.classList.toggle('lo-top', lo === hi && lo > maxIdx / 2);
+    fillEl.style.left = `${loPct.toFixed(2)}%`;
+    fillEl.style.width = `${Math.max(0, hiPct - loPct).toFixed(2)}%`;
+    loEl.setAttribute('aria-valuetext', vdds.length ? `${vdds[lo]} V` : 'All');
+    hiEl.setAttribute('aria-valuetext', vdds.length ? `${vdds[hi]} V` : 'All');
+    loEl.title = `Min VDD: ${vdds.length ? `${vdds[lo]} V` : 'All'}`;
+    hiEl.title = `Max VDD: ${vdds.length ? `${vdds[hi]} V` : 'All'}`;
+    ticksEl.querySelectorAll('i').forEach((el, i) => {
+      el.classList.toggle('on', active && (i === lo || i === hi));
+      el.classList.toggle('in', active && i > lo && i < hi);
+    });
+    labelsEl.querySelectorAll('span').forEach((el) => {
+      const i = parseInt(el.dataset.i, 10);
+      el.classList.toggle('on', active && (i === lo || i === hi));
+      el.classList.toggle('in', active && i > lo && i < hi);
+      el.classList.toggle('out', active && (i < lo || i > hi));
+    });
   };
-  ticksEl.innerHTML = vddStops.map((v, i) => {
-    const pct = maxIdx > 0 ? (100 * i) / maxIdx : 0;
-    const maj = i === 0 || commonSet.has(v);
-    const dim = v !== '' && !hasVdd(Number(v));
-    const cls = [maj ? 'maj' : '', dim ? 'dim' : '', i === curIdx ? 'on' : ''].filter(Boolean).join(' ');
-    return `<i${cls ? ` class="${cls}"` : ''} style="left:${pct.toFixed(2)}%"></i>`;
-  }).join('');
-  paintVdd(curIdx);
-  const applyVdd = () => {
-    const idx = Math.max(0, Math.min(maxIdx, parseInt(rng.value, 10) || 0));
-    paintVdd(idx);
-    const nextV = vddStops[idx] || '';
+  paintVdd(loIdx, hiIdx);
+
+  const commitVdd = (lo, hi) => {
+    loIdx = lo; hiIdx = hi;
+    loEl.value = String(lo);
+    hiEl.value = String(hi);
+    paintVdd(lo, hi);
+    const nextV = formatVddSpec(lo, hi, vdds);
     if (nextV !== S.vdd) go({ vdd: nextV });
   };
-  rng.oninput = applyVdd;
-  rng.onchange = applyVdd;
+  const onLo = () => {
+    const raw = Math.max(0, Math.min(maxIdx, parseInt(loEl.value, 10) || 0));
+    commitVdd(Math.min(raw, hiIdx), hiIdx);
+  };
+  const onHi = () => {
+    const raw = Math.max(0, Math.min(maxIdx, parseInt(hiEl.value, 10) || 0));
+    commitVdd(loIdx, Math.max(raw, loIdx));
+  };
+  loEl.oninput = onLo;
+  loEl.onchange = onLo;
+  hiEl.oninput = onHi;
+  hiEl.onchange = onHi;
+  sliderEl.onpointerdown = (e) => {
+    if (vdds.length <= 1 || e.target === loEl || e.target === hiEl) return;
+    const rect = sliderEl.getBoundingClientRect();
+    const span = Math.max(1, rect.width - 12);
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - 6) / span));
+    const idx = Math.round(frac * maxIdx);
+    const dLo = Math.abs(idx - loIdx), dHi = Math.abs(idx - hiIdx);
+    if (idx < loIdx || (idx <= hiIdx && dLo < dHi) || (dLo === dHi && idx < loIdx)) {
+      commitVdd(Math.min(idx, hiIdx), hiIdx);
+    } else {
+      commitVdd(loIdx, Math.max(idx, loIdx));
+    }
+  };
   segButtons($('#g-ver'), [['', 'All'], ['clean', 'DRC+LVS', 'DRC and LVS clean layout'],
     ['robust', 'PVT-robust', "Meets the generator's own PVT/MC criterion at the selected stage"]], S.ver, 'ver');
 
@@ -2194,7 +2314,7 @@ async function renderOverview(main) {
   const cards = CAT.components.map((c) => {
     let gh = '';
     if ((c.group || null) !== prevG) { prevG = c.group || null; if (c.group) gh = `<h2 class="ovgroup">${esc(c.group)} <span class="subtle">— ${CAT.components.filter((x) => x.group === c.group).length} small generators from one repository</span></h2>`; else if (CAT.components.some((x) => x.group)) gh = '<h2 class="ovgroup"></h2>'; }
-    const rows = c.rows.filter((r) => (!S.tech || r[0] === S.tech) && (!S.vdd || String(r[1]) === S.vdd));
+    const rows = c.rows.filter((r) => (!S.tech || r[0] === S.tech) && (!S.vdd || passVddVal(r[1], S.vdd)));
     const pass = rows.filter(passGlobalRow);
     const withStage = pass.filter((r) => resolveMask(r[3], r[5], r[6] ?? r[3]));
     const per = STAGES.map((_, i) => rows.filter((r) => (r[3] >> i) !== 0).length);
@@ -2211,7 +2331,7 @@ async function renderOverview(main) {
     </a>`;
   }).join('');
   main.innerHTML = `
-    <section class="intro">
+    <section class="intro intro-ov">
       <div>
         <div class="eyebrow">${esc(CAT.site?.subtitle || '')}</div>
         <h1>${esc(CAT.site?.title || 'Analog Hub')}</h1>
@@ -2220,7 +2340,7 @@ async function renderOverview(main) {
         e.g. only <b>full post-PEX</b> results at <b>1.8 V</b> across all blocks. Each tab also carries the generator's design-space
         explorer, methodology and analysis pages; layouts are previewed from the GDS and link to the raw files in the (private) source repositories.</p>
       </div>
-      <div class="stats">
+      <div class="stats stats-4">
         <div class="stat"><b>${CAT.components.length}</b><span>component types</span></div>
         <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs${S.tech || S.vdd ? ' (filtered)' : ''}</span></div>
         <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''} results</span></div>

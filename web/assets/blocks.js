@@ -137,7 +137,15 @@
   function passVdd(vdd, ctx) {
     if (vdd === undefined || vdd === null) return true;
     const s = String(vdd);
-    if (ctx.vdd && s !== ctx.vdd) return false;
+    if (ctx.vdd) {
+      const m = String(ctx.vdd).trim().match(/^([0-9]+(?:\.[0-9]+)?)(?:-([0-9]+(?:\.[0-9]+)?))?$/);
+      if (m) {
+        const nv = Number(vdd);
+        const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        if (Number.isNaN(nv) || nv < lo - 1e-6 || nv > hi + 1e-6) return false;
+      } else if (s !== ctx.vdd) return false;
+    }
     if (ctx.tech && ctx.techVdds?.[ctx.tech] && (ctx.vdds || []).includes(s) && !ctx.techVdds[ctx.tech].includes(s)) return false;
     return true;
   }

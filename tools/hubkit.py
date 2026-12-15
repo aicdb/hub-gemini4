@@ -1125,6 +1125,20 @@ def _is_shard_cached(cfg: dict, src: dict, skey: str | None, out: Path, require_
         return False
 
 
+def _bust_web_assets(site_dir: Path):
+    """Append ?v=<sha1[:8]> to style.css, blocks.js, and app.js in built index.html for cache-busting."""
+    idx = site_dir / "index.html"
+    if not idx.is_file():
+        return
+    html = idx.read_text()
+    for rel in ("assets/style.css", "assets/blocks.js", "assets/app.js"):
+        fp = site_dir / rel
+        if fp.is_file():
+            h = hashlib.sha1(fp.read_bytes()).hexdigest()[:8]
+            html = re.sub(rf'((?:href|src)="){re.escape(rel)}(?:\?v=[0-9a-f]+)?(")', rf"\g<1>{rel}?v={h}\2", html)
+    idx.write_text(html)
+
+
 def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, strict: bool,
           cache_dir: Path, jobs: int) -> int:
     if out.exists():
@@ -1132,6 +1146,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
     (out / "data" / "components").mkdir(parents=True)
     (out / "c").mkdir()
     shutil.copytree(HUB_ROOT / "web", out, dirs_exist_ok=True)
+    _bust_web_assets(out)
     (out / ".nojekyll").write_text("")
     catalog = {"schema": SCHEMA, "site": cfg.get("site", {}), "technologies": cfg.get("technologies", {}),
                "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "components": []}
@@ -1367,6 +1382,7 @@ def serve(directory: Path, port: int, host: str = "127.0.0.1", root: Path | None
     site_dir = directory.resolve()
     if (site_dir / "data" / "catalog.json").is_file():
         shutil.copytree(HUB_ROOT / "web", site_dir, dirs_exist_ok=True)
+        _bust_web_assets(site_dir)
 
     class ShardHandler(http.server.SimpleHTTPRequestHandler):
         def translate_path(self, path: str) -> str:
