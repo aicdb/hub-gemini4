@@ -2391,7 +2391,6 @@ function hierarchyHtml() {
   HIER.hint = `${W > avail + 1 ? 'Scroll sideways for the whole diagram. ' : ''}Point at a block or a link, or Tab to a block, to trace it and read how it is built here; click a block to open its tab. Design counts follow the global options${CE.length ? '; reuse counts on links cover the whole catalog' : ''}.`;
   const tierRows = groups.filter(([t]) => t !== FL).map(([t, t1]) => [tierNum(t), tierName(t), R.slice(t, t1 + 1).flat()]);
   const label = `Block hierarchy diagram, ${TOP_TIERS.length + groups.length} tiers from top to bottom: ${TOP_TIERS.map((tp) => `Tier ${tp.lv + 1} ${tp.name} (placeholder)`).join('; ')}; ${tierRows.map(([tn, name, ns]) => `Tier ${tn} ${name} (${ns.map((n) => n.label).join(', ')})`).join('; ')}${F.length ? `; Tier 0 Foundation (${F.map((f) => f.label).join(', ')})` : ''}. Arrows point from a block to what it is built from; focus a block for details.`;
-  requestAnimationFrame(hierCaptionFit);        // once the section is on the page
   const edgeTf = pre && topH > 0 ? ` transform="translate(0,${f1(topH)})"` : '';
   const wrapStyle = `width:${W}px${W < avail ? ';margin:0 auto' : ''}`;
   return `<section class="panel hier" data-hier-mode="${pre ? 'precomputed' : 'runtime'}" data-hier-key="${esc(sigKey)}"><div class="section-head"><h2>Block hierarchy</h2><span class="subtle h-legend">${legend}</span></div>
@@ -2400,19 +2399,6 @@ function hierarchyHtml() {
       <svg class="hsvg${P.wide ? '' : ' compact'}" viewBox="${P.gut} 0 ${W - P.gut} ${H}" width="${W - P.gut}" height="${H}" role="group" aria-label="${esc(label)}">${bands('m', true)}<g class="h-edges"${edgeTf}>${edgesSvg}</g><g class="h-lit"${edgeTf} aria-hidden="true"></g>${nodesSvg}</svg>
     </div></div>
     <p class="h-info">${HIER.hint}</p></section>`;
-}
-/** with a mouse, the caption keeps room for its longer texts at the current width (up to three lines), so the page
-    below rarely moves while the pointer crosses the diagram; touch screens keep the CSS minimum */
-function hierCaptionFit() {
-  const cap = document.querySelector('section.hier .h-info');
-  if (!cap || !matchMedia('(any-hover: hover)').matches) return;
-  const probe = cap.cloneNode(false);
-  probe.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;min-height:0;margin:0;width:${cap.getBoundingClientRect().width}px`;
-  cap.after(probe);
-  let h = 0;
-  for (const html of [HIER.hint, ...HIER.info.values()]) { probe.innerHTML = html; h = Math.max(h, probe.getBoundingClientRect().height); }
-  probe.remove();
-  if (h) cap.style.minHeight = `${Math.ceil(Math.min(h, 3 * (parseFloat(getComputedStyle(cap).lineHeight) || 19)))}px`;
 }
 /* hover / keyboard focus on a block, link or trunk highlights its links and neighbours and fills the caption;
    re-layout on width changes */
@@ -2425,7 +2411,10 @@ function hierCaptionFit() {
       svg.querySelectorAll('.on, .nb').forEach((x) => x.classList.remove('on', 'nb'));
       svg.classList.toggle('hl', !!el);
       const cap = svg.closest('.hier')?.querySelector('.h-info'), top = svg.querySelector('.h-lit');
-      if (cap) cap.innerHTML = (el && HIER.info.get(el.dataset.k || el.dataset.id)) || HIER.hint;
+      if (cap) {
+        const html = (el && HIER.info.get(el.dataset.k || el.dataset.id)) || HIER.hint;
+        if (cap._h !== html) { cap._h = html; cap.innerHTML = html; cap.scrollTop = 0; }
+      }
       top?.replaceChildren();
       if (!el) continue;
       el.classList.add('on');
