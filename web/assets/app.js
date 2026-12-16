@@ -7,7 +7,7 @@ const STAGE_SHORT = { pre: 'pre', partial: 'part', full: 'full' };
 const GLOBAL_KEYS = ['tech', 'stage', 'fb', 'vdd', 'ver', 'q'];
 const DEFAULTS = { tech: '', stage: 'full', fb: '1', vdd: '', ver: '', q: '', view: 'matrix', fam: '', sort: '', fig: '', page: '', mm: '', tm: '' };
 const DEFAULT_THIN_GATE_VDD = { gf180mcuD: 3.3, sky130A: 1.8, ihp130: 1.2, icsprout55: 1.2, asap7: 0.7 };
-const TOP_PAGES = new Set(['', 'summary', 'about']);
+const TOP_PAGES = new Set(['', 'summary']);
 const isCompTab = (tab = S.tab) => Boolean(tab && !TOP_PAGES.has(tab));
 const PAGE = 60;
 
@@ -844,7 +844,6 @@ function renderTabs() {
   const pageLinks = [
     `<a href="${tabHref('')}" class="${!S.tab ? 'on' : ''}">Home</a>`,
     `<a href="${tabHref('summary')}" class="${S.tab === 'summary' ? 'on' : ''}">Summary</a>`,
-    `<a href="${tabHref('about')}" class="${S.tab === 'about' ? 'on' : ''}">About</a>`,
   ].join('');
   if (!S.tab) {
     $('#tabs').innerHTML = `<div class="ttier ttier-home">${pageLinks}<span class="nav-sep" aria-hidden="true">|</span><span class="nav-hint">Click a block to see the details</span></div>`;
@@ -2519,7 +2518,7 @@ function hierarchyHtml() {
   });
 })();
 
-/* ------------------------------------------------------------------ home, summary & about */
+/* ------------------------------------------------------------------ home & summary */
 function catalogStats() {
   let total = 0, shown = 0, exact = 0, clean = 0;
   for (const c of CAT.components) {
@@ -2676,77 +2675,6 @@ async function renderSummary(main) {
 
   const deepBtn = $('#sum-deep-search');
   if (deepBtn) deepBtn.onclick = () => renderSearch(main);
-}
-
-async function renderAbout(main) {
-  if (S.q) return renderSearch(main);
-  const allDesigns = CAT.components.reduce((a, c) => a + c.rows.length, 0);
-  const allClean = CAT.components.reduce((a, c) => a + c.rows.filter((r) => r[4]).length, 0);
-  const techEntries = Object.entries(CAT.technologies || {});
-  const repoSlug = CAT.site?.repo || 'aicdb/hub-gemini4';
-  const linkedinSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z"/><rect width="4" height="12" x="2" y="9"/><circle cx="4" cy="4" r="2"/></svg>';
-  const scholarSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5"/></svg>';
-  const githubSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>';
-  const labSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
-
-  main.innerHTML = `
-    <div class="about-wrap">
-      <section class="intro intro-ov">
-        <div>
-          <div class="ov-head">
-            <h1>About</h1>
-            <div class="eyebrow">Analog IC DB · ${esc(CAT.site?.title || 'AICDB Analog IP Hub')}</div>
-          </div>
-          <p>Unified open catalog of automatically generated, layout-verified analog and mixed-signal integrated circuit building blocks, modules, and subsystem IPs.</p>
-        </div>
-      </section>
-
-      <section class="about-hero">
-        <h2>Creator &amp; Research Lab</h2>
-        <p class="about-lead">
-          This webpage is created by <b>Anhang Li</b> at
-          <a href="https://www.saliganelab.com/" target="_blank" rel="noopener"><b>Saligane Lab</b></a>
-          (University of Michigan).
-        </p>
-        <div class="about-links">
-          <a class="about-btn primary" href="https://www.linkedin.com/in/anhang-li/" target="_blank" rel="noopener">${linkedinSvg}<span>LinkedIn</span></a>
-          <a class="about-btn primary" href="https://scholar.google.com/citations?user=QmdNGecAAAAJ&amp;hl=en" target="_blank" rel="noopener">${scholarSvg}<span>Google Scholar</span></a>
-          <a class="about-btn primary" href="https://github.com/AL-255" target="_blank" rel="noopener">${githubSvg}<span>GitHub (@AL-255)</span></a>
-          <a class="about-btn" href="https://www.saliganelab.com/" target="_blank" rel="noopener">${labSvg}<span>Saligane Lab (saliganelab.com)</span></a>
-        </div>
-        <p class="about-contact">Contact: <span class="mono">anhangli at umich dot edu</span></p>
-      </section>
-
-      <div class="about-grid">
-        <section class="panel">
-          <h2>About the Catalog</h2>
-          <p>
-            Analog IC DB brings together <b>${CAT.components.length}</b> analog and mixed-signal IP generators comprising
-            <b>${allDesigns.toLocaleString('en-US')}</b> designs (<b>${allClean.toLocaleString('en-US')}</b> DRC+LVS clean)
-            across <b>${techEntries.length}</b> process technologies:
-            ${techEntries.map(([, label]) => esc(label)).join(', ')}.
-          </p>
-          <p>
-            Generators are organized into a 3-tier hierarchy (<b>Tier 3 · IP</b>, <b>Tier 2 · Module</b>, and <b>Tier 1 · Building blocks</b>)
-            over PDK and standard-cell foundations. Each component includes interactive design matrices, pre-rendered GDS Chip galleries,
-            and stage-by-stage Pre-PEX, Partial post-PEX, and Full post-PEX verification data.
-          </p>
-          <p>
-            <b>AI-Assisted Generation:</b> Designs were generated using Gemini4 Neon/Carbon under human guidance.
-          </p>
-        </section>
-
-        <section class="panel">
-          <h2>Licensing &amp; Source Access</h2>
-          <ul class="about-list">
-            <li><b>License:</b> Published under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" target="_blank" rel="license noopener">Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (CC BY-NC-ND 4.0)</a>.</li>
-            <li><b>Commercial or Derivative Use:</b> Please contact <span class="mono">anhangli at umich dot edu</span> for commercial or derivative use permissions.</li>
-            <li><b>Generator Source Code:</b> Generator Source Code Available Upon Request.</li>
-            <li><b>Hub Infrastructure:</b> Explore the catalog frontend on <a href="https://github.com/${esc(repoSlug)}" target="_blank" rel="noopener">GitHub (${esc(repoSlug)})</a> and the <a href="https://github.com/${esc(repoSlug)}/blob/main/BUILDERS.md" target="_blank" rel="noopener">publishing guide</a>.</li>
-          </ul>
-        </section>
-      </div>
-    </div>`;
 }
 
 async function renderSearch(main) {
@@ -3663,13 +3591,19 @@ async function render() {
   const prevTab = S.tab, prevDesign = S.design, prevPage = S.page;
   const y = window.scrollY;
   S = parseHash();
+  if (S.tab === 'about') {
+    const next = hashFor({ ...S, tab: '', design: '', page: '' });
+    if (location.hash !== next) history.replaceState(null, '', next);
+    S.tab = '';
+    S.design = '';
+    S.page = '';
+  }
   // navigation (another tab / design / page) starts at the top; changing options keeps the position
   const sameView = S.tab === prevTab && S.design === prevDesign && S.page === prevPage;
   if (!sameView) limit = PAGE;
   const cur = CAT.components.find((c) => c.id === S.tab);
   document.title = !S.tab ? 'Analog IC DB'
     : S.tab === 'summary' ? 'Summary · Analog IC DB'
-    : S.tab === 'about' ? 'About · Analog IC DB'
     : `${cur ? `${cur.group ? `${cur.group} · ` : ''}${cur.name}` : S.tab} · Analog IC DB`;
   document.body.classList.toggle('home', !S.tab);
   renderGlobals();
@@ -3678,7 +3612,6 @@ async function render() {
   try {
     if (!S.tab) await renderHome(main);
     else if (S.tab === 'summary') await renderSummary(main);
-    else if (S.tab === 'about') await renderAbout(main);
     else await renderComponent(main);
     window.scrollTo(0, sameView ? y : 0);
   } catch (e) {
