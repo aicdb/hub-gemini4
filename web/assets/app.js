@@ -7,6 +7,8 @@ const STAGE_SHORT = { pre: 'pre', partial: 'part', full: 'full' };
 const GLOBAL_KEYS = ['tech', 'stage', 'fb', 'vdd', 'ver', 'q'];
 const DEFAULTS = { tech: '', stage: 'full', fb: '1', vdd: '', ver: '', q: '', view: 'matrix', fam: '', sort: '', fig: '', page: '', mm: '', tm: '' };
 const DEFAULT_THIN_GATE_VDD = { gf180mcuD: 3.3, sky130A: 1.8, ihp130: 1.2, icsprout55: 1.2, asap7: 0.7 };
+const TOP_PAGES = new Set(['', 'summary', 'about']);
+const isCompTab = (tab = S.tab) => Boolean(tab && !TOP_PAGES.has(tab));
 const PAGE = 60;
 
 let CAT = null;                 // data/catalog.json
@@ -439,7 +441,7 @@ function renderGlobals() {
   sel.value = S.tech;
   sel.onchange = () => go({ tech: sel.value });
 
-  const scope = S.tab ? CAT.components.filter((c) => c.id === S.tab) : CAT.components;
+  const scope = isCompTab(S.tab) ? CAT.components.filter((c) => c.id === S.tab) : CAT.components;
   const exactPresent = STAGES.map((_, i) => scope.some((c) => c.rows.some((r) => r[3] & (1 << i))));
   const present = STAGES.map((_, i) => scope.some((c) => c.rows.some((r) => (r[3] >> i) !== 0)));
   const STAGE_TIP = {
@@ -448,7 +450,7 @@ function renderGlobals() {
     full: 'Complete layout extracted and simulated',
   };
   segButtons($('#g-stage'), STAGES.map((s, i) => [s, STAGE_LABEL[s],
-    `${STAGE_TIP[s]}${!present[i] ? ` — no design in ${S.tab ? 'this tab' : 'the hub'} has results at this stage or higher` : !exactPresent[i] ? ' — shown via higher-fidelity post-PEX results' : ''}`, !present[i]]), S.stage, 'stage');
+    `${STAGE_TIP[s]}${!present[i] ? ` — no design in ${isCompTab(S.tab) ? 'this tab' : 'the hub'} has results at this stage or higher` : !exactPresent[i] ? ' — shown via higher-fidelity post-PEX results' : ''}`, !present[i]]), S.stage, 'stage');
   const fb = $('#g-fb');
   fb.checked = S.fb === '1';
   fb.onchange = () => go({ fb: fb.checked ? '1' : '0' });
@@ -805,6 +807,15 @@ function catalogComponentTiers() {
   return tierOf;
 }
 function renderTabs() {
+  const pageLinks = [
+    `<a href="${tabHref('')}" class="${!S.tab ? 'on' : ''}">Home</a>`,
+    `<a href="${tabHref('summary')}" class="${S.tab === 'summary' ? 'on' : ''}">Summary</a>`,
+    `<a href="${tabHref('about')}" class="${S.tab === 'about' ? 'on' : ''}">About</a>`,
+  ].join('');
+  if (!S.tab) {
+    $('#tabs').innerHTML = `<div class="ttier ttier-home">${pageLinks}<span class="nav-sep" aria-hidden="true">|</span><span class="nav-hint">Click a block to see the details</span></div>`;
+    return;
+  }
   const counts = Object.fromEntries(CAT.components.map((c) => [c.id, shownRows(c).length]));
   const tierOf = catalogComponentTiers();
   const byTier = new Map();
@@ -826,14 +837,13 @@ function renderTabs() {
       })
       .join('');
   };
-  const overviewLink = `<a href="${tabHref('')}" class="${S.tab ? '' : 'on'}">Overview</a>`;
   let html = '';
   if (!tierNums.length) {
-    html = `<div class="ttier">${overviewLink}</div>`;
+    html = `<div class="ttier">${pageLinks}</div>`;
   } else {
     html = tierNums.map((tn, idx) => {
       const lbl = `<span class="ttier-lbl${idx === 0 ? ' with-sep' : ''}" title="${esc(TIER_TITLES[tn] || `Tier ${tn}`)}">TIER ${tn}</span>`;
-      const lead = idx === 0 ? overviewLink : '';
+      const lead = idx === 0 ? pageLinks : '';
       return `<div class="ttier">${lead}${lbl}${renderTierLinks(byTier.get(tn))}</div>`;
     }).join('');
   }
@@ -2486,41 +2496,37 @@ function hierCaptionFit() {
   });
 })();
 
-/* ------------------------------------------------------------------ overview */
-async function renderOverview(main) {
-  if (S.q) return renderSearch(main);
+/* ------------------------------------------------------------------ home, summary & about */
+function catalogStats() {
   let total = 0, shown = 0, exact = 0, clean = 0;
-  let prevG = null;
-  const cards = CAT.components.map((c) => {
-    let gh = '';
-    if ((c.group || null) !== prevG) { prevG = c.group || null; if (c.group) gh = `<h2 class="ovgroup">${esc(c.group)} <span class="subtle">— ${CAT.components.filter((x) => x.group === c.group).length} small generators from one repository</span></h2>`; else if (CAT.components.some((x) => x.group)) gh = '<h2 class="ovgroup"></h2>'; }
+  for (const c of CAT.components) {
     const rows = c.rows.filter((r) => (!CAT.technologies || !r[0] || r[0] in CAT.technologies) && (!S.tech || r[0] === S.tech) && passVddVal(r[1], S.vdd, r[0]));
     const pass = rows.filter(passGlobalRow);
     const withStage = pass.filter((r) => resolveMask(r[3], r[5], r[6] ?? r[3]));
-    const per = STAGES.map((_, i) => rows.filter((r) => (r[3] >> i) !== 0).length);
-    total += rows.length; shown += withStage.length; clean += rows.filter((r) => r[4]).length;
+    total += rows.length;
+    shown += withStage.length;
+    clean += rows.filter((r) => r[4]).length;
     exact += rows.filter((r) => (r[3] >> STAGES.indexOf(S.stage)) !== 0).length;
-    const bars = STAGES.map((s, i) => `<div class="sb ${s === S.stage ? 'cur' : ''}"><span>${STAGE_LABEL[s]}</span>
-      <div class="track"><div class="fill" style="width:${rows.length ? (100 * per[i]) / rows.length : 0}%"></div></div><span class="num">${per[i]}</span></div>`).join('');
-    return `${gh}<a class="ovcard" href="${tabHref(c.id)}">
-      <h3>${esc(c.name)}<small>${esc(c.title)}</small></h3>
-      <p>${esc(c.summary)}</p>
-      <div class="ovnums"><div><b>${withStage.length}</b>shown</div><div><b>${rows.length}</b>designs</div>
-        <div><b>${rows.filter((r) => r[4]).length}</b>DRC+LVS clean</div>${c.families.length ? `<div><b>${c.families.length}</b>families</div>` : ''}</div>
-      <div class="stagebars">${bars}</div>
-    </a>`;
-  }).join('');
+  }
+  return { total, shown, exact, clean };
+}
+
+async function renderHome(main) {
+  if (S.q) return renderSearch(main);
+  const { total, exact, clean } = catalogStats();
+  const techList = Object.keys(CAT.technologies || {}).map(techShort);
+  const techTxt = techList.length ? ` across ${techList.length} process technologies (${techList.join(', ')})` : '';
   main.innerHTML = `
     <section class="intro intro-ov">
       <div>
         <div class="ov-head">
-          <h1>${esc(CAT.site?.title || 'Analog Hub')}</h1>
+          <h1>${esc(CAT.site?.title || 'Analog IC DB')}</h1>
           <div class="eyebrow">${esc(CAT.site?.subtitle || '')}</div>
         </div>
-        <p>One catalog for every generator. Each tab is a component type. The options in the bar above
-        (technology, simulation stage, supply, verification) apply to every tab, so you can compare
-        e.g. only <b>full post-PEX</b> results at <b>1.8 V</b> across all blocks. Each tab also carries the generator's design-space
-        explorer, methodology and analysis pages; layouts are previewed from the GDS and link to the raw files in the (private) source repositories.</p>
+        <p>Unified catalog of ${CAT.components.length} automatically generated, layout-verified analog and mixed-signal IP generators${esc(techTxt)}.
+        The global options bar above filters technology, simulation stage, supply voltage (defaulting to each PDK&rsquo;s thin-gate rail, or single/ranged V<sub>DD</sub>),
+        verification status, and search across every page. Click any block in the hierarchy below to explore its designs, Chip gallery, and post-PEX evidence,
+        or browse every generator on the <a href="${tabHref('summary')}">Summary</a> page.</p>
       </div>
       <div class="stats stats-4">
         <div class="stat"><b>${CAT.components.length}</b><span>component types</span></div>
@@ -2529,8 +2535,195 @@ async function renderOverview(main) {
         <div class="stat"><b>${clean.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
       </div>
     </section>
-    ${hierarchyHtml()}
-    <div class="ovgrid">${cards}</div>`;
+    ${hierarchyHtml()}`;
+}
+
+async function renderSummary(main) {
+  const tierOf = catalogComponentTiers();
+  const techOrder = Object.keys(CAT.technologies || {});
+  const qWords = S.q ? S.q.toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const narrowFilter = Boolean(S.tech || S.ver || (S.vdd && S.vdd !== 'all') || S.fb === '0' || qWords.length);
+
+  const items = CAT.components.map((c) => {
+    const rows = c.rows.filter((r) => (!CAT.technologies || !r[0] || r[0] in CAT.technologies) && (!S.tech || r[0] === S.tech) && passVddVal(r[1], S.vdd, r[0]));
+    const pass = rows.filter(passGlobalRow);
+    const withStage = pass.filter((r) => resolveMask(r[3], r[5], r[6] ?? r[3]));
+    const per = STAGES.map((_, i) => rows.filter((r) => (r[3] >> i) !== 0).length);
+    const cleanCnt = rows.filter((r) => r[4]).length;
+    const exactCnt = rows.filter((r) => (r[3] >> STAGES.indexOf(S.stage)) !== 0).length;
+    const activeTechs = [...new Set((rows.length ? rows : c.rows).map((r) => r[0]).filter((t) => t && (!CAT.technologies || t in CAT.technologies)))]
+      .sort((a, b) => (techOrder.indexOf(a) + 1 || 99) - (techOrder.indexOf(b) + 1 || 99));
+    const searchBlob = [c.id, c.name, c.title, c.summary || '', c.group || '', c.repo || '', ...activeTechs.map(techLabel)].join(' ').toLowerCase();
+    const matchesQ = !qWords.length || qWords.every((w) => searchBlob.includes(w));
+    return { c, tier: tierOf.get(c.id) || 1, rows, withStage, per, cleanCnt, exactCnt, activeTechs, matchesQ };
+  });
+
+  if (qWords.length && !items.some((it) => it.matchesQ && it.withStage.length > 0)) {
+    return renderSearch(main);
+  }
+
+  const visible = narrowFilter
+    ? items.filter((it) => it.matchesQ && it.withStage.length > 0)
+    : items;
+
+  const total = visible.reduce((a, it) => a + it.rows.length, 0);
+  const exact = visible.reduce((a, it) => a + it.exactCnt, 0);
+  const clean = visible.reduce((a, it) => a + it.cleanCnt, 0);
+  const TIER_NAME = { 3: 'IP', 2: 'Module', 1: 'Building blocks' };
+  const TIER_SUB = {
+    3: 'Subsystem & macro IP cores',
+    2: 'Modules built from lower-tier blocks',
+    1: 'Reusable analog & mixed-signal leaf cells',
+  };
+
+  const byTier = new Map();
+  for (const it of visible) {
+    if (!byTier.has(it.tier)) byTier.set(it.tier, []);
+    byTier.get(it.tier).push(it);
+  }
+  const tierNums = [...byTier.keys()].sort((a, b) => b - a);
+
+  const fmtDateShort = (s) => {
+    if (!s) return '';
+    const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[2]}/${m[3]}/${m[1]}` : '';
+  };
+
+  const renderCard = (it) => {
+    const { c, rows, withStage, per, cleanCnt, activeTechs } = it;
+    const bars = STAGES.map((s, i) => `<div class="sb ${s === S.stage ? 'cur' : ''}"><span>${STAGE_LABEL[s]}</span>
+      <div class="track"><div class="fill" style="width:${rows.length ? (100 * per[i]) / rows.length : 0}%"></div></div><span class="num">${per[i]}</span></div>`).join('');
+    const techPills = activeTechs.map((t) => `<span class="badge">${esc(techShort(t))}</span>`).join('');
+    const groupPill = c.group ? `<span class="badge tag">${esc(c.group)}</span>` : '';
+    const sha = c.commit && c.commit !== 'missing' ? String(c.commit).slice(0, 7) : '';
+    const dt = fmtDateShort(c.commit_date || c.generated);
+    const metaRight = [sha, dt].filter(Boolean).join(' · ');
+    return `<a class="ovcard" href="${tabHref(c.id)}">
+      <h3>${esc(c.name)}<small>${esc(c.title)}</small></h3>
+      <div class="ovmeta">${techPills}${groupPill}${metaRight ? `<span class="ovcommit">${esc(metaRight)}</span>` : ''}</div>
+      <p class="ovdesc">${esc(c.summary || '')}</p>
+      <div class="ovfoot">
+        <div class="ovnums"><div><b>${withStage.length.toLocaleString('en-US')}</b>shown</div><div><b>${rows.length.toLocaleString('en-US')}</b>designs</div>
+          <div><b>${cleanCnt.toLocaleString('en-US')}</b>DRC+LVS clean</div>${c.families?.length ? `<div><b>${c.families.length}</b>families</div>` : ''}</div>
+        <div class="stagebars">${bars}</div>
+      </div>
+    </a>`;
+  };
+
+  const sections = tierNums.map((tn) => {
+    const list = byTier.get(tn);
+    const ordered = [...list.filter((it) => !it.c.group), ...list.filter((it) => it.c.group)];
+    const tierDesigns = ordered.reduce((a, it) => a + it.withStage.length, 0);
+    return `<section class="sum-tier">
+      <div class="sum-tier-head">
+        <span class="sum-tier-tag">TIER ${tn}</span>
+        <h2>${esc(TIER_NAME[tn] || `Tier ${tn}`)}</h2>
+        <span class="subtle">${esc(TIER_SUB[tn] || '')} · ${ordered.length} generator${ordered.length === 1 ? '' : 's'} · ${tierDesigns.toLocaleString('en-US')} shown</span>
+      </div>
+      <div class="ovgrid">${ordered.map(renderCard).join('')}</div>
+    </section>`;
+  }).join('');
+
+  const techFull = techOrder.map((t) => techLabel(t)).join(', ');
+  const searchBar = qWords.length
+    ? `<div class="sum-search-bar"><span>Showing <b>${visible.length}</b> generator${visible.length === 1 ? '' : 's'} matching “${esc(S.q)}”.</span><button type="button" class="plain" id="sum-deep-search">Search individual designs for “${esc(S.q)}”</button></div>`
+    : '';
+
+  main.innerHTML = `
+    <section class="intro intro-ov">
+      <div>
+        <div class="ov-head">
+          <h1>Summary</h1>
+          <div class="eyebrow">All ${CAT.components.length} generators across ${techOrder.length} PDKs</div>
+        </div>
+        <p>Complete catalog of all ${CAT.components.length} automatically generated, layout-verified analog and mixed-signal IP generators
+        spanning ${esc(techFull)}, grouped by hierarchy tier (IP, Module, and Building blocks). Every generator card below shows its full description,
+        supported PDKs, and verification coverage across Pre-PEX, Partial post-PEX, and Full post-PEX stages; click any card to open its design matrix,
+        Chip gallery, and layout evidence, or return to the interactive <a href="${tabHref('')}">Block hierarchy</a>.</p>
+      </div>
+      <div class="stats stats-4">
+        <div class="stat"><b>${narrowFilter ? `${visible.length} / ${CAT.components.length}` : CAT.components.length}</b><span>generators${narrowFilter ? ' shown' : ''}</span></div>
+        <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs${narrowFilter ? ' (filtered)' : ''}</span></div>
+        <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''} results</span></div>
+        <div class="stat"><b>${clean.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
+      </div>
+    </section>
+    ${searchBar}
+    ${sections || '<div class="panel"><div class="empty-state">No generators match the current filter options.</div></div>'}`;
+
+  const deepBtn = $('#sum-deep-search');
+  if (deepBtn) deepBtn.onclick = () => renderSearch(main);
+}
+
+async function renderAbout(main) {
+  if (S.q) return renderSearch(main);
+  const allDesigns = CAT.components.reduce((a, c) => a + c.rows.length, 0);
+  const allClean = CAT.components.reduce((a, c) => a + c.rows.filter((r) => r[4]).length, 0);
+  const techEntries = Object.entries(CAT.technologies || {});
+  const repoSlug = CAT.site?.repo || 'aicdb/hub-gemini4';
+  const linkedinSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z"/><rect width="4" height="12" x="2" y="9"/><circle cx="4" cy="4" r="2"/></svg>';
+  const scholarSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5"/></svg>';
+  const githubSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.4 5.4 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>';
+  const labSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>';
+
+  main.innerHTML = `
+    <div class="about-wrap">
+      <section class="intro intro-ov">
+        <div>
+          <div class="ov-head">
+            <h1>About</h1>
+            <div class="eyebrow">Analog IC DB · ${esc(CAT.site?.title || 'AICDB Analog IP Hub')}</div>
+          </div>
+          <p>Unified open catalog of automatically generated, layout-verified analog and mixed-signal integrated circuit building blocks, modules, and subsystem IPs.</p>
+        </div>
+      </section>
+
+      <section class="about-hero">
+        <h2>Creator &amp; Research Lab</h2>
+        <p class="about-lead">
+          This webpage is created by <b>Anhang Li</b> at
+          <a href="https://www.saliganelab.com/" target="_blank" rel="noopener"><b>Saligane Lab</b></a>
+          (University of Michigan).
+        </p>
+        <div class="about-links">
+          <a class="about-btn primary" href="https://www.linkedin.com/in/anhang-li/" target="_blank" rel="noopener">${linkedinSvg}<span>LinkedIn ↗</span></a>
+          <a class="about-btn primary" href="https://scholar.google.com/citations?user=QmdNGecAAAAJ&amp;hl=en" target="_blank" rel="noopener">${scholarSvg}<span>Google Scholar ↗</span></a>
+          <a class="about-btn primary" href="https://github.com/AL-255" target="_blank" rel="noopener">${githubSvg}<span>GitHub (@AL-255) ↗</span></a>
+          <a class="about-btn" href="https://www.saliganelab.com/" target="_blank" rel="noopener">${labSvg}<span>Saligane Lab (saliganelab.com) ↗</span></a>
+        </div>
+        <p class="about-contact">Contact: <span class="mono">anhangli at umich dot edu</span></p>
+      </section>
+
+      <div class="about-grid">
+        <section class="panel">
+          <h2>About the Catalog</h2>
+          <p>
+            Analog IC DB brings together <b>${CAT.components.length}</b> analog and mixed-signal IP generators comprising
+            <b>${allDesigns.toLocaleString('en-US')}</b> designs (<b>${allClean.toLocaleString('en-US')}</b> DRC+LVS clean)
+            across <b>${techEntries.length}</b> process technologies:
+            ${techEntries.map(([, label]) => esc(label)).join(', ')}.
+          </p>
+          <p>
+            Generators are organized into a 3-tier hierarchy (<b>Tier 3 · IP</b>, <b>Tier 2 · Module</b>, and <b>Tier 1 · Building blocks</b>)
+            over PDK and standard-cell foundations. Each component includes interactive design matrices, pre-rendered GDS Chip galleries,
+            and stage-by-stage Pre-PEX, Partial post-PEX, and Full post-PEX verification data.
+          </p>
+          <p>
+            <b>AI-Assisted Generation:</b> Designs were generated using Gemini4 Neon/Carbon under human guidance.
+          </p>
+        </section>
+
+        <section class="panel">
+          <h2>Licensing &amp; Source Access</h2>
+          <ul class="about-list">
+            <li><b>License:</b> Published under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" target="_blank" rel="license noopener">Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (CC BY-NC-ND 4.0)</a>.</li>
+            <li><b>Commercial or Derivative Use:</b> Please contact <span class="mono">anhangli at umich dot edu</span> for commercial or derivative use permissions.</li>
+            <li><b>Generator Source Code:</b> Generator Source Code Available Upon Request.</li>
+            <li><b>Hub Infrastructure:</b> Explore the catalog frontend on <a href="https://github.com/${esc(repoSlug)}" target="_blank" rel="noopener">GitHub (${esc(repoSlug)}) ↗</a> and the <a href="https://github.com/${esc(repoSlug)}/blob/main/BUILDERS.md" target="_blank" rel="noopener">publishing guide ↗</a>.</li>
+          </ul>
+        </section>
+      </div>
+    </div>`;
 }
 
 async function renderSearch(main) {
@@ -2568,7 +2761,7 @@ function axisIdx(c, ak, v) { return c._axisLabel[ak]?.[v]?.i ?? 1e9; }
 
 async function renderComponent(main) {
   const meta = CAT.components.find((x) => x.id === S.tab);
-  if (!meta) { main.innerHTML = `<div class="empty-state">Unknown component “${esc(S.tab)}”. <a href="#/">Back to overview</a></div>`; return; }
+  if (!meta) { main.innerHTML = `<div class="empty-state">Unknown component “${esc(S.tab)}”. <a href="#/">Back to Home</a></div>`; return; }
   main.innerHTML = `<div class="empty-state">Loading ${esc(meta.name)}…</div>`;
   const c = await loadComp(S.tab);
   if (S.q) renderGlobals();
@@ -3160,7 +3353,7 @@ async function renderDetail(main, c) {
   const prev = navList[idx - 1], next = navList[idx + 1];
 
   main.innerHTML = `
-    <div class="crumbs"><a href="${tabHref('')}">Hub</a> / <a href="${tabHref(c.id)}">${esc(c.name)}</a>${fam ? ` / <a href="${hashFor({ ...S, design: '', fam: fam.id, page: '' })}">${esc(fam.label)}</a>` : ''} / <span class="mono">${esc(d.id)}</span>
+    <div class="crumbs"><a href="${tabHref('')}">Home</a> / <a href="${tabHref(c.id)}">${esc(c.name)}</a>${fam ? ` / <a href="${hashFor({ ...S, design: '', fam: fam.id, page: '' })}">${esc(fam.label)}</a>` : ''} / <span class="mono">${esc(d.id)}</span>
       <span class="dnav">${prev ? `<a href="${tabHref(c.id, prev.id)}" title="${esc(prev.title)}">← prev</a>` : ''}
         <select id="djump" title="Jump to another design (follows the global options)">${navList.map((x) => `<option value="${esc(x.id)}" ${x.id === d.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
         ${next ? `<a href="${tabHref(c.id, next.id)}" title="${esc(next.title)}">next →</a>` : ''}</span></div>
@@ -3227,15 +3420,18 @@ async function render() {
   const sameView = S.tab === prevTab && S.design === prevDesign && S.page === prevPage;
   if (!sameView) limit = PAGE;
   const cur = CAT.components.find((c) => c.id === S.tab);
-  document.title = S.tab ? `${cur ? `${cur.group ? `${cur.group} · ` : ''}${cur.name}` : S.tab} · Analog IC DB` : 'Analog IC DB';
-  document.body.classList.toggle('overview', !S.tab);
-  const tabsEl = $('#tabs');
-  if (tabsEl) tabsEl.hidden = !S.tab;
+  document.title = !S.tab ? 'Analog IC DB'
+    : S.tab === 'summary' ? 'Summary · Analog IC DB'
+    : S.tab === 'about' ? 'About · Analog IC DB'
+    : `${cur ? `${cur.group ? `${cur.group} · ` : ''}${cur.name}` : S.tab} · Analog IC DB`;
+  document.body.classList.toggle('home', !S.tab);
   renderGlobals();
   renderTabs();
   const main = $('#main');
   try {
-    if (!S.tab) await renderOverview(main);
+    if (!S.tab) await renderHome(main);
+    else if (S.tab === 'summary') await renderSummary(main);
+    else if (S.tab === 'about') await renderAbout(main);
     else await renderComponent(main);
     window.scrollTo(0, sameView ? y : 0);
   } catch (e) {
