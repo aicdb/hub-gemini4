@@ -567,16 +567,8 @@ table.blist td.s-good a, table.blist td.s-bad a, table.blist td.s-warn a, table.
 .h-lit .h-trunk.f .h-rib, .h-lit .h-trunk.f .h-ah, .h-lit .h-trunk.f .h-pin { fill: var(--ink); }
 .hsvg.hl .h-node.nb .h-box, .hsvg.hl .h-node.nb .h-slab { stroke: var(--accent); stroke-width: 1.4; }
 @media (prefers-reduced-motion: reduce) { .h-node, .h-edges { transition: none; } }
-.h-info { margin: 10px 2px 2px; min-height: 3em; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.h-info { margin: 10px 2px 0; min-height: 3em; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
 .h-info b { color: var(--ink); font-weight: 600; }
-.h-more { margin: 2px 2px 0; }
-.h-note { margin: 6px 0 0; font-size: 12.5px; }
-ul.h-list { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13px; }
-ul.h-list > li.h-lt { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-top: 8px; }
-ul.h-list > li.h-lt .h-tnum-i { color: var(--accent); font-weight: 800; font-size: 12px; }
-ul.h-list > li.h-lt > ul { text-transform: none; letter-spacing: normal; font-weight: 400; color: var(--ink); font-size: 13px; }
-ul.h-list ul.hlist > li { margin: 4px 0 8px; }
-ul.h-list ul.hlist ul { margin: 2px 0 0; padding-left: 18px; color: var(--muted); }
 .hier-links { margin-top: 6px; align-items: center; }
 .hier-links .badge .n { opacity: 0.7; }
 ul.hlist { margin: 4px 0 10px; padding-left: 18px; font-size: 13px; }

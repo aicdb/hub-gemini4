@@ -848,7 +848,7 @@ function renderTabs() {
    from B". Connectors are smooth flowing splines that leave and enter vertically on ports spread along the
    boxes, weave through free gaps when skipping a tier, and merge tangentially per provider into progressively
    widening organic rivers. Pointing at or focusing a block traces its links and spells them out in the caption
-   under the drawing; the <details> list repeats everything as text. */
+   under the drawing. */
 const HIER = { ctx: null, font: '', avail: 0, info: new Map(), hint: '', quiet: false };
 const HIER_SUB_FONT = "'Inter', 'IBM Plex Sans', 'Roboto', 'Segoe UI', system-ui, sans-serif";
 /** Deterministic dual 32-bit FNV-1a hash matching tools/hierarchy_opt.py:sig_hash */
@@ -2372,28 +2372,14 @@ function hierarchyHtml() {
   };
   const nodesSvg = TOP_TIERS.map(emptySvg).join('') + R.flat().map(nodeSvg).join('') + F.map(slabSvg).join('');
 
-  /* ---- legend, caption and the same content as a list */
+  /* ---- legend and caption */
   const key = (cls) => `<svg class="h-key${cls}" viewBox="0 0 30 10" width="30" height="10" aria-hidden="true"><path class="h-e" d="M3,5 H22"/><circle class="h-pin" cx="3" cy="5" r="2.3"/><path class="h-ah" d="M22,1.4 L29,5 L22,8.6 Z"/></svg>`;
   const widths = `<svg class="h-key${CE.length ? '' : ' f'}" viewBox="0 0 30 10" width="30" height="10" aria-hidden="true"><path class="h-e" d="M2,2.5 H28" style="--sw:1.25px"/><path class="h-e" d="M2,7.5 H28" style="--sw:3.25px"/></svg>`;
   const legend = (CE.length ? `<span>${key('')}built from a generator</span>` : '') +
     ([...byProv.values()].some((es) => es.length > 1) ? `<span>${widths}wider: more blocks merged</span>` : '') +
     (FE.length ? `<span>${key(' f')}built from a foundation library</span>` : '');
   HIER.hint = `${W > avail + 1 ? 'Scroll sideways for the whole diagram. ' : ''}Point at a block or a link, or Tab to a block, to trace it and read how it is built here; click a block to open its tab. Design counts follow the global options${CE.length ? '; reuse counts on links cover the whole catalog' : ''}.`;
-  const lnk = (n) => (n.kind === 'f' ? `<b>${esc(n.label)}</b>` : `<a href="${tabHref(n.ids[0])}">${esc(n.label)}</a>`);
-  const listNode = (n) => {
-    const from = outsOf(n.key), used = insOf(n.key), m = metaOf(n), subs = subLines(n);
-    return `<li>${lnk(n)} <span class="subtle">${n.group ? `${plural(n.ids.length, 'generator')} · ` : ''}${subs.map(esc).join(' · ')}${m.text ? ` · <code>${esc(m.sha)}</code>${m.date ? ` · ${esc(m.date)}` : ''}` : ''}</span>` +
-      (n.group ? `<div>${n.ids.map((id) => `<a href="${tabHref(id)}">${esc(byId[id].name)}</a> <span class="subtle">${fmtN(shownById.get(id).length)}</span>`).join(', ')}</div>` : '') +
-      (from.length ? `<div>built from ${from.map((e) => `${lnk(byKey(e.b))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') +
-      (used.length ? `<div>used in ${used.map((e) => `${lnk(byKey(e.a))} <span class="subtle">(${esc(why(e))})</span>`).join(', ')}</div>` : '') + '</li>';
-  };
-  const listSlab = (fn) => `<li><b>${esc(fn.label)}</b>${dlines(fn).length ? `<div>${dlines(fn).map(esc).join('<br>')}</div>` : ''}` +
-    `<div>${fn.use.size ? `used by ${plural(fn.use.size, 'generator')} (${plural(fn.designs, 'design')}):` : 'not used by any generator yet'}</div>` +
-    (fn.use.size ? `<ul>${[...byRole(fn.use)].map(([r, ids]) => `<li>${ids.map((id) => `<a href="${tabHref(id)}">${esc(byId[id]?.name || id)}</a>`).join(', ')}: ${esc(r)}</li>`).join('')}</ul>` : '') + '</li>';
   const tierRows = groups.filter(([t]) => t !== FL).map(([t, t1]) => [tierNum(t), tierName(t), R.slice(t, t1 + 1).flat()]);
-  const list = TOP_TIERS.map((tp) => `<li class="h-lt"><span class="h-tnum-i">Tier ${tp.lv + 1}</span> · ${esc(tp.name)}<ul class="hlist"><li class="subtle">${esc(tp.boxSub)}</li></ul></li>`).join('') +
-    tierRows.map(([tn, name, ns]) => `<li class="h-lt"><span class="h-tnum-i">Tier ${tn}</span> · ${name}<ul class="hlist">${ns.map(listNode).join('')}</ul></li>`).join('') +
-    (F.length ? `<li class="h-lt"><span class="h-tnum-i">Tier 0</span> · Foundation<ul class="hlist">${F.map(listSlab).join('')}</ul></li>` : '');
   const label = `Block hierarchy diagram, ${TOP_TIERS.length + groups.length} tiers from top to bottom: ${TOP_TIERS.map((tp) => `Tier ${tp.lv + 1} ${tp.name} (placeholder)`).join('; ')}; ${tierRows.map(([tn, name, ns]) => `Tier ${tn} ${name} (${ns.map((n) => n.label).join(', ')})`).join('; ')}${F.length ? `; Tier 0 Foundation (${F.map((f) => f.label).join(', ')})` : ''}. Arrows point from a block to what it is built from; focus a block for details.`;
   requestAnimationFrame(hierCaptionFit);        // once the section is on the page
   const edgeTf = pre && topH > 0 ? ` transform="translate(0,${f1(topH)})"` : '';
@@ -2403,9 +2389,7 @@ function hierarchyHtml() {
       <svg class="h-gsvg${P.wide ? '' : ' compact'}" viewBox="0 0 ${P.gut} ${H}" width="${P.gut}" height="${H}" aria-hidden="true" focusable="false">${bands('g', false)}${gutter}</svg>
       <svg class="hsvg${P.wide ? '' : ' compact'}" viewBox="${P.gut} 0 ${W - P.gut} ${H}" width="${W - P.gut}" height="${H}" role="group" aria-label="${esc(label)}">${bands('m', true)}<g class="h-edges"${edgeTf}>${edgesSvg}</g><g class="h-lit"${edgeTf} aria-hidden="true"></g>${nodesSvg}</svg>
     </div></div>
-    <p class="h-info">${HIER.hint}</p>
-    <details class="hmore h-more"><summary>Read the hierarchy as a list</summary>
-      <p class="subtle h-note">Design counts follow the global options; “N designs reuse M” counts every design in the catalog.</p><ul class="h-list">${list}</ul></details></section>`;
+    <p class="h-info">${HIER.hint}</p></section>`;
 }
 /** with a mouse, the caption keeps room for its longer texts at the current width (up to three lines), so the page
     below rarely moves while the pointer crosses the diagram; touch screens keep the CSS minimum */
@@ -2484,14 +2468,13 @@ function hierCaptionFit() {
   const relayout = debounce(() => {
     const sec = document.querySelector('section.hier');
     if (!sec || !CAT || Math.abs(hierAvail() - HIER.avail) < 1) return;
-    const sl = sec.querySelector('.h-scroll')?.scrollLeft || 0, open = sec.querySelector('details')?.open;
+    const sl = sec.querySelector('.h-scroll')?.scrollLeft || 0;
     const fk = sec.contains(document.activeElement) ? document.activeElement.dataset?.k : null;
     sec.outerHTML = hierarchyHtml();
     const ns = document.querySelector('section.hier');
     if (!ns) return;
     const sc = ns.querySelector('.h-scroll');
     if (sc) sc.scrollLeft = sl;
-    if (open) ns.querySelector('details').open = true;
     HIER.quiet = true;                    // put focus back where it was, without scrolling
     if (fk) ns.querySelector(`.h-node[data-k="${CSS.escape(fk)}"]`)?.focus({ preventScroll: true });
     HIER.quiet = false;
