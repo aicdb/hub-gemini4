@@ -3319,6 +3319,45 @@ function renderChipGallery(body, c, list) {
 /* ------------------------------------------------------------------ detail */
 // repo-linked standard files (private source repo, raw file at the exported commit)
 const FILE_LABEL = { gds: 'GDSII layout', netlist: 'Netlist (pre-PEX)', pex_netlist: 'Extracted netlist (PEX)', lvs_netlist: 'LVS reference netlist', data: 'Full evidence JSON' };
+function collectBlockRefs(blocks, out = { srcs: new Set(), gds: new Set(), gdsFiles: new Set(), files: new Set() }) {
+  for (const b of blocks || []) {
+    if (!b || typeof b !== 'object') continue;
+    if (b.src && b.type === 'image') out.srcs.add(b.src);
+    if (b.gds) {
+      out.gdsFiles.add(b.gds);
+      out.gds.add(`${b.gds}|${b.cell || ''}`);
+    }
+    if (b.type === 'gallery') {
+      for (const it of b.items || []) {
+        if (!it || typeof it !== 'object') continue;
+        if (it.src) out.srcs.add(it.src);
+        if (it.gds) {
+          out.gdsFiles.add(it.gds);
+          out.gds.add(`${it.gds}|${it.cell || ''}`);
+        }
+      }
+    }
+    if (b.type === 'downloads') {
+      for (const it of b.items || []) {
+        if (!it || typeof it !== 'object') continue;
+        if (it.file) out.files.add(it.file);
+        if (it.src) out.files.add(it.src);
+      }
+    }
+    if (b.blocks) collectBlockRefs(b.blocks, out);
+    if (b.tabs) for (const t of b.tabs) collectBlockRefs(t?.blocks, out);
+  }
+  return out;
+}
+function detailHierarchyHtml(c, d) {
+  const uses = d.uses || [];
+  const usedBy = c.used_by?.[d.id] || [];
+  if (!uses.length && !usedBy.length) return '';
+  const li = (x, comp, title) => `<li>${x.missing ? `<span class="subtle">${esc(comp)}/${esc(x.design)} (not on the hub)</span>` : `<a href="${tabHref(x.component, x.design)}">${esc(title)}</a> <span class="subtle">· ${esc(comp)}</span>`}${x.role ? ` — ${esc(x.role)}` : ''}</li>`;
+  return `<section class="sec panel detail-hier"><div class="section-head"><h2>Hierarchy</h2></div>
+    ${uses.length ? `<div class="subtle">Built from</div><ul class="hlist">${uses.map((x) => li(x, x.component_name || x.component, x.title || x.design)).join('')}</ul>` : ''}
+    ${usedBy.length ? `<div class="subtle">Used in ${usedBy.length} design${usedBy.length === 1 ? '' : 's'}</div><ul class="hlist">${usedBy.slice(0, 30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul>${usedBy.length > 30 ? `<details class="hmore"><summary>show all ${usedBy.length}</summary><ul class="hlist">${usedBy.slice(30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul></details>` : ''}` : ''}</section>`;
+}
 async function renderDetail(main, c) {
   const d = c.designs.find((x) => x.id === S.design);
   if (!d) { main.innerHTML = `<div class="empty-state">Design “${esc(S.design)}” not found in ${esc(c.name)}. <a href="${tabHref(c.id)}">Back</a></div>`; return; }
@@ -3330,35 +3369,10 @@ async function renderDetail(main, c) {
   if (f.gds) figs.push({ label: 'Layout', gds: f.gds });
   for (const im of d.images || []) figs.push({ label: im.label, src: im.src, gds: im.gds, cell: im.cell, caption: im.caption, bg: im.bg });
   const fam = c._fam[d.family];
-
-  // only the stages that exist somewhere in this component (e.g. no empty 'Partial' column for aux)
-  const DST = STAGES.filter((st) => c.designs.some((x) => x.results?.[st]));
-  const curSt = r ? r.st : S.stage;
-  const metricsWith = c.metrics.filter((m) => DST.some((s) => d.results?.[s]?.metrics?.[m.key] != null));
-  const stageHead = DST.map((s) => `<th class="${s === curSt ? 'cur' : ''}">${STAGE_LABEL[s]}</th>`).join('');
-  const preM = d.results?.pre?.metrics || {};
-  const mrows = metricsWith.map((m) => `<tr><td${m.desc ? ` class="has-desc" title="${esc(m.desc)}"` : ''}>${esc(m.label)}</td>${DST.map((s) => {
-    const v = d.results?.[s]?.metrics?.[m.key];
-    let delta = '';
-    if (s !== 'pre' && v != null && preM[m.key] != null && preM[m.key] !== 0 && v !== preM[m.key]) {
-      const pct = (100 * (v - preM[m.key])) / Math.abs(preM[m.key]);
-      const good = m.better ? (m.better === 'high' ? pct > 0 : pct < 0) : null;
-      if (Math.abs(pct) >= 0.05) delta = `<span class="delta ${good === null ? '' : good ? 'up' : 'down'}">${pct > 0 ? '+' : ''}${num(pct, 2)}%</span>`;
-    }
-    return `<td class="${s === curSt ? 'cur' : ''}">${fmt(v, m)}${delta}</td>`;
-  }).join('')}</tr>`).join('');
-  const extraRow = (label, fn) => `<tr><td>${label}</td>${DST.map((s) => `<td class="${s === curSt ? 'cur' : ''}">${d.results?.[s] ? fn(d.results[s]) : '—'}</td>`).join('')}</tr>`;
-  const anyOf = (k) => DST.some((s) => d.results?.[s]?.[k] != null);
-  const ver = (anyOf('pvt') ? extraRow('PVT corners passing', (x) => (x.pvt ? `${x.pvt.pass}/${x.pvt.total}` : '—')) : '') +
-    (anyOf('mc') ? extraRow('Monte Carlo passing', (x) => (x.mc ? `${x.mc.pass}/${x.mc.total}` : '—')) : '') +
-    (anyOf('robust') ? extraRow('Robust (generator criterion)', (x) => (x.robust === true ? 'Yes' : x.robust === false ? 'No' : '—')) : '');
-  const notes = STAGES.filter((s) => d.results?.[s]?.note).map((s) => `<div><b>${STAGE_LABEL[s]}:</b> ${Blocks.inline(d.results[s].note)}</div>`).join('');
-  const p = d.physical || {};
-  const phys = [['DRC', p.drc], ['LVS', p.lvs], ['PEX', p.pex]].map(([n, v]) => `<span class="badge ${v === true ? 'good' : v === false ? 'bad' : v === 'partial' ? 'warn' : ''}">${n} ${v === true ? 'pass' : v === false ? 'fail' : v === 'partial' ? 'partial' : 'n/a'}</span>`).join('');
-  const dims = [p.area_um2 != null ? `area ${num(p.area_um2, 4)} µm²` : '', p.width_um != null ? `${num(p.width_um, 4)} × ${num(p.height_um, 4)} µm` : ''].filter(Boolean).join(' · ');
-  const params = Object.entries(d.params || {}).filter(([, v]) => v !== null && v !== undefined && v !== '');
   const dls = [...Object.entries(FILE_LABEL).filter(([k]) => f[k]).map(([k, l]) => ({ label: l, file: f[k] })), ...(d.downloads || [])];
   const axesChips = Object.entries(d.axes || {}).map(([k, v]) => `<span class="badge acc" title="${esc(c.axes[k]?.label || k)}">${esc(axisLabel(c, k, v))}</span>`).join('');
+  const tagChips = (d.tags || []).filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('');
+  const genBtn = genSourceLink(c);
   const axf = Object.entries(S.f || {}).filter(([, v]) => v);
   let navList = c.designs.filter((x) => (!d.family || x.family === d.family) && (x === d || (passGlobal(c, x) && axf.every(([k, v]) => x.axes?.[k] === v))));
   if (S.sort) navList = sorted(c, navList);
@@ -3370,58 +3384,80 @@ async function renderDetail(main, c) {
       <span class="dnav">${prev ? `<a href="${tabHref(c.id, prev.id)}" title="${esc(prev.title)}">Prev</a>` : ''}
         <select id="djump" title="Jump to another design (follows the global options)">${navList.map((x) => `<option value="${esc(x.id)}" ${x.id === d.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
         ${next ? `<a href="${tabHref(c.id, next.id)}" title="${esc(next.title)}">Next</a>` : ''}</span></div>
-    <section class="intro" style="grid-template-columns:1fr">
+    <section class="intro detail-intro">
       <div>
         <div class="eyebrow">${esc(techLabel(d.technology))} · V<sub>DD</sub> ${fmtV(d.vdd)}${r ? ` · showing ${STAGE_LABEL[r.st]}${r.fallback ? ' (fallback)' : r.higher ? ' (higher fidelity)' : ''}` : ''}</div>
         <h1>${esc(d.title)}</h1>
-        <div class="tags">${axesChips}${(d.tags || []).filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>
-        ${c.generator_url ? `<div class="links detail-links">${genSourceLink(c)}</div>` : ''}
+        ${(axesChips || tagChips || genBtn) ? `<div class="detail-meta">${(axesChips || tagChips) ? `<div class="tags">${axesChips}${tagChips}</div>` : ''}${genBtn}</div>` : ''}
         ${d.na ? `<div class="note muted"><b>Not applicable:</b> ${Blocks.inline(d.na)}</div>` : ''}
-        ${d.summary ? `<div class="md">${Blocks.md(d.summary)}</div>` : ''}
+        ${d.summary ? `<div class="md detail-summary">${Blocks.md(d.summary)}</div>` : ''}
       </div>
     </section>
-    <div class="dgrid">
-      <div class="panel" id="figs">${figs.length ? '' : '<div class="empty-state">No figures published</div>'}</div>
-      <div>
-        <div class="panel">
-          <div class="section-head"><h2>Performance by simulation stage</h2><span class="subtle">Δ vs pre-PEX, green = better</span></div>
-          <div class="table-scroll"><table class="mt"><thead><tr><th>Metric</th>${stageHead}</tr></thead><tbody>${mrows}${ver}</tbody></table></div>
-          ${notes ? `<div class="subtle" style="margin-top:8px">${notes}</div>` : ''}
-        </div>
-        <div class="panel">
-          <div class="section-head"><h2>Physical</h2><span class="subtle">${esc(dims)}</span></div>
-          <div class="badges">${phys}</div>
-        </div>
-        ${params.length ? `<div class="panel"><div class="section-head"><h2>Parameters</h2></div><table class="mt"><tbody>${params.map(([k, v]) => `<tr><td>${Blocks.inline(k)}</td><td>${esc(typeof v === 'number' ? num(v, 4) : typeof v === 'object' ? JSON.stringify(v) : v)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-        ${(() => {
-          const uses = (d.uses || []);
-          const usedBy = c.used_by?.[d.id] || [];
-          if (!uses.length && !usedBy.length) return '';
-          const li = (x, comp, title) => `<li>${x.missing ? `<span class="subtle">${esc(comp)}/${esc(x.design)} (not on the hub)</span>` : `<a href="${tabHref(x.component, x.design)}">${esc(title)}</a> <span class="subtle">· ${esc(comp)}</span>`}${x.role ? ` — ${esc(x.role)}` : ''}</li>`;
-          return `<div class="panel"><div class="section-head"><h2>Hierarchy</h2></div>
-            ${uses.length ? `<div class="subtle">Built from</div><ul class="hlist">${uses.map((x) => li(x, x.component_name || x.component, x.title || x.design)).join('')}</ul>` : ''}
-            ${usedBy.length ? `<div class="subtle">Used in ${usedBy.length} design${usedBy.length === 1 ? '' : 's'}</div><ul class="hlist">${usedBy.slice(0, 30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul>${usedBy.length > 30 ? `<details class="hmore"><summary>show all ${usedBy.length}</summary><ul class="hlist">${usedBy.slice(30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul></details>` : ''}` : ''}</div>`;
-        })()}
-        <div class="panel" id="dls"></div>
-      </div>
-    </div>
     <div id="detail-sections"></div>`;
   $('#djump').onchange = (e) => { location.hash = tabHref(c.id, e.target.value); };
-  if (figs.length) await Blocks.render($('#figs'), [{ type: 'gallery', title: 'Figures', items: figs, max_height: 620, default: +S.fig || 0 }], ctx);
-  if (dls.length) await Blocks.render($('#dls'), [{ type: 'downloads', title: 'Files', items: dls, caption: 'Files marked **repo** are in the private source repository at the exported commit; access must be requested.' }], ctx);
-  else $('#dls').remove();
+
+  const box = $('#detail-sections');
+  let docBlocks = [];
   if (d.detail) {
-    const box = $('#detail-sections');
     box.innerHTML = '<div class="empty-state">Loading design details…</div>';
     try {
       const doc = await ctx.json(d.detail);
       if (S.design !== d.id) return; // navigated away meanwhile
+      docBlocks = doc.blocks || [];
       box.innerHTML = '';
-      await Blocks.render(box, doc.blocks || [], ctx);
     } catch (e) {
       box.innerHTML = `<div class="note bad">Could not load design details: ${esc(e.message)}</div>`;
     }
   }
+
+  // Preserve non-redundant figures/downloads that are not already rendered in doc.blocks,
+  // appended after doc.blocks so the tab selector and main sections stay at the very top.
+  const seen = collectBlockRefs(docBlocks);
+  const missingFigs = [];
+  for (const it of figs) {
+    if (it.gds) {
+      const k = `${it.gds}|${it.cell || ''}`;
+      if (seen.gds.has(k) || (!it.cell && seen.gdsFiles.has(it.gds))) continue;
+      seen.gds.add(k);
+      seen.gdsFiles.add(it.gds);
+      missingFigs.push(it);
+    } else if (it.src) {
+      if (seen.srcs.has(it.src)) continue;
+      seen.srcs.add(it.src);
+      missingFigs.push(it);
+    }
+  }
+  const missingDls = [];
+  for (const it of dls) {
+    const key = it.file || it.src || it.url;
+    if (!key || seen.files.has(key)) continue;
+    seen.files.add(key);
+    missingDls.push(it);
+  }
+  const extraBlocks = [];
+  if (missingFigs.length) {
+    extraBlocks.push({
+      type: 'section',
+      title: missingFigs.length === 1 ? (missingFigs[0].label || 'Figure') : 'Figures',
+      cols: missingFigs.length > 1 ? 2 : 1,
+      blocks: missingFigs.map((it) => (it.gds
+        ? { type: 'layout', title: missingFigs.length > 1 ? (it.label || 'Layout') : '', gds: it.gds, cell: it.cell, caption: it.caption, max_height: 520 }
+        : { type: 'image', title: missingFigs.length > 1 ? (it.label || 'Figure') : '', src: it.src, alt: it.label, bg: it.bg, caption: it.caption, max_height: 520 })),
+    });
+  }
+  if (missingDls.length) {
+    extraBlocks.push({
+      type: 'section',
+      title: 'Files',
+      blocks: [{ type: 'downloads', items: missingDls, caption: 'Files marked **repo** are in the private source repository at the exported commit; access must be requested.' }],
+    });
+  }
+
+  const allBlocks = docBlocks.concat(extraBlocks);
+  if (allBlocks.length) await Blocks.render(box, allBlocks, ctx);
+  if (S.design !== d.id) return;
+  const hierHtml = detailHierarchyHtml(c, d);
+  if (hierHtml) box.insertAdjacentHTML('beforeend', hierHtml);
 }
 
 /* ------------------------------------------------------------------ main */
