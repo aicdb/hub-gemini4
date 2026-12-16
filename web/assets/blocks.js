@@ -207,18 +207,35 @@
   /* ------------------------------------------------------------ rendering */
   async function render(container, blocks, ctx) {
     const list = visibleBlocks(blocks, ctx);
-    for (const b of list) {
+    const isGrid = /\bgrid-[234]\b|\bblk-chart-grid\b/.test(container.className || '');
+    const isPairableChart = (b) => b && b.type === 'chart' && !b.span && !(+b.height >= 600);
+    const mountOne = async (parent, b) => {
       const wrap = document.createElement('div');
       wrap.className = `blk blk-${String(b.type || 'x').replace(/[^\w-]/g, '')}`;
       if (b.span) wrap.style.gridColumn = `span ${b.span}`;
       if (b.id) wrap.id = `blk-${b.id}`;
-      container.appendChild(wrap);
+      parent.appendChild(wrap);
       try {
         await renderOne(wrap, b, ctx);
       } catch (e) {
         console.error('block render failed', b, e);
         wrap.innerHTML = `<div class="note bad">Could not render “${esc(b.title || b.type)}”: ${esc(e.message)}</div>`;
       }
+    };
+    for (let i = 0; i < list.length; i++) {
+      if (!isGrid && isPairableChart(list[i])) {
+        let j = i;
+        while (j < list.length && isPairableChart(list[j])) j++;
+        if (j - i >= 2) {
+          const grid = document.createElement('div');
+          grid.className = 'blk blk-chart-grid';
+          container.appendChild(grid);
+          for (let k = i; k < j; k++) await mountOne(grid, list[k]);
+          i = j - 1;
+          continue;
+        }
+      }
+      await mountOne(container, list[i]);
     }
   }
 
@@ -271,14 +288,14 @@
   function imgHtml(src, alt, b = {}) {
     const bg = b.bg === 'dark' ? ' dark' : b.bg === 'none' ? ' nobg' : '';
     const raster = !/\.svg(\?|$)/i.test(src) ? ' raster' : '';
-    return `<a class="fig${bg}" href="${src}" target="_blank" rel="noopener"><img class="${raster}" loading="lazy" decoding="async" src="${src}" alt="${esc(alt || '')}" style="max-height:${+b.max_height || 640}px"></a>`;
+    return `<a class="fig${bg}" href="${src}" target="_blank" rel="noopener"><img class="${raster}" decoding="async" src="${src}" alt="${esc(alt || '')}" style="max-height:${+b.max_height || 640}px"></a>`;
   }
   function layoutHtml(item, ctx) {
     const t = ctx.thumb(item.gds, item.cell);
     const link = ctx.repo(item.gds);
     const dims = t && t.width_um ? `GDS bounding box ${num(t.width_um, 4)} × ${num(t.height_um, 4)} µm` : '';
     const cell = t?.cell || item.cell || '';
-    return `<div class="layout-thumb">${t ? `<a class="fig dark" href="${link}" target="_blank" rel="noopener" title="Open the GDS file in the source repository (requires repo access)"><img class="raster" loading="lazy" src="${ctx.src(t.src)}" alt="Layout ${esc(cell)}" style="max-height:${+item.max_height || 560}px"></a>` : '<div class="fig ph">no layout preview</div>'}
+    return `<div class="layout-thumb">${t ? `<a class="fig dark" href="${link}" target="_blank" rel="noopener" title="Open the GDS file in the source repository (requires repo access)"><img class="raster" decoding="async" src="${ctx.src(t.src)}" alt="Layout ${esc(cell)}" style="max-height:${+item.max_height || 560}px"></a>` : '<div class="fig ph">no layout preview</div>'}
       <div class="lt-meta"><span class="mono">${esc(cell)}</span>${dims ? ` · ${dims}` : ''} · <a href="${link}" target="_blank" rel="noopener">GDS in repo</a></div></div>`;
   }
 
@@ -310,6 +327,17 @@
     }).join('')}</div>${caption(b)}`;
   };
 
+  R.hierarchy = async (el, b, ctx) => {
+    const uses = b.uses || [];
+    const usedBy = b.usedBy || [];
+    if (!uses.length && !usedBy.length) return;
+    const hrefFor = (comp, design) => (ctx.compDesignHref ? ctx.compDesignHref(comp, design) : `#/${encodeURIComponent(comp)}/${encodeURIComponent(design)}`);
+    const li = (x, comp, title) => `<li>${x.missing ? `<span class="subtle">${esc(comp)}/${esc(x.design)} (not on the hub)</span>` : `<a href="${hrefFor(x.component, x.design)}">${esc(title)}</a> <span class="subtle">· ${esc(comp)}</span>`}${x.role ? ` — ${esc(x.role)}` : ''}</li>`;
+    el.innerHTML = `<section class="sec panel detail-hier"><div class="section-head"><h2>Hierarchy</h2></div>
+      ${uses.length ? `<div class="subtle">Built from</div><ul class="hlist">${uses.map((x) => li(x, x.component_name || x.component, x.title || x.design)).join('')}</ul>` : ''}
+      ${usedBy.length ? `<div class="subtle">Used in ${usedBy.length} design${usedBy.length === 1 ? '' : 's'}</div><ul class="hlist">${usedBy.slice(0, 30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul>${usedBy.length > 30 ? `<details class="hmore"><summary>show all ${usedBy.length}</summary><ul class="hlist">${usedBy.slice(30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul></details>` : ''}` : ''}</section>`;
+  };
+
   R.tabs = async (el, b, ctx) => {
     const stageLabel = (t) => { if (!t.labels) return t.label; const st = pickStage(Object.keys(t.labels), ctx); return st ? t.labels[st] : t.label; };
     const tabs = (b.tabs || []).filter((t) => passGlobal(t, ctx)).map((t) => Object.assign({}, t, { label: stageLabel(t) }));
@@ -317,15 +345,28 @@
     const sel = b.style === 'select' || tabs.length > 12;
     el.innerHTML = `${head(b)}${sel
       ? `<label class="tabsel">${esc(b.label || 'Show')} <select>${tabs.map((t, i) => `<option value="${i}">${esc(String(t.label).replace(/<[^>]+>/g, ''))}</option>`).join('')}</select></label>`
-      : `<div class="subtabs tabs-bar">${tabs.map((t, i) => `<button class="chip ${i ? '' : 'on'}" data-i="${i}">${inline(t.label)}</button>`).join('')}</div>`}<div class="tab-view"></div>${caption(b)}`;
+      : `<div class="subtabs tabs-bar" role="tablist">${tabs.map((t, i) => `<button type="button" role="tab" aria-selected="${i ? 'false' : 'true'}" class="chip ${i ? '' : 'on'}" data-i="${i}">${inline(t.label)}</button>`).join('')}</div>`}<div class="tab-view" role="tabpanel"></div>${caption(b)}`;
     const view = el.querySelector('.tab-view');
     let first = true;
+    let gen = 0;
     const show = async (i) => {
+      const myGen = ++gen;
       view.innerHTML = '';
-      el.querySelectorAll('.tabs-bar .chip').forEach((c) => c.classList.toggle('on', +c.dataset.i === i));
+      el.querySelectorAll('.tabs-bar .chip').forEach((c) => {
+        const on = +c.dataset.i === i;
+        c.classList.toggle('on', on);
+        c.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
       if (b.id && ctx.tabSet && !first) ctx.tabSet(b.id, tabs[i]?.key != null ? tabs[i].key : i);
       first = false;
-      if (tabs[i]) await render(view, tabs[i].blocks, ctx);
+      if (tabs[i]) {
+        const frag = document.createElement('div');
+        frag.className = 'tab-pane';
+        view.appendChild(frag);
+        await render(frag, tabs[i].blocks, ctx);
+        if (myGen !== gen) { frag.remove(); return; }
+        if (ctx.hydratePacks) ctx.hydratePacks(frag);
+      }
     };
     if (sel) el.querySelector('select').onchange = (e) => show(+e.target.value);
     else el.querySelector('.tabs-bar').onclick = (e) => { const c = e.target.closest('[data-i]'); if (c) show(+c.dataset.i); };
@@ -499,12 +540,62 @@
     }
     return div;
   }
+  function chartSubplots(figLayout) {
+    const lay = figLayout || {};
+    let nCols = +lay.grid?.columns || 1;
+    let nRows = +lay.grid?.rows || 1;
+    let hasScaleAnchor = false;
+    const xStarts = new Set();
+    const yRanges = [];
+    for (const [k, ax] of Object.entries(lay)) {
+      if (!ax || typeof ax !== 'object') continue;
+      if (/^[xy]axis\d*$/.test(k) && ax.scaleanchor) hasScaleAnchor = true;
+      if (/^xaxis\d*$/.test(k) && Array.isArray(ax.domain) && ax.domain.length === 2 && !ax.overlaying) {
+        const span = Math.abs(ax.domain[1] - ax.domain[0]);
+        if (span < 0.78) xStarts.add(Math.round(ax.domain[0] * 10));
+      }
+      if (/^yaxis\d*$/.test(k) && Array.isArray(ax.domain) && ax.domain.length === 2 && !ax.overlaying) {
+        const span = Math.abs(ax.domain[1] - ax.domain[0]);
+        if (span < 0.78) yRanges.push(Math.round(ax.domain[0] * 10));
+      }
+    }
+    if (xStarts.size > nCols) nCols = xStarts.size;
+    const uniqY = new Set(yRanges);
+    if (uniqY.size > nRows) nRows = uniqY.size;
+    return { nCols: Math.max(1, nCols), nRows: Math.max(1, nRows), hasScaleAnchor };
+  }
+  function clampChartGeometry(div, el, rawH, figLayout) {
+    const { nCols, nRows, hasScaleAnchor } = chartSubplots(figLayout);
+    const availW = div.clientWidth || el.clientWidth || 0;
+    let h = rawH;
+    let maxW = null;
+    if (availW > 0 && availW < 640) {
+      if (hasScaleAnchor) h = Math.min(rawH, Math.max(240, Math.round(availW * 0.95)));
+      else if (nRows > 1) h = Math.min(rawH, Math.max(260, Math.round(availW * 0.72 * nRows)));
+      else h = Math.min(rawH, Math.max(220, Math.round(availW / 1.18)));
+    } else {
+      if (hasScaleAnchor) {
+        maxW = Math.round(h * 2.15);
+      } else if (nRows > 1) {
+        const rowH = h / nRows;
+        maxW = Math.min(1120, Math.max(680, Math.round(rowH * 2.35 * nCols)));
+      } else {
+        if (h < 340) h = 340;
+        const maxAspect = nCols > 1 ? Math.min(3.0, 1.75 * nCols) : 2.18;
+        maxW = Math.round(h * maxAspect);
+      }
+    }
+    if (maxW) div.style.maxWidth = `${maxW}px`;
+    return h;
+  }
   R.chart = async (el, b, ctx) => {
     const fig = b.src ? await ctx.json(b.src) : b;
     el.innerHTML = `${head(b)}<div class="chart"></div>${caption(b)}`;
     const div = el.querySelector('.chart');
-    const height = +b.height || +fig.layout?.height || 380;
+    const rawH = +b.height || +fig.layout?.height || 380;
+    const height = clampChartGeometry(div, el, rawH, fig.layout);
     const layout = deepMerge(baseLayout(height), themeify(fig.layout || {}));
+    delete layout.width;
     layout.height = height;
     // log axes: 1-2-5 labels only when the axis spans <= 3 decades, otherwise one label per decade
     const span = (k) => {
@@ -728,9 +819,13 @@
         const div = document.createElement('div');
         div.className = 'chart';
         plots.appendChild(div);
+        const availW = div.clientWidth || plots.clientWidth || 0;
+        let plotH = multi ? 300 : (+b.height || 520);
+        if (availW > 0 && availW < 640) plotH = Math.min(plotH, Math.max(240, Math.round(availW * 0.92)));
+        else if (!multi) div.style.maxWidth = `${Math.round(plotH * 2.15)}px`;
         const xa = D[st.x]?.type === 'cat' ? { title: { text: axisTitle(st.x) }, type: 'category', categoryorder: 'array', categoryarray: catLabels(st.x) } : Object.assign({ title: { text: axisTitle(st.x) }, type: st.logx ? 'log' : 'linear', range: xR }, st.logx ? logTicks(xR) : {});
         const ya = D[st.y]?.type === 'cat' ? { title: { text: axisTitle(st.y) }, type: 'category', categoryorder: 'array', categoryarray: catLabels(st.y) } : Object.assign({ title: { text: axisTitle(st.y) }, type: st.logy ? 'log' : 'linear', range: yR }, st.logy ? logTicks(yR) : {});
-        const layout = deepMerge(baseLayout(multi ? 300 : (+b.height || 520)), {
+        const layout = deepMerge(baseLayout(plotH), {
           title: fv !== null ? { text: `${esc(label(st.facet, fv))} <span style="font-size:11px">· ${(fi.length - hi.length).toLocaleString('en-US')} pts${hi.length ? ` + ${hi.length} ${esc((b.highlight_label || 'delivered').toLowerCase())}` : ''}${st.pareto ? ` · ${frontN} on front` : ''}</span>`, font: { size: 13 }, y: 0.98 } : undefined,
           xaxis: xa, yaxis: ya,
           margin: multi ? { l: 55, r: 10, t: 34, b: 45 } : undefined,

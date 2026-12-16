@@ -390,7 +390,9 @@ td.fbv { color: var(--muted); font-style: italic; }
 .intro.detail-intro .detail-summary p { max-width: none; margin: 0 0 4px; }
 .intro.detail-intro .detail-summary p:last-child { margin-bottom: 0; }
 #detail-sections > .blk-tabs > .tabs-bar { padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
-.detail-hier { margin-top: 16px; }
+.detail-hier { margin-top: 0; }
+.blk-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.blk-chart-grid > .blk { margin-bottom: 0; }
 table.mt { border-collapse: collapse; width: 100%; font-size: 13px; }
 table.mt th, table.mt td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
 table.mt th:first-child, table.mt td:first-child { text-align: left; }
@@ -503,8 +505,7 @@ table.mt.md { font-size: 12.5px; margin-bottom: 10px; }
 a.fig { display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px; overflow: hidden; }
 a.fig.dark { background: #0b1020; border-color: #1e293b; }
 a.fig.nobg { background: transparent; }
-a.fig img { width: 100%; height: auto; object-fit: contain; display: block; cursor: zoom-in; }
-a.fig img.raster { width: auto; max-width: 100%; }
+a.fig img { width: auto; max-width: 100%; height: auto; object-fit: contain; display: block; cursor: zoom-in; }
 .fig.ph { height: 160px; display: flex; align-items: center; justify-content: center; color: var(--muted); background: var(--soft); border-radius: 10px; }
 .layout-thumb .lt-meta { font-size: 12px; color: var(--muted); margin-top: 5px; }
 .gal-grid { display: grid; grid-template-columns: repeat(var(--galcols, 3), minmax(0, 1fr)); gap: 12px; }
@@ -535,7 +536,7 @@ table.blist tbody tr:not(.click) { cursor: default; }
 .pagenav a:hover { color: var(--ink); text-decoration: none; }
 .pagenav a.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
 @media (max-width: 900px) {
-  .sec-body.grid-2, .sec-body.grid-3, .sec-body.grid-4 { grid-template-columns: 1fr; }
+  .sec-body.grid-2, .sec-body.grid-3, .sec-body.grid-4, .blk-chart-grid { grid-template-columns: 1fr; }
   .kvgrid { grid-template-columns: 1fr; }
   .gal-grid { grid-template-columns: 1fr 1fr; }
   .tbl-tools input { width: 100%; }

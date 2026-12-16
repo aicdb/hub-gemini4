@@ -164,6 +164,20 @@ const asset = (c, p) => {
 };
 const JSON_CACHE = new Map();
 const BLOB_CACHE = new Map();
+function normalizeSvgIntrinsic(svgText) {
+  return svgText.replace(/<svg\b([^>]*)>/i, (full, attrs) => {
+    let next = attrs.replace(/\bpreserveAspectRatio\s*=\s*["']\s*none\s*["']/i, 'preserveAspectRatio="xMidYMid meet"');
+    const vb = next.match(/\bviewBox\s*=\s*["']\s*[+-]?[\d.eE+-]+[\s,]+[+-]?[\d.eE+-]+[\s,]+([\d.eE+-]+)[\s,]+([\d.eE+-]+)\s*["']/i);
+    if (!vb) return `<svg${next}>`;
+    const w = parseFloat(vb[1]), h = parseFloat(vb[2]);
+    if (!(w > 0 && h > 0)) return `<svg${next}>`;
+    const badW = !/\bwidth\s*=/i.test(next) || /\bwidth\s*=\s*["'][^"']*(%|auto)[^"']*["']/i.test(next);
+    const badH = !/\bheight\s*=/i.test(next) || /\bheight\s*=\s*["'][^"']*(%|auto)[^"']*["']/i.test(next);
+    if (badW) next = /\bwidth\s*=/i.test(next) ? next.replace(/\bwidth\s*=\s*["'][^"']*["']/i, `width="${w}"`) : `${next} width="${w}"`;
+    if (badH) next = /\bheight\s*=/i.test(next) ? next.replace(/\bheight\s*=\s*["'][^"']*["']/i, `height="${h}"`) : `${next} height="${h}"`;
+    return `<svg${next}>`;
+  });
+}
 async function resolvePackBlob(cid, p) {
   const key = `${cid}:${p}`;
   if (BLOB_CACHE.has(key)) return BLOB_CACHE.get(key);
@@ -175,8 +189,10 @@ async function resolvePackBlob(cid, p) {
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
     blob = new Blob([u8], { type: 'image/webp' });
   } else {
-    const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
-    const type = /\.svg$/i.test(p) ? 'image/svg+xml' : 'application/json';
+    const isSvg = /\.svg$/i.test(p);
+    let text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+    if (isSvg) text = normalizeSvgIntrinsic(text);
+    const type = isSvg ? 'image/svg+xml' : 'application/json';
     blob = new Blob([text], { type });
   }
   const url = URL.createObjectURL(blob);
@@ -275,6 +291,8 @@ function ctxFor(c) {
       return JSON_CACHE.get(u);
     },
     designHref: (id) => (c._ids.has(id) ? tabHref(c.id, id) : null),
+    compDesignHref: (cid, did) => tabHref(cid, did),
+    hydratePacks,
     plotly: loadPlotly,
     tabGet: (id) => (S.tabs?.[id] !== undefined ? S.tabs[id] : null),
     tabSet: (id, i) => { S.tabs = { ...(S.tabs || {}), [id]: String(i) }; history.replaceState(null, '', hashFor(S)); },
@@ -3349,14 +3367,239 @@ function collectBlockRefs(blocks, out = { srcs: new Set(), gds: new Set(), gdsFi
   }
   return out;
 }
-function detailHierarchyHtml(c, d) {
+function blockHasType(b, types) {
+  if (!b || typeof b !== 'object') return false;
+  if (types.has(b.type)) return true;
+  if (Array.isArray(b.blocks) && b.blocks.some((k) => blockHasType(k, types))) return true;
+  if (Array.isArray(b.tabs) && b.tabs.some((t) => Array.isArray(t?.blocks) && t.blocks.some((k) => blockHasType(k, types)))) return true;
+  return false;
+}
+function blockHasGds(b) {
+  if (!b || typeof b !== 'object') return false;
+  if (b.gds) return true;
+  if (b.type === 'gallery' && (b.items || []).some((it) => it && it.gds)) return true;
+  return Array.isArray(b.blocks) && b.blocks.some(blockHasGds);
+}
+function appendToDownloadsInBlocks(blocks, extraItems) {
+  let merged = false;
+  const walk = (list) => (list || []).map((b) => {
+    if (merged || !b || typeof b !== 'object') return b;
+    if (b.type === 'downloads') {
+      merged = true;
+      return { ...b, items: [...(b.items || []), ...extraItems] };
+    }
+    if (Array.isArray(b.blocks)) {
+      const next = walk(b.blocks);
+      if (merged) return { ...b, blocks: next };
+    }
+    return b;
+  });
+  return { blocks: walk(blocks), merged };
+}
+function stripStageParens(s) {
+  return String(s || '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\(([^)]*(?:pre-?pex|post-?pex|post-?layout|schematic active|extracted|pre|full)[^)]*)\)/gi, '')
+    .trim();
+}
+function classifyFlatBlock(b) {
+  if (!b || typeof b !== 'object') return 'overview';
+  const t = b.type;
+  const rawTitle = String(b.title || '').replace(/<[^>]+>/g, '').trim();
+  const title = stripStageParens(rawTitle);
+  const childTitles = (b.blocks || []).map((k) => (k && typeof k === 'object' ? String(k.title || '').replace(/<[^>]+>/g, '') : '')).filter(Boolean).join(' | ');
+
+  if (/\b(overview|key\s+performance|banner|spec(?:ification)?\s*&\s*verif|nominal\s+benchmark|design\s+knobs)\b/i.test(title)) return 'overview';
+  if (t === 'layout' || blockHasGds(b)) return 'layout';
+  if (/\bspice\s+netlist\b/i.test(title)) return 'files';
+  if (/physical.*signoff/i.test(title)) return 'phys_signoff';
+  if (/\btransistor\s+(?:operating|sizing)\b|\bpassive\s+devices\b/i.test(title)) return 'schematic';
+  if (/\bschematic\b|\bgm\/?id\b/i.test(title) && !/\b(simulation|waveform)\b/i.test(title)) return 'schematic';
+  if (t === 'image' && /schematic/i.test(`${b.src || ''} ${title}`)) return 'schematic';
+  if (t === 'downloads' || /\b(files|downloads|provenance)\b/i.test(title)) return 'files';
+  if (/\b(layout|gdsii|gds|floorplan)\b/i.test(title) && !/\b(simulation|waveform|trim|overview|pre-?layout)\b/i.test(title)) return 'layout';
+  if (/physical\s+(?:verification|layout)|parasitic\s+extraction\s+summary/i.test(title)) return 'layout';
+  if (!title && /pin coordinates|drc\s*\/\s*lvs/i.test(childTitles)) return 'layout';
+  if (/\b(pvt|corner|monte\s+carlo|mismatch|variation|robustness)\b/i.test(title) && !/\b(waveform|transient|simulation\s+results|exhaustive\s+simulations|simulated\s+characteristics)\b/i.test(title)) return 'pvt';
+  if (t === 'chart') return 'waveforms';
+  if (/\b(simulation|simulated\s+characteristics|waveform|transient|impedance|c_eff|rf\s+impedance|ctle|end-to-end|prbs|eye\s+diagram|spectrum|fft|bode|return\s+loss|noise\s+figure|s-param|additional\s+characterization|across\s+the\s+rest\s+of\s+the\s+report|trimming)\b/i.test(title)) return 'waveforms';
+  if (t === 'section' && blockHasType(b, new Set(['chart'])) && !/\b(overview|summary|spec|banner|nominal|architecture)\b/i.test(title)) return 'waveforms';
+  return 'overview';
+}
+function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
+  const seen = collectBlockRefs(docBlocks);
+  const missingSch = [];
+  const missingGds = [];
+  for (const it of figs) {
+    if (it.gds) {
+      const k = `${it.gds}|${it.cell || ''}`;
+      if (seen.gds.has(k) || (!it.cell && seen.gdsFiles.has(it.gds))) continue;
+      seen.gds.add(k);
+      seen.gdsFiles.add(it.gds);
+      missingGds.push(it);
+    } else if (it.src) {
+      if (seen.srcs.has(it.src)) continue;
+      seen.srcs.add(it.src);
+      missingSch.push(it);
+    }
+  }
+  const missingDls = [];
+  for (const it of dls) {
+    const key = it.file || it.src || it.url;
+    if (!key || seen.files.has(key)) continue;
+    seen.files.add(key);
+    missingDls.push(it);
+  }
   const uses = d.uses || [];
   const usedBy = c.used_by?.[d.id] || [];
-  if (!uses.length && !usedBy.length) return '';
-  const li = (x, comp, title) => `<li>${x.missing ? `<span class="subtle">${esc(comp)}/${esc(x.design)} (not on the hub)</span>` : `<a href="${tabHref(x.component, x.design)}">${esc(title)}</a> <span class="subtle">· ${esc(comp)}</span>`}${x.role ? ` — ${esc(x.role)}` : ''}</li>`;
-  return `<section class="sec panel detail-hier"><div class="section-head"><h2>Hierarchy</h2></div>
-    ${uses.length ? `<div class="subtle">Built from</div><ul class="hlist">${uses.map((x) => li(x, x.component_name || x.component, x.title || x.design)).join('')}</ul>` : ''}
-    ${usedBy.length ? `<div class="subtle">Used in ${usedBy.length} design${usedBy.length === 1 ? '' : 's'}</div><ul class="hlist">${usedBy.slice(0, 30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul>${usedBy.length > 30 ? `<details class="hmore"><summary>show all ${usedBy.length}</summary><ul class="hlist">${usedBy.slice(30).map((x) => li(x, x.component_name || x.component, x.title)).join('')}</ul></details>` : ''}` : ''}</section>`;
+  const hasHier = uses.length > 0 || usedBy.length > 0;
+
+  const schBlocks = missingSch.map((it) => ({
+    type: 'image',
+    title: missingSch.length > 1 ? (it.label || 'Schematic') : '',
+    src: it.src,
+    alt: it.label || 'Schematic',
+    bg: it.bg,
+    caption: it.caption,
+    max_height: 580,
+  }));
+  const gdsBlocks = missingGds.map((it) => ({
+    type: 'layout',
+    title: missingGds.length > 1 ? (it.label || 'Layout') : '',
+    gds: it.gds,
+    cell: it.cell,
+    caption: it.caption,
+    max_height: 560,
+  }));
+  const dlCaption = 'Files marked **repo** are in the private source repository at the exported commit; access must be requested.';
+  const dlBlock = missingDls.length ? { type: 'downloads', title: 'Design Files', items: missingDls, caption: dlCaption } : null;
+  const hierBlock = hasHier ? { type: 'hierarchy', uses, usedBy } : null;
+
+  // Detect an existing primary top-level tabs block (not a small inline KPI switcher followed by sections)
+  let tabsIdx = -1;
+  for (let i = 0; i < docBlocks.length; i++) {
+    const b = docBlocks[i];
+    if (b && b.type === 'tabs' && (b.tabs || []).length >= 3) {
+      const after = docBlocks.slice(i + 1);
+      if (!after.some((x) => x && (x.type === 'section' || x.type === 'tabs'))) {
+        tabsIdx = i;
+        break;
+      }
+    }
+  }
+
+  const labelText = (t) => String(t?.label || Object.values(t?.labels || {})[0] || '').replace(/<[^>]+>/g, '').trim();
+
+  if (tabsIdx >= 0) {
+    const tb = docBlocks[tabsIdx];
+    const tabs = (tb.tabs || []).map((t) => ({ ...t, blocks: [...(t.blocks || [])] }));
+    const before = docBlocks.slice(0, tabsIdx);
+    const after = docBlocks.slice(tabsIdx + 1);
+    if (before.length) {
+      if (tabs.length && /^(overview|summary)/i.test(labelText(tabs[0]))) {
+        tabs[0].blocks = [...before, ...tabs[0].blocks];
+      } else {
+        tabs.unshift({ key: 'overview', label: 'Overview', blocks: [...before] });
+      }
+    }
+    if (after.length) {
+      if (tabs.length) tabs[0].blocks = [...tabs[0].blocks, ...after];
+      else tabs.push({ key: 'overview', label: 'Overview', blocks: [...after] });
+    }
+    if (schBlocks.length) {
+      const si = tabs.findIndex((t) => /schematic/i.test(labelText(t)));
+      if (si >= 0) tabs[si].blocks = [...schBlocks, ...tabs[si].blocks];
+      else tabs.splice(Math.min(1, tabs.length), 0, { key: 'schematic', label: 'Schematic', blocks: schBlocks });
+    }
+    if (gdsBlocks.length) {
+      const li = tabs.findIndex((t) => /\blayout\b/i.test(labelText(t)));
+      if (li >= 0) tabs[li].blocks = [...gdsBlocks, ...tabs[li].blocks];
+      else {
+        const afterSch = tabs.length > 1 && /schematic/i.test(labelText(tabs[1])) ? 2 : Math.min(1, tabs.length);
+        tabs.splice(afterSch, 0, { key: 'layout', label: 'Layout', blocks: gdsBlocks });
+      }
+    }
+    if (dlBlock) {
+      const fi = tabs.findIndex((t) => /\b(files|downloads|provenance)\b/i.test(labelText(t)));
+      const dlSet = new Set(['downloads']);
+      const dlTab = tabs.findIndex((t) => (t.blocks || []).some((x) => blockHasType(x, dlSet)));
+      if (fi >= 0) {
+        tabs[fi].blocks = [...tabs[fi].blocks, dlBlock];
+      } else if (missingDls.length <= 2 && dlTab >= 0) {
+        const res = appendToDownloadsInBlocks(tabs[dlTab].blocks, missingDls);
+        tabs[dlTab].blocks = res.merged ? res.blocks : [...tabs[dlTab].blocks, dlBlock];
+      } else {
+        tabs.push({ key: 'files', label: 'Files', blocks: [dlBlock] });
+      }
+    }
+    if (hierBlock) {
+      tabs.push({ key: 'hierarchy', label: 'Hierarchy', blocks: [hierBlock] });
+    }
+    return [{ ...tb, id: tb.id || 'detail', tabs }];
+  }
+
+  // Flat doc.blocks: group stage alternatives (`alt`) so sibling stages always land in the same tab
+  const altBucket = new Map();
+  for (const b of docBlocks) {
+    if (b && b.alt && !altBucket.has(b.alt)) altBucket.set(b.alt, classifyFlatBlock(b));
+  }
+  const buckets = { overview: [], schematic: [], layout: [], waveforms: [], pvt: [], files: [], phys_signoff: [] };
+  for (const b of docBlocks) {
+    if (!b || typeof b !== 'object') continue;
+    const key = (b.alt && altBucket.has(b.alt)) ? altBucket.get(b.alt) : classifyFlatBlock(b);
+    buckets[key].push(b);
+  }
+  if (buckets.phys_signoff.length) {
+    if (buckets.overview.length) buckets.layout.push(...buckets.phys_signoff);
+    else buckets.overview.push(...buckets.phys_signoff);
+  }
+  if (schBlocks.length) buckets.schematic = [...schBlocks, ...buckets.schematic];
+  if (gdsBlocks.length) buckets.layout = [...gdsBlocks, ...buckets.layout];
+  if (dlBlock) {
+    const dlSet = new Set(['downloads']);
+    if (buckets.files.length) {
+      buckets.files.push(dlBlock);
+    } else if (missingDls.length <= 2 && buckets.layout.some((x) => blockHasType(x, dlSet))) {
+      const res = appendToDownloadsInBlocks(buckets.layout, missingDls);
+      buckets.layout = res.merged ? res.blocks : [...buckets.layout, dlBlock];
+    } else {
+      buckets.files.push(dlBlock);
+    }
+  }
+
+  const tabs = [];
+  if (buckets.overview.length) tabs.push({ key: 'overview', label: 'Overview', blocks: buckets.overview });
+  if (buckets.schematic.length) tabs.push({ key: 'schematic', label: 'Schematic', blocks: buckets.schematic });
+  if (buckets.layout.length) tabs.push({ key: 'layout', label: 'Layout', blocks: buckets.layout });
+  if (buckets.waveforms.length) {
+    const wbs = buckets.waveforms;
+    const distinctSlots = (list) => new Set((list || []).map((k, idx) => k?.alt || `#${idx}`)).size;
+    // Promote 2..4 distinct rich multi-block non-collapsed analysis sections (e.g. serdes-top) into parallel tabs
+    const allRich = wbs.length >= 2 && wbs.length <= 4 && wbs.every((b) => (
+      b.type === 'section' && !b.collapsed && b.title && distinctSlots(b.blocks) >= 2
+    ));
+    // Unwrap 2 single-chart sections (e.g. decap) so both charts sit side-by-side cleanly
+    const allSingleChartSec = wbs.length === 2 && wbs.every((b) => (
+      b.type === 'section' && !b.collapsed && (b.blocks || []).length > 0 && b.blocks.every((k) => k?.type === 'chart') && distinctSlots(b.blocks) === 1
+    ));
+    if (allRich) {
+      wbs.forEach((b, idx) => {
+        let lbl = String(b.title || '').replace(/<[^>]+>/g, '').trim();
+        if (lbl.length > 28) lbl = lbl.replace(/\s+(Verification|Characterization|Response)$/i, '').trim();
+        tabs.push({ key: `wave_${idx}`, label: lbl || `Analysis ${idx + 1}`, blocks: [b] });
+      });
+    } else if (allSingleChartSec) {
+      tabs.push({ key: 'waveforms', label: 'Waveforms', blocks: wbs.flatMap((b) => b.blocks) });
+    } else {
+      tabs.push({ key: 'waveforms', label: 'Waveforms', blocks: wbs });
+    }
+  }
+  if (buckets.pvt.length) tabs.push({ key: 'pvt', label: 'PVT & MC', blocks: buckets.pvt });
+  if (buckets.files.length) tabs.push({ key: 'files', label: 'Files', blocks: buckets.files });
+  if (hierBlock) tabs.push({ key: 'hierarchy', label: 'Hierarchy', blocks: [hierBlock] });
+
+  if (!tabs.length) return [];
+  return [{ type: 'tabs', id: 'detail', tabs }];
 }
 async function renderDetail(main, c) {
   const d = c.designs.find((x) => x.id === S.design);
@@ -3410,54 +3653,8 @@ async function renderDetail(main, c) {
     }
   }
 
-  // Preserve non-redundant figures/downloads that are not already rendered in doc.blocks,
-  // appended after doc.blocks so the tab selector and main sections stay at the very top.
-  const seen = collectBlockRefs(docBlocks);
-  const missingFigs = [];
-  for (const it of figs) {
-    if (it.gds) {
-      const k = `${it.gds}|${it.cell || ''}`;
-      if (seen.gds.has(k) || (!it.cell && seen.gdsFiles.has(it.gds))) continue;
-      seen.gds.add(k);
-      seen.gdsFiles.add(it.gds);
-      missingFigs.push(it);
-    } else if (it.src) {
-      if (seen.srcs.has(it.src)) continue;
-      seen.srcs.add(it.src);
-      missingFigs.push(it);
-    }
-  }
-  const missingDls = [];
-  for (const it of dls) {
-    const key = it.file || it.src || it.url;
-    if (!key || seen.files.has(key)) continue;
-    seen.files.add(key);
-    missingDls.push(it);
-  }
-  const extraBlocks = [];
-  if (missingFigs.length) {
-    extraBlocks.push({
-      type: 'section',
-      title: missingFigs.length === 1 ? (missingFigs[0].label || 'Figure') : 'Figures',
-      cols: missingFigs.length > 1 ? 2 : 1,
-      blocks: missingFigs.map((it) => (it.gds
-        ? { type: 'layout', title: missingFigs.length > 1 ? (it.label || 'Layout') : '', gds: it.gds, cell: it.cell, caption: it.caption, max_height: 520 }
-        : { type: 'image', title: missingFigs.length > 1 ? (it.label || 'Figure') : '', src: it.src, alt: it.label, bg: it.bg, caption: it.caption, max_height: 520 })),
-    });
-  }
-  if (missingDls.length) {
-    extraBlocks.push({
-      type: 'section',
-      title: 'Files',
-      blocks: [{ type: 'downloads', items: missingDls, caption: 'Files marked **repo** are in the private source repository at the exported commit; access must be requested.' }],
-    });
-  }
-
-  const allBlocks = docBlocks.concat(extraBlocks);
+  const allBlocks = normalizeDetailBlocks(c, d, docBlocks, figs, dls);
   if (allBlocks.length) await Blocks.render(box, allBlocks, ctx);
-  if (S.design !== d.id) return;
-  const hierHtml = detailHierarchyHtml(c, d);
-  if (hierHtml) box.insertAdjacentHTML('beforeend', hierHtml);
 }
 
 /* ------------------------------------------------------------------ main */
