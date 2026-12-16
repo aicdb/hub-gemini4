@@ -116,7 +116,7 @@ def _run_export(script: Path, args: list[str], cid: str, rep: Report, label: str
 
 def load_export(cid: str | None, docs: Path, rep: Report, exporter: str = "hub/export.py") -> Export | None:
     """Order: the repo's own exporter (<repo>/hub/export.py, run isolated with --docs/--out into a
-    fresh temp dir) → fallback to docs/hub/component.json."""
+    fresh temp dir) -> fallback to docs/hub/component.json."""
     native = docs / "hub" / "component.json"
     repo_exporter = docs.parent / exporter
     if repo_exporter.is_file():
@@ -659,6 +659,122 @@ def build_gallery_packs(comp: dict, dst: Path, raw_images: dict[str, bytes], tec
 
 
 # ----------------------------------------------------------------------------- normalization
+_DECORATIVE_GLYPH_RE = re.compile(
+    r"[\u2022\u2197\u2198\u21BA\u21BB\u21C9\u222E\u223F\u229E\u22A2\u22A3\u22EE\u22EF"
+    r"\u2300-\u23FF\u24D8\u2500-\u25FF\u2600-\u27BF\u27F3\u2913\u2B00-\u2BFF"
+    r"\uFE0E\uFE0F\U0001F000-\U0001FAFF]"
+)
+_LEADING_DIV_ICON_RE = re.compile(r"(^|[\n\r]\s*|\*\*|__|\[)\u00F7\s+")
+
+
+def _strip_decorative_glyphs(s: str) -> str:
+    if not isinstance(s, str):
+        return s
+    if "/\u25A1" not in s and not _LEADING_DIV_ICON_RE.search(s) and not _DECORATIVE_GLYPH_RE.search(s):
+        return s
+    out = s.replace("/\u25A1", "/sq")
+    out = _LEADING_DIV_ICON_RE.sub(r"\1", out)
+    out = _DECORATIVE_GLYPH_RE.sub("", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"(\*\*|__|\[)\s+", r"\1", out)
+    return "\n".join(line.strip() for line in out.split("\n"))
+
+
+def _sanitize_component_glyphs(comp: dict, cat_item: dict | None = None) -> bool:
+    changed = False
+    if "icon" in comp:
+        del comp["icon"]
+        changed = True
+    if cat_item is not None and "icon" in cat_item:
+        del cat_item["icon"]
+    for k in ("title", "name", "summary", "group"):
+        if isinstance(comp.get(k), str):
+            nv = _strip_decorative_glyphs(comp[k])
+            if nv != comp[k]:
+                comp[k] = nv
+                changed = True
+        if cat_item is not None and isinstance(cat_item.get(k), str):
+            cat_item[k] = _strip_decorative_glyphs(cat_item[k])
+    for seq_key, field in (("pages", "title"), ("families", "label")):
+        for item in comp.get(seq_key) or []:
+            if isinstance(item, dict):
+                if "icon" in item:
+                    del item["icon"]
+                    changed = True
+                if isinstance(item.get(field), str):
+                    nv = _strip_decorative_glyphs(item[field])
+                    if nv != item[field]:
+                        item[field] = nv
+                        changed = True
+        if cat_item is not None:
+            for item in cat_item.get(seq_key) or []:
+                if isinstance(item, dict):
+                    item.pop("icon", None)
+                    if isinstance(item.get(field), str):
+                        item[field] = _strip_decorative_glyphs(item[field])
+    for ax in (comp.get("axes") or {}).values():
+        if isinstance(ax, dict):
+            for v in ax.get("values") or []:
+                if isinstance(v, dict) and isinstance(v.get("label"), str):
+                    nv = _strip_decorative_glyphs(v["label"])
+                    if nv != v["label"]:
+                        v["label"] = nv
+                        changed = True
+    for d in comp.get("designs") or []:
+        if isinstance(d, dict):
+            for k in ("title", "summary"):
+                if isinstance(d.get(k), str):
+                    nv = _strip_decorative_glyphs(d[k])
+                    if nv != d[k]:
+                        d[k] = nv
+                        changed = True
+            tags = d.get("tags")
+            if isinstance(tags, list):
+                ntags = [_strip_decorative_glyphs(t) if isinstance(t, str) else t for t in tags]
+                if ntags != tags:
+                    d["tags"] = ntags
+                    changed = True
+    return changed
+
+
+def _generator_source_meta(src: dict, cid: str, repo: str | None, commit: str | None) -> tuple[str | None, str | None]:
+    gs = src.get("generator_source")
+    path = gs.get(cid) if isinstance(gs, dict) else (gs if isinstance(gs, str) else None)
+    if not path:
+        return None, None
+    path = path.strip("/")
+    repo = repo or src.get("repo")
+    ref = commit or src.get("branch") or "main"
+    if not repo:
+        return path, None
+    kind = "blob" if "." in path.rsplit("/", 1)[-1] else "tree"
+    return path, f"https://github.com/{repo}/{kind}/{ref}/{path}"
+
+
+def _apply_generator_source(src: dict, cid: str, comp: dict, cat_item: dict | None = None) -> bool:
+    gpath, gurl = _generator_source_meta(src, cid, comp.get("repo"), comp.get("commit"))
+    changed = False
+    if gpath:
+        if comp.get("generator_source") != gpath:
+            comp["generator_source"] = gpath
+            changed = True
+        if gurl and comp.get("generator_url") != gurl:
+            comp["generator_url"] = gurl
+            changed = True
+        if cat_item is not None:
+            cat_item["generator_source"] = gpath
+            if gurl:
+                cat_item["generator_url"] = gurl
+    else:
+        for k in ("generator_source", "generator_url"):
+            if k in comp:
+                del comp[k]
+                changed = True
+            if cat_item is not None and k in cat_item:
+                del cat_item[k]
+    return changed
+
+
 def normalize(ex: Export, src: dict, commit: str | None, shard_base: str = "", commit_date: str | None = None) -> dict:
     comp = dict(ex.comp)
     comp.setdefault("repo", src.get("repo"))
@@ -669,6 +785,8 @@ def normalize(ex: Export, src: dict, commit: str | None, shard_base: str = "", c
     comp["base"] = f"{shard_base}c/{comp['id']}/"
     if comp.get("repo") and comp["commit"]:
         comp["repo_raw"] = f"https://github.com/{comp['repo']}/raw/{comp['commit']}/{src.get('dir', 'docs')}/"
+    _apply_generator_source(src, comp["id"], comp)
+    _sanitize_component_glyphs(comp)
     tech_default = comp.get("technology")
     for d in comp["designs"]:
         d.setdefault("technology", tech_default)
@@ -743,7 +861,7 @@ def source_cache_key(cfg: dict, src: dict, commit: str | None, docs: Path | None
         "v": PACK_SCHEMA_VERSION,
         "id": src["id"],
         "commit": commit,
-        "src": {k: v for k, v in src.items() if k != "commit"},
+        "src": {k: v for k, v in src.items() if k not in ("commit", "generator_source")},
         "shard": shard_cfg,
         "exclude": cfg.get("exclude", []),
         "tools": tools_h,
@@ -887,7 +1005,7 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
     refs = validate(ex, rep, exclude)
     if rep.errors:
         rep.print()
-        print(f"✗ {cid}: skipped ({len(rep.errors)} errors)")
+        print(f"[ERR] {cid}: skipped ({len(rep.errors)} errors)")
         if gha:
             print(f"::error title=hub component '{cid}' not published::" + " | ".join(rep.errors[:5]).replace("\n", " "))
         return False, 0, None
@@ -932,6 +1050,8 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
         "pages": [{"id": p["id"], "title": p["title"]} for p in comp.get("pages") or []],
         "rows": compact_rows(comp),
     }
+    _apply_generator_source(src, cid, comp, cat_item)
+    _sanitize_component_glyphs(comp, cat_item)
     catalog["components"].append(cat_item)
     b_info = {"repo": src.get("repo"), "source": src["id"], "commit": commit, "commit_date": comp.get("commit_date"),
               "origin": ex.origin, "designs": len(comp["designs"]), "pages": len(comp.get("pages") or []),
@@ -939,7 +1059,7 @@ def build_one(cfg, src, ex: Export, group, commit, out, link, cache_dir, jobs, c
               "gallery_mb": round(gsize / 1e6, 2), "size_mb": comp["size_mb"]}
     build_info["sources"][cid] = b_info
     rep.print()
-    log_msg = (f"✓ {cid}: {len(comp['designs'])} designs, {len(comp.get('pages') or [])} pages, "
+    log_msg = (f"[OK] {cid}: {len(comp['designs'])} designs, {len(comp.get('pages') or [])} pages, "
                f"{nfiles} hosted files + {nt} thumbnails + {len(gallery['items'])} gallery ({gsize / 1e6:.1f} MB), {mb:.1f} MB, origin={ex.origin}")
     print(log_msg)
     return True, size, {"cid": cid, "size": size, "catalog_item": cat_item, "build_info": b_info, "log": log_msg}
@@ -1058,7 +1178,7 @@ def link_foundations(cfg: dict, catalog: dict):
         tiers.append({k: f[k] for k in ("id", "name", "title", "technology") if k in f} | {"users": users})
     catalog["foundations"] = tiers
     if tiers:
-        print("foundations: " + ", ".join(f"{t['name']} ← {len(t['users'])} component{'' if len(t['users']) == 1 else 's'}" for t in tiers))
+        print("foundations: " + ", ".join(f"{t['name']} <- {len(t['users'])} component{'' if len(t['users']) == 1 else 's'}" for t in tiers))
 
 
 def _read_locks(lock_file: Path) -> dict[str, str]:
@@ -1185,6 +1305,13 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
                 if c_obj.get("base") != want_base:
                     c_obj["base"] = want_base
                     changed = True
+                if commit and not c_obj.get("commit"):
+                    c_obj["commit"] = commit
+                    changed = True
+                if _apply_generator_source(src, sub_cid, c_obj, e["catalog_item"]):
+                    changed = True
+                if _sanitize_component_glyphs(c_obj, e["catalog_item"]):
+                    changed = True
                 if not _gallery_ready(c_obj, dst):
                     raw_imgs = extract_raw_images_from_dst(c_obj, dst)
                     rep_g = Report(sub_cid)
@@ -1203,7 +1330,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
                     nt_i = e["build_info"].get("thumbnails", 0)
                     nf_i = sum(1 for p in dst.rglob("*") if p.is_file())
                     e["build_info"]["hosted_files"] = nf_i
-                    e["log"] = (f"✓ {sub_cid}: {len(c_obj['designs'])} designs, {len(c_obj.get('pages') or [])} pages, "
+                    e["log"] = (f"[OK] {sub_cid}: {len(c_obj['designs'])} designs, {len(c_obj.get('pages') or [])} pages, "
                                 f"{nf_i} hosted files + {nt_i} thumbnails + {len(gal['items'])} gallery ({gsize / 1e6:.1f} MB), {mb:.1f} MB, origin={c_obj.get('origin', 'cached')}")
                     if mb > cfg.get("component_budget_mb", 1e9):
                         print(f"  [warn] {sub_cid}: hosted size {mb:.0f} MB exceeds the per-component budget of {cfg.get('component_budget_mb')} MB")
@@ -1254,8 +1381,15 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
                     if c_obj.get("base") != want_base:
                         c_obj["base"] = want_base
                         changed = True
+                    if commit and not c_obj.get("commit"):
+                        c_obj["commit"] = commit
+                        changed = True
                     if commit_date and not c_obj.get("commit_date"):
                         c_obj["commit_date"] = commit_date
+                        changed = True
+                    if _apply_generator_source(src, sub_cid, c_obj, e["catalog_item"]):
+                        changed = True
+                    if _sanitize_component_glyphs(c_obj, e["catalog_item"]):
                         changed = True
                     if changed:
                         c_txt = json.dumps(c_obj, separators=(",", ":"), ensure_ascii=False)
@@ -1285,7 +1419,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
         ex = load_export(cid, docs, rep, src.get("exporter", "hub/export.py"))
         if ex is None:
             rep.print(); failures += 1
-            print(f"✗ {cid}: skipped")
+            print(f"[ERR] {cid}: skipped")
             if gha:
                 print(f"::error title=hub component '{cid}' not published::" + " | ".join(rep.errors[:5]).replace("\n", " "))
             continue
@@ -1293,7 +1427,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
             subs = expand_manifest(ex, cid, rep)
             if rep.errors:
                 rep.print(); failures += 1
-                print(f"✗ {cid}: manifest invalid")
+                print(f"[ERR] {cid}: manifest invalid")
                 continue
             entries = []
             src_ok = True
@@ -1360,10 +1494,10 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
     budget = cfg.get("budget_mb", 1000)
     print(f"\nsite: {len(catalog['components'])} components, {total / 1e6:.0f} MB hosted (budget {budget} MB)")
     if total / 1e6 > budget:
-        print(f"✗ total exceeds the {budget} MB budget")
+        print(f"[ERR] total exceeds the {budget} MB budget")
         return 2
     if not catalog["components"]:
-        print("✗ no component could be built — refusing to produce an empty site")
+        print("[ERR] no component could be built — refusing to produce an empty site")
         return 3
     if failures and strict:
         return 1
@@ -1511,14 +1645,14 @@ def main(argv=None):
         ex = load_export(cid, docs, rep)
         if ex is None:
             rep.print(limit=300)
-            print(f"✗ {cid}: export could not be loaded")
+            print(f"[ERR] {cid}: export could not be loaded")
             return 1
         rc = 0
         try:
             subs = expand_manifest(ex, cid, rep)
             if rep.errors:
                 rep.print(limit=300)
-                print(f"✗ {cid}: manifest invalid")
+                print(f"[ERR] {cid}: manifest invalid")
                 return 1
             for sub, group in subs:
                 r2 = Report(sub.cid)
@@ -1528,12 +1662,12 @@ def main(argv=None):
                 hosted = sum(sub.path(r).stat().st_size for r in refs.hosted if sub.path(r).is_file())
                 r2.print(limit=300)
                 if r2.errors:
-                    print(f"✗ {sub.cid}: {len(r2.errors)} errors, {len(r2.warnings)} warnings")
+                    print(f"[ERR] {sub.cid}: {len(r2.errors)} errors, {len(r2.warnings)} warnings")
                     rc = 1
                     continue
                 npages = len(sub.comp.get("pages") or [])
                 ndetail = sum(1 for d in sub.comp["designs"] if d.get("detail"))
-                print(f"✓ {sub.cid}{f' [{group}]' if group else ''}: {len(sub.comp['designs'])} designs ({ndetail} with detail docs), {npages} pages, "
+                print(f"[OK] {sub.cid}{f' [{group}]' if group else ''}: {len(sub.comp['designs'])} designs ({ndetail} with detail docs), {npages} pages, "
                       f"{len(refs.hosted)} hosted files ({hosted / 1e6:.1f} MB) + {len(refs.gds)} layout thumbnails, "
                       f"{len(refs.repo)} repo-linked files, origin={sub.origin}, {len(r2.warnings)} warnings")
         finally:

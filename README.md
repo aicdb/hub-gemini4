@@ -13,9 +13,9 @@ One GitHub Pages site for every analog generator repo: **<https://aicdb.github.i
   **V<sub>DD</sub>**, **verification** (DRC+LVS / PVT-robust) and a search box that spans
   all components.
 - The overview draws the **block hierarchy**: systems built from reusable blocks (declared by
-  each repo, [BUILDERS.md §4.5](BUILDERS.md#45-block-hierarchy-reuse-between-components)) above
+  each repo, [BUILDERS.md Section 4.5](BUILDERS.md#45-block-hierarchy-reuse-between-components)) above
   a **foundation** tier of technology libraries, *PDK PCells* and *Stdcell*. The foundation
-  tier is hub-side metadata in `sources.json` → `foundations`: each library lists the
+  tier is hub-side metadata in `sources.json` -> `foundations`: each library lists the
   components that build on it, with a one-line role.
 - The hub hosts only what it displays. Layouts are shown as thumbnails rendered from the GDS
   at build time; GDS files, netlists and evidence JSON link to the raw file in the
@@ -24,18 +24,18 @@ One GitHub Pages site for every analog generator repo: **<https://aicdb.github.i
 ## How it works
 
 ```
-sources.json ──► publish.yml ──► sparse clone docs/ + hub/ of each source repo (HUB_SOURCES_TOKEN)
-                                    │
-                                    ▼
+sources.json --> publish.yml --> sparse clone docs/ + hub/ of each source repo (HUB_SOURCES_TOKEN)
+                                    |
+                                    v
                      tools/hubkit.py build
-                       • the repo's own hub/export.py (REPO_STANDARD.md), or a
+                       - the repo's own hub/export.py (REPO_STANDARD.md), or a
                          committed docs/hub/component.json
-                       • validate component, pages, design detail docs and all blocks
-                       • copy only referenced (hosted) files to c/<id>/
-                       • render GDS thumbnails (tools/gdsthumb.py, cached)
-                       • web/ → site root, data/catalog.json, data/components/<id>.json
-                                    │
-                                    ▼
+                       - validate component, pages, design detail docs and all blocks
+                       - copy only referenced (hosted) files to c/<id>/
+                       - render GDS thumbnails (tools/gdsthumb.py, cached)
+                       - web/ -> site root, data/catalog.json, data/components/<id>.json
+                                    |
+                                    v
                              GitHub Pages deploy
 ```
 
@@ -58,7 +58,7 @@ interface) and **[BUILDERS.md](BUILDERS.md)** (export contract). In short: `make
 1. **Secret `HUB_SOURCES_TOKEN`:** a fine-grained PAT with *Contents: read-only* on the
    `aicdb/*-gen-gemini4` repos (they are private). Set it with
    `gh secret set HUB_SOURCES_TOKEN -R aicdb/hub-gemini4`.
-2. Settings → Pages → Source: **GitHub Actions** (already set).
+2. Settings -> Pages -> Source: **GitHub Actions** (already set).
 3. **Adding a generator:** append it to `sources.json`. Add a technology label there too if
    it uses a new PDK, and add the generator to `used_by` of each `foundations` library it
    builds on.

@@ -1,11 +1,11 @@
 # `<repo>` — GF180MCU-D <component> generator
 
-<!-- Skeleton for generator READMEs (REPO_STANDARD.md §7). Keep the section order and the
+<!-- Skeleton for generator READMEs (REPO_STANDARD.md Section 7). Keep the section order and the
      shared text of "Quick start", "Design points" and "Publishing to the hub"; replace <…>.
      Do not write counts of registered points here — `make points` lists them. -->
 
-<One paragraph: what the generator produces, the flow (sizing → simulation → layout →
-DRC/LVS → PEX → post-layout simulation), and where the results are shown.>
+<One paragraph: what the generator produces, the flow (sizing -> simulation -> layout ->
+DRC/LVS -> PEX -> post-layout simulation), and where the results are shown.>
 
 Results are published on the AICDB hub: <https://aicdb.github.io/hub-gemini4/#/<id>>.
 The repository follows the [AICDB generator standard](https://github.com/aicdb/hub-gemini4/blob/main/REPO_STANDARD.md).
@@ -45,7 +45,7 @@ standard library only; the full pipeline also needs <container / compute farm / 
 ```bash
 make help                                    # list the commands
 make points                                  # list the registered design points
-make check                                   # registry ↔ docs/ consistency
+make check                                   # registry <-> docs/ consistency
 make build POINT=<id> BUILD_ARGS=--dry-run   # show what rebuilding one point would run
 make docs                                    # regenerate docs/ from the build outputs
 make hub                                     # write docs/hub/ and validate it (HUB=../hub-gemini4)

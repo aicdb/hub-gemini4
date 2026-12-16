@@ -65,13 +65,13 @@ gh workflow run publish.yml -R aicdb/hub-gemini4               # publish now
 
 ```
 docs/                         (hub/** is written by hub/export.py, git-ignored)
-  hub/component.json          the component (§4)            ── hosted
-  hub/pages/<page>.json       one per extra page (§4.2)      ── hosted
-  hub/designs/<id>.json       one detail doc per design      ── hosted
-  hub/data/...                chart / table / explorer data  ── hosted
-  designs/<id>/schematic.svg  your existing figures          ── hosted when referenced via src
-  designs/<id>/<id>.gds.gz    GDS                            ── repo link + rendered thumbnail
-  designs/<id>/netlist.spice  netlists, evidence JSON …      ── repo link
+  hub/component.json          the component (Section 4)            -- hosted
+  hub/pages/<page>.json       one per extra page (Section 4.2)      -- hosted
+  hub/designs/<id>.json       one detail doc per design      -- hosted
+  hub/data/...                chart / table / explorer data  -- hosted
+  designs/<id>/schematic.svg  your existing figures          -- hosted when referenced via src
+  designs/<id>/<id>.gds.gz    GDS                            -- repo link + rendered thumbnail
+  designs/<id>/netlist.spice  netlists, evidence JSON …      -- repo link
 ```
 
 - A path that starts with `hub/` resolves inside `docs/hub/`. Any other relative path
@@ -91,7 +91,7 @@ docs/                         (hub/** is written by hub/export.py, git-ignored)
 ```jsonc
 {
   "schema": "aicdb-hub/2",
-  "id": "opa",                                  // §2
+  "id": "opa",                                  // Section 2
   "name": "Op-amps",                            // short tab label (≤ 14 chars)
   "title": "GF180 Op-Amp Design Library",
   "summary": "Twelve architectures …",          // 1–3 sentences (markdown allowed)
@@ -113,10 +113,10 @@ docs/                         (hub/** is written by hub/export.py, git-ignored)
   "vdd_labels": { "1.8": "V<sub>DD</sub> = 1.8 V · V<sub>CM</sub> = 0.9 V" },   // optional matrix supply-group headers
   "table_metrics": ["a0", "ugb", "pm", "power", "area"],   // optional default columns of the Designs table (users can show all)
   "cards_group_by": "class",                     // optional axis key (or list) to group the card grid
-  "builds_on": [ { "id": "opa", "role": "core OTA" }, { "id": "switch", "role": "chopper switches" } ],  // §4.5
-  "families": [ … ],                            // optional sub-tabs (§4.4)
-  "pages": [ … ],                               // extra pages next to "Designs" (§4.2)
-  "designs": [ … ]                              // §4.1
+  "builds_on": [ { "id": "opa", "role": "core OTA" }, { "id": "switch", "role": "chopper switches" } ],  // Section 4.5
+  "families": [ … ],                            // optional sub-tabs (Section 4.4)
+  "pages": [ … ],                               // extra pages next to "Designs" (Section 4.2)
+  "designs": [ … ]                              // Section 4.1
 }
 ```
 
@@ -149,7 +149,7 @@ docs/                         (hub/** is written by hub/export.py, git-ignored)
               "mc": { "pass": 50, "total": 50 }, "robust": true },
     "full": { "metrics": { "a0": 97.8, "ugb": 2.60e6 }, "robust": true, "note": "Magic C-only extraction of the full cell" }
   },
-  "params": { "W_in": "12 µm", "gm/Id target": 16.5 },  // short key → value list (sizing / knobs)
+  "params": { "W_in": "12 µm", "gm/Id target": 16.5 },  // short key -> value list (sizing / knobs)
   "files": {
     "schematic": "designs/x/schematic.svg",            // hosted
     "thumbnail": "hub/thumbs/x.png",                   // optional hosted card image (default: GDS thumbnail)
@@ -161,8 +161,8 @@ docs/                         (hub/** is written by hub/export.py, git-ignored)
               { "label": "Cap array", "gds": "designs/x/x.gds.gz", "cell": "sc_cap_16b" } ],
   "downloads": [ { "label": "Testbench", "file": "designs/x/tb.spice" } ],
   "uses": [ { "component": "opa", "design": "200f-folded_cascode_nmos_1v8_0p1u_1u_subth", "role": "core OTA" },
-            { "component": "switch", "design": "cmos__1p8v__10u-100u", "role": "input chopper" } ],   // §4.5
-  "detail": "hub/designs/2p-folded_cascode_nmos_1v8_10u_100u_weak.json"   // §5: all detail sections
+            { "component": "switch", "design": "cmos__1p8v__10u-100u", "role": "input chopper" } ],   // Section 4.5
+  "detail": "hub/designs/2p-folded_cascode_nmos_1v8_10u_100u_weak.json"   // Section 5: all detail sections
 }
 ```
 
@@ -203,7 +203,7 @@ label in the navigation. `docs/hub/component.json` is then a manifest:
   "components": [ "hub/ro/component.json", "hub/tcap/component.json", … ] }
 ```
 
-Every listed file is a complete component (§4) with its own designs, matrix, pages and
+Every listed file is a complete component (Section 4) with its own designs, matrix, pages and
 detail docs. Its `id` must start with `<source id>-` (e.g. `aux-ro`, `aux-tcap`), and its
 `name` is the tab label. The components may share hosted files (e.g. a common methodology
 page).
@@ -213,7 +213,7 @@ page).
 For variants of one generator that need different matrices or metrics: `families: [{id,
 label, summary, matrix?, card_metrics?, cards_group_by?}]` plus `design.family`. Each family
 becomes a sub-tab of the Designs view. Unrelated generators should be separate components
-(§4.3) instead.
+(Section 4.3) instead.
 
 ### 4.5 Block hierarchy (reuse between components)
 
@@ -231,7 +231,7 @@ cross-link designs:
 
 The hub resolves every `uses` entry across components at build time, so ids must match the
 other component's hub design ids exactly. It then:
-- draws the component graph (cells → sub-systems → systems, above the foundation tier
+- draws the component graph (cells -> sub-systems -> systems, above the foundation tier
   described below) on the overview page,
 - shows "Built from" / "Used in" chips on each component tab,
 - lists "Built from" and the reverse "Used in" designs on every design page (e.g. an op-amp
@@ -274,7 +274,7 @@ Pages and detail documents are lists of blocks. Every block accepts these common
 |---|---|
 | `type` | one of the types below |
 | `title`, `caption` | heading (inline markdown) and a markdown note under the block |
-| `stage`, `alt` | stage-specific block, see §5.1 |
+| `stage`, `alt` | stage-specific block, see Section 5.1 |
 | `vdd`, `tech` | show only when the global V<sub>DD</sub> / technology filter is "All" or equal |
 | `span` | column span inside a multi-column `section` |
 | `id` | anchor id |
@@ -289,16 +289,16 @@ Pages and detail documents are lists of blocks. Every block accepts these common
 | `kv` | `items[]: [label, value, unit?]` or `{label, value, unit, si, digits, s}`, `cols` | key/value grid; `s` = good/warn/bad colours the value |
 | `table` | `columns[]`, `rows[]` or `src`, `sort`, `search`, `csv`, `max_height`, `page_size`, `stage_column`, `vdd_filter` | sortable, filterable table with CSV export |
 | `chart` | Plotly figure: `data[]` (traces), `layout{}` or `src` (JSON `{data, layout}`), `height`, `link_designs` | any Plotly chart (lines, scatter, bar, histogram, heatmap, box, …), themed automatically |
-| `explorer` | `src` (columnar JSON), `dims[]`, `x`, `y`, `color`, `symbol`, `filters[]`, `facet_default`, `presets[]`, `highlight`, `highlight_label`, `design_key`, `label_key`, `hover[]`, `pareto_default`, `intro`, `height`, `cat_axes` | interactive design-space explorer (§5.3) |
+| `explorer` | `src` (columnar JSON), `dims[]`, `x`, `y`, `color`, `symbol`, `filters[]`, `facet_default`, `presets[]`, `highlight`, `highlight_label`, `design_key`, `label_key`, `hover[]`, `pareto_default`, `intro`, `height`, `cat_axes` | interactive design-space explorer (Section 5.3) |
 | `image` | `src` (hosted svg/png/webp/jpg) or `gds` + `cell`, `bg`: white/dark/none (use `dark` for figures drawn on a dark background), `max_height` | figure (click to open full size) |
 | `layout` | `gds`, `cell` (optional sub-cell), `max_height` | rendered GDS thumbnail + link to the raw GDS in the repo |
 | `gallery` | `items[]: {label, src \| gds, cell?, caption?}`, `style`: tabs/grid, `cols`, `default` | several figures as tabs or a grid |
-| `downloads` | `items[]: {label, file \| src \| url, note?}` | link list; `file` → raw file in the repo, `src` → hosted, `url` → external |
+| `downloads` | `items[]: {label, file \| src \| url, note?}` | link list; `file` -> raw file in the repo, `src` -> hosted, `url` -> external |
 | `tabs` | `tabs[]: {label, key?, labels?: {pre, partial, full}, blocks[], vdd?, tech?}` (`key` = stable deep-link value, e.g. a design id), (`labels` = stage-dependent tab label), `style`: tabs/select, `label`, `default`, `id` (selection is kept in the URL as `t.<id>=<index>`, so it can be deep-linked) | switch between alternative block groups (benches, corners, topologies…); more than 12 tabs become a dropdown |
 
 **Table columns:** `{key, label, unit, si, digits, type, group, better, md, align, title, wrap}`
 (`wrap: true` lets long text wrap instead of staying on one line).
-- `type`: `text`, `num` (default for numbers), `status` (true ✓ / false ✗, coloured),
+- `type`: `text`, `num` (default for numbers), `status` (true / false, coloured),
   `design` (a design id rendered as a link to its page), `link` (cell `{v, href}`).
 - `group` adds a grouped header row. `md: true` renders cell text as inline markdown.
 - A cell can be a plain value or `{v, s, title, t, href}`: `s` = good/warn/bad/muted colours
@@ -364,14 +364,14 @@ Everything visible on the old site must exist in the export. Typical mapping:
 | coverage matrix, card grid, master comparison table | built-in Designs view (`matrix`, `card_metrics`, `metrics`) |
 | per-card banner, spec checks, key results | `results` / `params` + detail `section` with `kv` or `table` |
 | PVT corner table, MC summary, operating-point / sizing tables, pin coordinates, DRC/LVS/PEX breakdown | detail `table` blocks (stage alternatives where pre/post differ) |
-| waveforms, Bode / PSRR / noise plots, sweeps, histograms, resolve-time maps | detail `chart` blocks (Plotly); many variants → `tabs` |
+| waveforms, Bode / PSRR / noise plots, sweeps, histograms, resolve-time maps | detail `chart` blocks (Plotly); many variants -> `tabs` |
 | annotated schematics, sub-block schematics | `files.schematic` + `images[]`, or `image` blocks |
 | layout views (incl. sub-cells such as cap arrays, digital macros) | `files.gds` + `images[{gds, cell}]` / `layout` blocks (thumbnails) |
 | design-space explorer, Pareto plots, design clouds, facet grids | page with `explorer` (+ `chart`) blocks; delivered designs via `highlight` + `design_key` |
 | comparison / trade-off / sensitivity / cross-check pages | page with `chart` + `table` + `markdown` |
 | methodology, flow description, references, appendices | page with `markdown` / `section` / `image` / `table` |
 | downloadable artefacts | `files.*` / `downloads` (repo links) |
-| global toggles of the old site (pre/post view, load selection, polarity …) | global stage option (§5.1), axes (filters), or `tabs` |
+| global toggles of the old site (pre/post view, load selection, polarity …) | global stage option (Section 5.1), axes (filters), or `tabs` |
 
 ### 5.3 Explorer data
 
@@ -448,4 +448,4 @@ huge sweeps, and keep hosted JSON compact.
 
 The per-repository GitHub Pages sites are retired: repositories contain no website
 (no `index.html`, no `assets/`, no `pages.yml`), and GitHub Pages is disabled for them. The
-hub is the only site. Repository-specific pages belong in the export (§4.2).
+hub is the only site. Repository-specific pages belong in the export (Section 4.2).

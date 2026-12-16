@@ -104,6 +104,7 @@
       "repo": "aicdb/switch-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "swgen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -111,6 +112,7 @@
       "repo": "aicdb/sa-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "sagen/layout/gen.py",
       "shard": "assets-1"
     },
     {
@@ -118,6 +120,7 @@
       "repo": "aicdb/ls-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "lsgen/layout/__init__.py",
       "shard": "assets-1"
     },
     {
@@ -125,6 +128,7 @@
       "repo": "aicdb/opa-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "opagen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -132,6 +136,18 @@
       "repo": "aicdb/aux-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": {
+        "aux-ro": "auxgen/layout.py",
+        "aux-tcap": "auxgen/layout.py",
+        "aux-tres": "auxgen/layout.py",
+        "aux-cm_idac": "auxgen/layout.py",
+        "aux-dco_vco": "auxgen/layout.py",
+        "aux-clk_div": "auxgen/layout.py",
+        "aux-vref_2t": "auxgen/layout.py",
+        "aux-bm_iref": "auxgen/layout.py",
+        "aux-delay_line": "auxgen/layout.py",
+        "aux-static_dac": "auxgen/layout.py"
+      },
       "shard": "assets-1"
     },
     {
@@ -139,6 +155,7 @@
       "repo": "aicdb/ldo-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "ldogen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -146,6 +163,7 @@
       "repo": "aicdb/ecg-gen-gemini4",
       "branch": "compact",
       "dir": "docs",
+      "generator_source": "ecggen/top_layout.py",
       "shard": "assets-1"
     },
     {
@@ -153,6 +171,7 @@
       "repo": "aicdb/sar-gen-gemini4",
       "branch": "compact",
       "dir": "docs",
+      "generator_source": "sargen/layout/top_layout.py",
       "shard": "assets-1"
     },
     {
@@ -160,6 +179,7 @@
       "repo": "aicdb/sdm-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "sdmgen/layout/top_layout.py",
       "shard": "assets-1"
     },
     {
@@ -168,6 +188,7 @@
       "branch": "main",
       "dir": "docs",
       "sparse": ["pllgen"],
+      "generator_source": "pllgen/top_layout.py",
       "shard": "assets-1"
     },
     {
@@ -175,6 +196,7 @@
       "repo": "aicdb/ti-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "tigen/top_layout.py",
       "shard": "assets-1"
     },
     {
@@ -182,6 +204,7 @@
       "repo": "aicdb/ecg-top-gen-gemini4",
       "branch": "compact",
       "dir": "docs",
+      "generator_source": "ecgtop/layout.py",
       "shard": "assets-1"
     },
     {
@@ -189,6 +212,7 @@
       "repo": "aicdb/ble-tx-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "bletx/top_layout.py",
       "shard": "assets-1"
     },
     {
@@ -196,6 +220,7 @@
       "repo": "aicdb/ctle-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "ctlegen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -203,6 +228,7 @@
       "repo": "aicdb/decap-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "decapgen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -210,6 +236,7 @@
       "repo": "aicdb/cap-array-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "caparray/layout/generator.py",
       "shard": "assets-1"
     },
     {
@@ -217,6 +244,7 @@
       "repo": "aicdb/cml-cells-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "cmlcells/layout.py",
       "shard": "assets-1"
     },
     {
@@ -224,6 +252,7 @@
       "repo": "aicdb/cp-pfd-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "cppfdgen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -231,6 +260,7 @@
       "repo": "aicdb/rf-pa-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "rfpagen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -238,6 +268,7 @@
       "repo": "aicdb/flash-adc-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "flashgen/layout/top.py",
       "shard": "assets-1"
     },
     {
@@ -245,6 +276,7 @@
       "repo": "aicdb/hstx-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "hstxgen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -252,6 +284,7 @@
       "repo": "aicdb/lna-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "lnagen/layout.py",
       "shard": "assets-1"
     },
     {
@@ -259,6 +292,10 @@
       "repo": "aicdb/serdes-core-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": {
+        "serdes-core-rx": "serdescore/top_layout.py",
+        "serdes-core-tx": "serdescore/top_layout.py"
+      },
       "shard": "assets-1"
     },
     {
@@ -266,6 +303,7 @@
       "repo": "aicdb/serdes-top-gen-gemini4",
       "branch": "main",
       "dir": "docs",
+      "generator_source": "serdestop/layout.py",
       "shard": "assets-1"
     }
   ]

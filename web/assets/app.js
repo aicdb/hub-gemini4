@@ -22,7 +22,23 @@ let vddPendingSpec = null;      // S.vdd target committed by our own slider (pre
 let vddSplitDrag = null;        // { anchor, el } when dragging a stacked lo===hi thumb outward in either direction
 
 const $ = (sel, el = document) => el.querySelector(sel);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const GLYPH_RE = /[\u2022\u2197\u2198\u21BA\u21BB\u21C9\u222E\u223F\u229E\u22A2\u22A3\u22EE\u22EF\u2300-\u23FF\u24D8\u2500-\u25FF\u2600-\u27BF\u27F3\u2913\u2B00-\u2BFF\uFE0E\uFE0F]|\p{Extended_Pictographic}/gu;
+const LEADING_DIV_RE = /(^|[\n\r]\s*|\*\*|__|\[)\u00F7\s+/gu;
+function cleanText(s) {
+  const raw = String(s ?? '');
+  const hit = raw.includes('/\u25A1') || LEADING_DIV_RE.test(raw) || GLYPH_RE.test(raw);
+  LEADING_DIV_RE.lastIndex = 0;
+  GLYPH_RE.lastIndex = 0;
+  if (!hit) return raw;
+  return raw
+    .replace(/\/\u25A1/g, '/sq')
+    .replace(LEADING_DIV_RE, '$1')
+    .replace(GLYPH_RE, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/(\*\*|__|\[)\s+/g, '$1')
+    .replace(/^[ \t]+|[ \t]+$/gm, '');
+}
+const esc = (s) => cleanText(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /* ------------------------------------------------------------------ formatting */
 const PREFIX = [[1e12, 'T'], [1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p'], [1e-15, 'f'], [1e-18, 'a']];
@@ -1822,7 +1838,7 @@ function hierarchyHtml() {
       return `${a.label} · built from ${b.label}${e.users ? `: ${plural(e.users, 'design')} reuse ${plural(e.targets, `${b.label} design`)} (whole catalog)` : ''}${roles.length ? `\nroles: ${roles.join('; ')}` : ''}`;
     }
     const mem = [...e.mem.entries()], roleTxt = (s) => ([...s].length ? [...s].join('; ') : 'no role given');
-    if (a.group) return `${a.label} · built from ${b.label} (${mem.length} of ${plural(a.ids.length, 'generator')})\n${mem.map(([id, s]) => `• ${byId[id]?.name || id}: ${roleTxt(s)}`).join('\n')}`;
+    if (a.group) return `${a.label} · built from ${b.label} (${mem.length} of ${plural(a.ids.length, 'generator')})\n${mem.map(([id, s]) => `- ${byId[id]?.name || id}: ${roleTxt(s)}`).join('\n')}`;
     return `${a.label} · built from ${b.label}${mem.length ? `\nrole: ${roleTxt(mem[0][1])}` : ''}`;
   };
   const info = (HIER.info = new Map());   // caption per block / link / trunk (shown on hover and keyboard focus)
@@ -1928,7 +1944,7 @@ function hierarchyHtml() {
       }
       const tip = es.length === 1
         ? edgeTip(es[0])
-        : `${and(who)} are built from ${b.label} (${es.length} blocks merged)\n${es.map((e) => `• ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
+        : `${and(who)} are built from ${b.label} (${es.length} blocks merged)\n${es.map((e) => `- ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
       const halos = tr.shapes.map((d) => `<path class="h-halo" d="${d}"/>`).join('') + `<path class="h-halo" d="${tr.ahD}"/>`;
       const ribs = tr.shapes.map((d) => `<path class="h-rib" d="${d}"/>`).join('');
       const pins = tr.pins.map(([px, py]) => `<circle class="h-pin" cx="${px}" cy="${py}" r="2.3"/>`).join('');
@@ -2289,7 +2305,7 @@ function hierarchyHtml() {
     }
     const tip = es.length === 1
       ? edgeTip(es[0])
-      : `${and(who)} are built from ${b.label} (${es.length} blocks merged)\n${es.map((e) => `• ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
+      : `${and(who)} are built from ${b.label} (${es.length} blocks merged)\n${es.map((e) => `- ${byKey(e.a).label}: ${why(e)}`).join('\n')}`;
     const ahD = `M${f1(xe - ahW)},${f1(tipY - ahH)} Q${f1(xe)},${f1(tipY - ahH + notch)} ${f1(xe + ahW)},${f1(tipY - ahH)} L${f1(xe)},${f1(tipY)} Z`;
     const halos = shapes.map((d) => `<path class="h-halo" d="${d}"/>`).join('') + `<path class="h-halo" d="${ahD}"/>`;
     const ribs = shapes.map((d) => `<path class="h-rib" d="${d}"/>`).join('');
@@ -2344,7 +2360,7 @@ function hierarchyHtml() {
     const y0 = rowTop[FL], h = P.slabH, x = fn.x, w = fn.w, used = [...fn.use.keys()], ds = dlines(fn);
     const tech = fn.f.technology ? techLabel(fn.f.technology) : '';
     const tip = `${fn.label}${tech ? ` (${tech})` : ''}${ds.length ? `\n${ds.join('\n')}` : ''}\n` +
-      (used.length ? `used by ${plural(used.length, 'generator')}, which ${used.length === 1 ? 'has' : 'have'} ${plural(fn.designs, 'design')} with the current options:\n${[...fn.use].map(([id, s]) => `• ${byId[id]?.name || id}${byId[id]?.group ? ` (${byId[id].group})` : ''}: ${[...s].join('; ') || 'no role given'}`).join('\n')}` : 'not used by any generator yet');
+      (used.length ? `used by ${plural(used.length, 'generator')}, which ${used.length === 1 ? 'has' : 'have'} ${plural(fn.designs, 'design')} with the current options:\n${[...fn.use].map(([id, s]) => `- ${byId[id]?.name || id}${byId[id]?.group ? ` (${byId[id].group})` : ''}: ${[...s].join('; ') || 'no role given'}`).join('\n')}` : 'not used by any generator yet');
     const aria = `${fn.label}, foundation library${tech ? ` (${tech})` : ''}${ds.length ? `: ${ds.join('; ')}` : ''}. ${used.length ? `Used by ${plural(used.length, 'generator')} with ${plural(fn.designs, 'design')}: ${[...fn.use].map(([id, s]) => `${byId[id]?.name || id}${s.size ? ` as ${[...s].join('; ')}` : ''}`).join(', ')}` : 'Not used by any generator yet'}.`;
     info.set(fn.key, `<b>${esc(fn.label)}</b> · ${used.length ? `used by ${plural(used.length, 'generator')} (${plural(fn.designs, 'design')})` : 'not used by any generator yet'}${ds.length ? `<br>${ds.map(esc).join(' · ')}` : ''}${used.length ? `<br>${items([...byRole(fn.use)].map(([r, ids]) => [names(ids).join(', '), r]), 420)}` : ''}`);
     let yy = y0 + 23 + (h - slabBody(fn.lines.length)) / 2;
@@ -2675,10 +2691,10 @@ async function renderAbout(main) {
           (University of Michigan).
         </p>
         <div class="about-links">
-          <a class="about-btn primary" href="https://www.linkedin.com/in/anhang-li/" target="_blank" rel="noopener">${linkedinSvg}<span>LinkedIn ↗</span></a>
-          <a class="about-btn primary" href="https://scholar.google.com/citations?user=QmdNGecAAAAJ&amp;hl=en" target="_blank" rel="noopener">${scholarSvg}<span>Google Scholar ↗</span></a>
-          <a class="about-btn primary" href="https://github.com/AL-255" target="_blank" rel="noopener">${githubSvg}<span>GitHub (@AL-255) ↗</span></a>
-          <a class="about-btn" href="https://www.saliganelab.com/" target="_blank" rel="noopener">${labSvg}<span>Saligane Lab (saliganelab.com) ↗</span></a>
+          <a class="about-btn primary" href="https://www.linkedin.com/in/anhang-li/" target="_blank" rel="noopener">${linkedinSvg}<span>LinkedIn</span></a>
+          <a class="about-btn primary" href="https://scholar.google.com/citations?user=QmdNGecAAAAJ&amp;hl=en" target="_blank" rel="noopener">${scholarSvg}<span>Google Scholar</span></a>
+          <a class="about-btn primary" href="https://github.com/AL-255" target="_blank" rel="noopener">${githubSvg}<span>GitHub (@AL-255)</span></a>
+          <a class="about-btn" href="https://www.saliganelab.com/" target="_blank" rel="noopener">${labSvg}<span>Saligane Lab (saliganelab.com)</span></a>
         </div>
         <p class="about-contact">Contact: <span class="mono">anhangli at umich dot edu</span></p>
       </section>
@@ -2708,7 +2724,7 @@ async function renderAbout(main) {
             <li><b>License:</b> Published under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/" target="_blank" rel="license noopener">Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International (CC BY-NC-ND 4.0)</a>.</li>
             <li><b>Commercial or Derivative Use:</b> Please contact <span class="mono">anhangli at umich dot edu</span> for commercial or derivative use permissions.</li>
             <li><b>Generator Source Code:</b> Generator Source Code Available Upon Request.</li>
-            <li><b>Hub Infrastructure:</b> Explore the catalog frontend on <a href="https://github.com/${esc(repoSlug)}" target="_blank" rel="noopener">GitHub (${esc(repoSlug)}) ↗</a> and the <a href="https://github.com/${esc(repoSlug)}/blob/main/BUILDERS.md" target="_blank" rel="noopener">publishing guide ↗</a>.</li>
+            <li><b>Hub Infrastructure:</b> Explore the catalog frontend on <a href="https://github.com/${esc(repoSlug)}" target="_blank" rel="noopener">GitHub (${esc(repoSlug)})</a> and the <a href="https://github.com/${esc(repoSlug)}/blob/main/BUILDERS.md" target="_blank" rel="noopener">publishing guide</a>.</li>
           </ul>
         </section>
       </div>
@@ -2747,6 +2763,13 @@ function viewCfg(c) {
 }
 function axisLabel(c, ak, v) { return c._axisLabel[ak]?.[v]?.label ?? v ?? '—'; }
 function axisIdx(c, ak, v) { return c._axisLabel[ak]?.[v]?.i ?? 1e9; }
+
+function genSourceLink(c) {
+  const url = c?.generator_url;
+  if (!url) return '';
+  const tip = [c.repo, c.generator_source].filter(Boolean).join(' · ') || url;
+  return `<a class="gen-src-btn" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(`${tip} (private source repository)`)}">link to generator source</a>`;
+}
 
 async function renderComponent(main) {
   const meta = CAT.components.find((x) => x.id === S.tab);
@@ -2795,8 +2818,9 @@ async function renderComponent(main) {
         <h1>${esc(c.title)}</h1>
         <p>${esc(fam?.summary || c.summary || '')}</p>
         <div class="links">
-          ${c.repo ? `<a href="https://github.com/${esc(c.repo)}" target="_blank" rel="noopener" title="Private repository; request access from the maintainers">Source repo ↗</a>` : ''}
-          <a href="data/components/${esc(c.id)}.json" download>component.json ↓</a>
+          ${c.repo ? `<a href="https://github.com/${esc(c.repo)}" target="_blank" rel="noopener" title="Private repository; request access from the maintainers">Source repo</a>` : ''}
+          <a href="data/components/${esc(c.id)}.json" download>component.json</a>
+          ${genSourceLink(c)}
         </div>
         <div class="links hier-links">${(() => {
           const name = (id) => CAT.components.find((x) => x.id === id)?.name || id;
@@ -2936,7 +2960,7 @@ function renderMatrix(view, c, list) {
       ${r && r.st !== S.stage ? `<span class="fb">${STAGE_SHORT[r.st]}</span>` : ''}
       <div class="v1">${d.na ? 'n/a' : r ? (m1 ? fmtM(d, m1, r) : '') : 'no data'}</div>
       ${mRest.slice(0, 4).map((mm) => `<div class="v2">${r ? `${esc(mm.label)} ${fmtM(d, mm, r)}` : '&nbsp;'}</div>`).join('')}
-      <div class="v2">${r && vi.pvt ? `PVT ${vi.pvt.pass}/${vi.pvt.total}${stTag(vi.pvtSt)}` : ''}${physOk(d) ? `${r && vi.pvt ? ' · ' : ''}DRC/LVS ✓` : ''}${ds.length > 1 ? ` <span class="more">+${ds.length - 1}</span>` : ''}</div>
+      <div class="v2">${r && vi.pvt ? `PVT ${vi.pvt.pass}/${vi.pvt.total}${stTag(vi.pvtSt)}` : ''}${physOk(d) ? `${r && vi.pvt ? ' · ' : ''}DRC/LVS` : ''}${ds.length > 1 ? ` <span class="more">+${ds.length - 1}</span>` : ''}</div>
     </td>`;
   }).join('')).join('')}</tr>`).join('');
   view.innerHTML = `<div class="table-scroll"><table class="matrix"><thead>${head1}${head2}</thead><tbody>${body}</tbody></table></div>
@@ -2958,7 +2982,7 @@ function thumbOf(c, d) {
 }
 function badgesOf(d, r) {
   const p = d.physical || {};
-  const b = (ok, name) => (ok === undefined || ok === null ? '' : ok === 'partial' ? `<span class="badge warn" title="only part of the layout extracted">${name} partial</span>` : `<span class="badge ${ok ? 'good' : 'bad'}">${name} ${ok ? '✓' : '✗'}</span>`);
+  const b = (ok, name) => (ok === undefined || ok === null ? '' : ok === 'partial' ? `<span class="badge warn" title="only part of the layout extracted">${name} partial</span>` : `<span class="badge ${ok ? 'good' : 'bad'}">${name} ${ok ? 'pass' : 'fail'}</span>`);
   const st = d.na ? `<span class="badge" title="${esc(d.na)}">not applicable</span>` : r ? `<span class="badge ${r.fallback ? 'warn' : r.higher ? 'good' : 'acc'}"${r.higher ? ` title="Higher-fidelity stage (${STAGE_LABEL[r.st]} satisfies ${STAGE_LABEL[S.stage]})"` : r.fallback ? ' title="Filled from an earlier stage"' : ''}>${STAGE_LABEL[r.st]}</span>` : `<span class="badge">no ${STAGE_LABEL[S.stage]}</span>`;
   const vi = r ? vinfo(d, r) : {};
   const tg = (st) => (st && st !== r?.st ? ` (${STAGE_SHORT[st]})` : '');
@@ -3005,7 +3029,7 @@ function renderTable(view, c, list) {
   const used = allCols ? avail : avail.filter((m) => tdef.includes(m.key));
   const [sk, sd] = (S.sort || ':').split(':');
   const head = `<tr><th class="l">Design</th><th>V<sub>DD</sub></th>${axes.map((a) => `<th class="l">${esc(c.axes[a].label)}</th>`).join('')}<th class="l">Stage</th>
-    ${used.map((m) => `<th data-k="${esc(m.key)}" class="${sk === m.key ? 'sorted' : ''}" title="${esc(m.desc ? `${m.desc} — click to sort` : 'click to sort')}">${esc(m.label)}${m.unit && !m.si ? ` (${esc(m.unit)})` : m.si ? ` (${esc(m.unit)})` : ''}${sk === m.key ? (sd === 'asc' ? ' ↑' : ' ↓') : ''}</th>`).join('')}
+    ${used.map((m) => `<th data-k="${esc(m.key)}" class="${sk === m.key ? 'sorted' : ''}" title="${esc(m.desc ? `${m.desc} — click to sort` : 'click to sort')}">${esc(m.label)}${m.unit && !m.si ? ` (${esc(m.unit)})` : m.si ? ` (${esc(m.unit)})` : ''}${sk === m.key ? (sd === 'asc' ? ' (asc)' : ' (desc)') : ''}</th>`).join('')}
     <th>PVT</th><th>MC</th><th class="l">Robust</th><th class="l">DRC/LVS</th></tr>`;
   const rows = list.map((d) => {
     const r = resolve(d);
@@ -3013,9 +3037,9 @@ function renderTable(view, c, list) {
       ${axes.map((a) => `<td class="l wrapa">${esc(axisLabel(c, a, d.axes[a]))}</td>`).join('')}
       <td class="l ${r?.fallback ? 'fbv' : ''}">${r ? STAGE_LABEL[r.st] : '—'}</td>
       ${used.map((m) => { const x = mval(d, m.key, r); return `<td class="${x?.fb ? 'fbv' : ''}"${x?.fb ? ` title="from ${STAGE_LABEL[x.st]}"` : ''}>${x ? fmt(x.v, m) : '—'}</td>`; }).join('')}
-      ${(() => { const vi = vinfo(d, r); const idx = STAGES.indexOf(S.stage); const fbc = (st) => (st && STAGES.indexOf(st) < idx ? ' class="fbv"' : ''); return `<td${fbc(vi.pvtSt)}>${vi.pvt ? `${vi.pvt.pass}/${vi.pvt.total}` : '—'}</td><td${fbc(vi.mcSt)}>${vi.mc ? `${vi.mc.pass}/${vi.mc.total}` : '—'}</td><td class="l${r?.r.status === 'fail' ? ' s-bad' : vi.robust === true ? ' s-good' : vi.robust === false ? ' s-warn' : ''}${vi.robustSt && STAGES.indexOf(vi.robustSt) < idx ? ' fbv' : ''}">${r?.r.status === 'fail' ? 'failed' : vi.robust === true ? '✓' : vi.robust === false ? '✗' : '—'}</td>`; })()}<td class="l">${physOk(d) ? '✓' : d.physical?.drc === false || d.physical?.lvs === false ? '✗' : '—'}</td></tr>`;
+      ${(() => { const vi = vinfo(d, r); const idx = STAGES.indexOf(S.stage); const fbc = (st) => (st && STAGES.indexOf(st) < idx ? ' class="fbv"' : ''); return `<td${fbc(vi.pvtSt)}>${vi.pvt ? `${vi.pvt.pass}/${vi.pvt.total}` : '—'}</td><td${fbc(vi.mcSt)}>${vi.mc ? `${vi.mc.pass}/${vi.mc.total}` : '—'}</td><td class="l${r?.r.status === 'fail' ? ' s-bad' : vi.robust === true ? ' s-good' : vi.robust === false ? ' s-warn' : ''}${vi.robustSt && STAGES.indexOf(vi.robustSt) < idx ? ' fbv' : ''}">${r?.r.status === 'fail' ? 'failed' : vi.robust === true ? 'pass' : vi.robust === false ? 'fail' : '—'}</td>`; })()}<td class="l">${physOk(d) ? 'pass' : d.physical?.drc === false || d.physical?.lvs === false ? 'fail' : '—'}</td></tr>`;
   }).join('');
-  view.innerHTML = `<div class="toolbar"><span class="subtle">Click a column to sort · values from an earlier stage in <i>italics</i>${tdef ? ` · <label class="check"><input type="checkbox" id="tmall" ${allCols ? 'checked' : ''}> all ${avail.length} metrics</label>` : ''}</span><button class="plain" id="csv">Download CSV ↓</button></div>
+  view.innerHTML = `<div class="toolbar"><span class="subtle">Click a column to sort · values from an earlier stage in <i>italics</i>${tdef ? ` · <label class="check"><input type="checkbox" id="tmall" ${allCols ? 'checked' : ''}> all ${avail.length} metrics</label>` : ''}</span><button class="plain" id="csv">Download CSV</button></div>
     <div class="table-scroll" style="max-height:70vh"><table class="list"><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
   view.querySelector('thead').onclick = (e) => {
     const th = e.target.closest('th[data-k]'); if (!th) return;
@@ -3210,8 +3234,8 @@ function renderChipGallery(body, c, list) {
     const stPill = d.na ? '<span class="badge">n/a</span>'
       : r ? `<span class="badge ${r.fallback ? 'warn' : r.higher ? 'good' : 'acc'}" title="${esc(STAGE_LABEL[r.st])}">${STAGE_SHORT[r.st]}</span>` : '';
     const verPill = r?.r.status === 'fail' ? '<span class="badge bad">fail</span>'
-      : physOk(d) ? '<span class="badge good">DRC/LVS ✓</span>'
-      : (p.drc === false || p.lvs === false) ? '<span class="badge bad">DRC/LVS ✗</span>' : '';
+      : physOk(d) ? '<span class="badge good">DRC/LVS pass</span>'
+      : (p.drc === false || p.lvs === false) ? '<span class="badge bad">DRC/LVS fail</span>' : '';
     const robPill = vi.robust === true ? '<span class="badge good">robust</span>'
       : vi.robust === false ? '<span class="badge warn">!robust</span>' : '';
     const tip = `${d.title}${areaTxt ? `\nArea: ${areaTxt}` : ''}\n${d.id}${d.vdd != null ? ` · ${fmtV(d.vdd)}` : ''}${r ? ` · ${STAGE_LABEL[r.st]}` : ''}`;
@@ -3313,7 +3337,7 @@ async function renderDetail(main, c) {
   const metricsWith = c.metrics.filter((m) => DST.some((s) => d.results?.[s]?.metrics?.[m.key] != null));
   const stageHead = DST.map((s) => `<th class="${s === curSt ? 'cur' : ''}">${STAGE_LABEL[s]}</th>`).join('');
   const preM = d.results?.pre?.metrics || {};
-  const mrows = metricsWith.map((m) => `<tr><td${m.desc ? ` title="${esc(m.desc)}"` : ''}>${esc(m.label)}${m.desc ? ' <span class="subtle">ⓘ</span>' : ''}</td>${DST.map((s) => {
+  const mrows = metricsWith.map((m) => `<tr><td${m.desc ? ` class="has-desc" title="${esc(m.desc)}"` : ''}>${esc(m.label)}</td>${DST.map((s) => {
     const v = d.results?.[s]?.metrics?.[m.key];
     let delta = '';
     if (s !== 'pre' && v != null && preM[m.key] != null && preM[m.key] !== 0 && v !== preM[m.key]) {
@@ -3327,10 +3351,10 @@ async function renderDetail(main, c) {
   const anyOf = (k) => DST.some((s) => d.results?.[s]?.[k] != null);
   const ver = (anyOf('pvt') ? extraRow('PVT corners passing', (x) => (x.pvt ? `${x.pvt.pass}/${x.pvt.total}` : '—')) : '') +
     (anyOf('mc') ? extraRow('Monte Carlo passing', (x) => (x.mc ? `${x.mc.pass}/${x.mc.total}` : '—')) : '') +
-    (anyOf('robust') ? extraRow('Robust (generator criterion)', (x) => (x.robust === true ? '✓' : x.robust === false ? '✗' : '—')) : '');
+    (anyOf('robust') ? extraRow('Robust (generator criterion)', (x) => (x.robust === true ? 'Yes' : x.robust === false ? 'No' : '—')) : '');
   const notes = STAGES.filter((s) => d.results?.[s]?.note).map((s) => `<div><b>${STAGE_LABEL[s]}:</b> ${Blocks.inline(d.results[s].note)}</div>`).join('');
   const p = d.physical || {};
-  const phys = [['DRC', p.drc], ['LVS', p.lvs], ['PEX', p.pex]].map(([n, v]) => `<span class="badge ${v === true ? 'good' : v === false ? 'bad' : v === 'partial' ? 'warn' : ''}">${n} ${v === true ? '✓' : v === false ? '✗' : v === 'partial' ? 'partial' : 'n/a'}</span>`).join('');
+  const phys = [['DRC', p.drc], ['LVS', p.lvs], ['PEX', p.pex]].map(([n, v]) => `<span class="badge ${v === true ? 'good' : v === false ? 'bad' : v === 'partial' ? 'warn' : ''}">${n} ${v === true ? 'pass' : v === false ? 'fail' : v === 'partial' ? 'partial' : 'n/a'}</span>`).join('');
   const dims = [p.area_um2 != null ? `area ${num(p.area_um2, 4)} µm²` : '', p.width_um != null ? `${num(p.width_um, 4)} × ${num(p.height_um, 4)} µm` : ''].filter(Boolean).join(' · ');
   const params = Object.entries(d.params || {}).filter(([, v]) => v !== null && v !== undefined && v !== '');
   const dls = [...Object.entries(FILE_LABEL).filter(([k]) => f[k]).map(([k, l]) => ({ label: l, file: f[k] })), ...(d.downloads || [])];
@@ -3343,14 +3367,15 @@ async function renderDetail(main, c) {
 
   main.innerHTML = `
     <div class="crumbs"><a href="${tabHref('')}">Home</a> / <a href="${tabHref(c.id)}">${esc(c.name)}</a>${fam ? ` / <a href="${hashFor({ ...S, design: '', fam: fam.id, page: '' })}">${esc(fam.label)}</a>` : ''} / <span class="mono">${esc(d.id)}</span>
-      <span class="dnav">${prev ? `<a href="${tabHref(c.id, prev.id)}" title="${esc(prev.title)}">← prev</a>` : ''}
+      <span class="dnav">${prev ? `<a href="${tabHref(c.id, prev.id)}" title="${esc(prev.title)}">Prev</a>` : ''}
         <select id="djump" title="Jump to another design (follows the global options)">${navList.map((x) => `<option value="${esc(x.id)}" ${x.id === d.id ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
-        ${next ? `<a href="${tabHref(c.id, next.id)}" title="${esc(next.title)}">next →</a>` : ''}</span></div>
+        ${next ? `<a href="${tabHref(c.id, next.id)}" title="${esc(next.title)}">Next</a>` : ''}</span></div>
     <section class="intro" style="grid-template-columns:1fr">
       <div>
         <div class="eyebrow">${esc(techLabel(d.technology))} · V<sub>DD</sub> ${fmtV(d.vdd)}${r ? ` · showing ${STAGE_LABEL[r.st]}${r.fallback ? ' (fallback)' : r.higher ? ' (higher fidelity)' : ''}` : ''}</div>
         <h1>${esc(d.title)}</h1>
         <div class="tags">${axesChips}${(d.tags || []).filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>
+        ${c.generator_url ? `<div class="links detail-links">${genSourceLink(c)}</div>` : ''}
         ${d.na ? `<div class="note muted"><b>Not applicable:</b> ${Blocks.inline(d.na)}</div>` : ''}
         ${d.summary ? `<div class="md">${Blocks.md(d.summary)}</div>` : ''}
       </div>

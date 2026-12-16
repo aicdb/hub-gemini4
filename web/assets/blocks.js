@@ -1,4 +1,4 @@
-/* blocks.js — renders aicdb-hub/2 content blocks (see BUILDERS.md §4).
+/* blocks.js — renders aicdb-hub/2 content blocks (see BUILDERS.md Section 4).
  *
  *   Blocks.render(containerEl, blocks[], ctx)
  *
@@ -17,7 +17,23 @@
 
   const STAGES = ['pre', 'partial', 'full'];
   const STAGE_LABEL = { pre: 'Pre-PEX', partial: 'Partial post-PEX', full: 'Full post-PEX' };
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const GLYPH_RE = /[\u2022\u2197\u2198\u21BA\u21BB\u21C9\u222E\u223F\u229E\u22A2\u22A3\u22EE\u22EF\u2300-\u23FF\u24D8\u2500-\u25FF\u2600-\u27BF\u27F3\u2913\u2B00-\u2BFF\uFE0E\uFE0F]|\p{Extended_Pictographic}/gu;
+  const LEADING_DIV_RE = /(^|[\n\r]\s*|\*\*|__|\[)\u00F7\s+/gu;
+  function cleanText(s) {
+    const raw = String(s ?? '');
+    const hit = raw.includes('/\u25A1') || LEADING_DIV_RE.test(raw) || GLYPH_RE.test(raw);
+    LEADING_DIV_RE.lastIndex = 0;
+    GLYPH_RE.lastIndex = 0;
+    if (!hit) return raw;
+    return raw
+      .replace(/\/\u25A1/g, '/sq')
+      .replace(LEADING_DIV_RE, '$1')
+      .replace(GLYPH_RE, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/(\*\*|__|\[)\s+/g, '$1')
+      .replace(/^[ \t]+|[ \t]+$/gm, '');
+  }
+  const esc = (s) => cleanText(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 
   /* ------------------------------------------------------------ numbers */
@@ -33,7 +49,7 @@
   }
   function fmt(v, spec = {}) {
     if (v === null || v === undefined || v === '') return '—';
-    if (typeof v === 'boolean') return v ? '✓' : '✗';
+    if (typeof v === 'boolean') return v ? 'Yes' : 'No';
     if (typeof v !== 'number') return esc(v);
     if (isNaN(v)) return '—';
     const unit = spec.unit || '';
@@ -263,7 +279,7 @@
     const dims = t && t.width_um ? `GDS bounding box ${num(t.width_um, 4)} × ${num(t.height_um, 4)} µm` : '';
     const cell = t?.cell || item.cell || '';
     return `<div class="layout-thumb">${t ? `<a class="fig dark" href="${link}" target="_blank" rel="noopener" title="Open the GDS file in the source repository (requires repo access)"><img class="raster" loading="lazy" src="${ctx.src(t.src)}" alt="Layout ${esc(cell)}" style="max-height:${+item.max_height || 560}px"></a>` : '<div class="fig ph">no layout preview</div>'}
-      <div class="lt-meta"><span class="mono">${esc(cell)}</span>${dims ? ` · ${dims}` : ''} · <a href="${link}" target="_blank" rel="noopener">GDS in repo ↗</a></div></div>`;
+      <div class="lt-meta"><span class="mono">${esc(cell)}</span>${dims ? ` · ${dims}` : ''} · <a href="${link}" target="_blank" rel="noopener">GDS in repo</a></div></div>`;
   }
 
   R.image = async (el, b, ctx) => {
@@ -290,7 +306,7 @@
     el.innerHTML = `${head(b)}<div class="dl">${(b.items || []).map((x) => {
       const href = x.file ? ctx.repo(x.file) : x.src ? ctx.src(x.src) : x.url ? esc(x.url) : '#';
       const where = x.file ? 'repo' : x.src ? '' : 'external';
-      return `<a href="${href}" target="_blank" rel="noopener"${x.src ? ' download' : ''}>${inline(x.label || x.file || x.src)} <span class="subtle mono">${esc((x.file || x.src || '').split('/').pop())}</span>${where === 'repo' ? ' <span class="badge" title="Stored in the private source repository; requires access">repo ↗</span>' : ''}${x.note ? ` <span class="subtle">— ${inline(x.note)}</span>` : ''}</a>`;
+      return `<a href="${href}" target="_blank" rel="noopener"${x.src ? ' download' : ''}>${inline(x.label || x.file || x.src)} <span class="subtle mono">${esc((x.file || x.src || '').split('/').pop())}</span>${where === 'repo' ? ' <span class="badge" title="Stored in the private source repository; requires access">repo</span>' : ''}${x.note ? ` <span class="subtle">— ${inline(x.note)}</span>` : ''}</a>`;
     }).join('')}</div>${caption(b)}`;
   };
 
@@ -356,7 +372,7 @@
     const groups = cols.some((c) => c.group);
     const searchable = b.search ?? rows.length > 15;
     let sortK = b.sort?.key || null, sortD = b.sort?.dir || 'asc', q = '', limit = +b.page_size || 400;
-    el.innerHTML = `${head(b)}${(searchable || b.csv !== false) ? `<div class="toolbar tbl-tools">${searchable ? '<input type="search" class="tsearch" placeholder="Filter rows…">' : '<span></span>'}<span class="subtle tcount"></span>${b.csv !== false ? '<button class="plain tcsv">CSV ↓</button>' : ''}</div>` : ''}
+    el.innerHTML = `${head(b)}${(searchable || b.csv !== false) ? `<div class="toolbar tbl-tools">${searchable ? '<input type="search" class="tsearch" placeholder="Filter rows…">' : '<span></span>'}<span class="subtle tcount"></span>${b.csv !== false ? '<button class="plain tcsv">CSV</button>' : ''}</div>` : ''}
       <div class="table-scroll" style="${b.max_height ? `max-height:${+b.max_height}px` : rows.length > 25 ? 'max-height:640px' : ''}"><table class="list blist"><thead></thead><tbody></tbody></table></div><div class="tmore"></div>${caption(b)}`;
     const thead = el.querySelector('thead'), tbody = el.querySelector('tbody');
     const textCol = Object.fromEntries(cols.map((c) => { const v = rows.map((r) => cellV(r[c.key])).find((x) => x !== null && x !== undefined && x !== ''); return [c.key, typeof v === 'string']; }));
@@ -370,7 +386,7 @@
         const txt = c.md ? inline(s.t || v) : esc(s.t || v);
         inner = href ? `<a href="${href}">${txt}</a>` : (c.md ? inline(v ?? '—') : esc(v ?? '—'));
       } else if (c.type === 'link' && s.href) inner = `<a href="${esc(s.href)}" target="_blank" rel="noopener">${esc(v)}</a>`;
-      else if (c.type === 'status' || typeof v === 'boolean') inner = v === true ? '✓' : v === false ? '✗' : esc(v ?? '—');
+      else if (c.type === 'status' || typeof v === 'boolean') inner = v === true ? 'pass' : v === false ? 'fail' : esc(v ?? '—');
       else if (typeof v === 'number') inner = fmt(v, c);
       else inner = c.md ? inline(v ?? '') : esc(v ?? '—');
       const cls = [align(c), c.wrap ? 'wrap' : '', s.s ? `s-${s.s}` : (c.type === 'status' || typeof v === 'boolean') ? (v === true ? 's-good' : v === false ? 's-bad' : '') : ''].filter(Boolean).join(' ');
@@ -383,7 +399,7 @@
         for (const c of cols) { if (spans.length && spans[spans.length - 1].g === (c.group || '')) spans[spans.length - 1].n++; else spans.push({ g: c.group || '', n: 1 }); }
         g = `<tr class="grp">${spans.map((x) => `<th colspan="${x.n}" class="${x.g ? 'g' : ''}">${inline(x.g)}</th>`).join('')}</tr>`;
       }
-      thead.innerHTML = g + `<tr>${cols.map((c) => `<th data-k="${esc(c.key)}" class="${align(c)} ${sortK === c.key ? 'sorted' : ''}" title="${esc(c.title || 'Click to sort')}">${inline(c.label ?? c.key)}${c.unit && !c.si ? `<span class="u"> (${esc(c.unit)})</span>` : c.si && c.unit ? `<span class="u"> (${esc(c.unit)})</span>` : ''}${sortK === c.key ? (sortD === 'asc' ? ' ↑' : ' ↓') : ''}</th>`).join('')}</tr>`;
+      thead.innerHTML = g + `<tr>${cols.map((c) => `<th data-k="${esc(c.key)}" class="${align(c)} ${sortK === c.key ? 'sorted' : ''}" title="${esc(c.title || 'Click to sort')}">${inline(c.label ?? c.key)}${c.unit && !c.si ? `<span class="u"> (${esc(c.unit)})</span>` : c.si && c.unit ? `<span class="u"> (${esc(c.unit)})</span>` : ''}${sortK === c.key ? (sortD === 'asc' ? ' (asc)' : ' (desc)') : ''}</th>`).join('')}</tr>`;
     };
     const current = () => {
       let r = rows;
@@ -627,14 +643,34 @@
       const TC = themeColors();
       const colOf = (v, ci) => { const c0 = colorD?.colors?.[v]; return c0 ? (String(c0).startsWith('theme:') ? TC[String(c0).slice(6)] || c0 : c0) : COLORWAY[ci % COLORWAY.length]; };
       const symOf = (v) => D[st.symbol]?.symbols?.[v] || SYMBOLS[catVals(st.symbol).indexOf(v) % SYMBOLS.length];
-      const GLYPH = { circle: '●', x: '✕', diamond: '◆', square: '■', 'triangle-up': '▲', cross: '✚', star: '★', 'triangle-down': '▼', pentagon: '⬟', hexagon: '⬢', 'circle-open': '○', 'square-open': '□', 'diamond-open': '◇', 'star-open': '☆' };
+      const symSvg = (shape) => {
+        const inner = {
+          circle: '<circle cx="6" cy="6" r="4" fill="currentColor"/>',
+          'circle-open': '<circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+          square: '<rect x="2.2" y="2.2" width="7.6" height="7.6" fill="currentColor"/>',
+          'square-open': '<rect x="2.2" y="2.2" width="7.6" height="7.6" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+          diamond: '<polygon points="6,1.5 10.5,6 6,10.5 1.5,6" fill="currentColor"/>',
+          'diamond-open': '<polygon points="6,1.5 10.5,6 6,10.5 1.5,6" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+          'triangle-up': '<polygon points="6,1.8 10.4,9.8 1.6,9.8" fill="currentColor"/>',
+          'triangle-down': '<polygon points="1.6,2.2 10.4,2.2 6,10.2" fill="currentColor"/>',
+          x: '<path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+          cross: '<path d="M6 1.8V10.2M1.8 6H10.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+          star: '<polygon points="6,1.2 7.4,4.3 10.8,4.6 8.2,6.9 9,10.3 6,8.5 3,10.3 3.8,6.9 1.2,4.6 4.6,4.3" fill="currentColor"/>',
+          'star-open': '<polygon points="6,1.4 7.3,4.3 10.5,4.6 8.1,6.8 8.8,10 6,8.3 3.2,10 3.9,6.8 1.5,4.6 4.7,4.3" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+          pentagon: '<polygon points="6,1.5 10.4,4.7 8.7,10 3.3,10 1.6,4.7" fill="currentColor"/>',
+          hexagon: '<polygon points="6,1.4 10,3.7 10,8.3 6,10.6 2,8.3 2,3.7" fill="currentColor"/>',
+          ring: '<circle cx="6" cy="6" r="4.3" fill="none" stroke="currentColor" stroke-width="1.7"/>',
+          dash: '<line x1="1" y1="6" x2="11" y2="6" stroke="currentColor" stroke-width="1.8" stroke-dasharray="2.5 2"/>',
+        }[shape] || '<circle cx="6" cy="6" r="4" fill="currentColor"/>';
+        return `<svg class="sym-svg" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">${inner}</svg>`;
+      };
       // facet grids get one HTML legend instead of a Plotly legend per facet
       if (htmlLegend) {
         const sw = [];
         if (colorD && colorD.type === 'cat') catVals(st.color).forEach((v, ci) => { if (idx.some((i) => C[st.color][i] === v)) sw.push(`<span><i style="background:${colOf(v, ci)}"></i>${esc(label(st.color, v))}</span>`); });
-        if (st.symbol) catVals(st.symbol).filter((v) => idx.some((i) => C[st.symbol][i] === v)).forEach((v) => sw.push(`<span><b class="sym">${GLYPH[symOf(v)] || '●'}</b>${esc(label(st.symbol, v))}</span>`));
-        if (b.highlight) sw.push(`<span><b class="sym">◯</b>${esc(b.highlight_label || 'Delivered designs')}</span>`);
-        if (st.pareto) sw.push(`<span><b class="sym">┈</b>${{ color: 'Pareto front per colour group', envelope: 'best-value envelope per colour group', all: 'Pareto front' }[st.pareto]}</span>`);
+        if (st.symbol) catVals(st.symbol).filter((v) => idx.some((i) => C[st.symbol][i] === v)).forEach((v) => sw.push(`<span>${symSvg(symOf(v))}${esc(label(st.symbol, v))}</span>`));
+        if (b.highlight) sw.push(`<span>${symSvg('ring')}${esc(b.highlight_label || 'Delivered designs')}</span>`);
+        if (st.pareto) sw.push(`<span>${symSvg('dash')}${{ color: 'Pareto front per colour group', envelope: 'best-value envelope per colour group', all: 'Pareto front' }[st.pareto]}</span>`);
         plots.insertAdjacentHTML('beforebegin', '');
         const lg = document.createElement('div'); lg.className = 'ex-legend'; lg.innerHTML = sw.join('');
         plots.appendChild(lg);
