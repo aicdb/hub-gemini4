@@ -1876,6 +1876,8 @@ body.home main { max-width: none; padding: 0; }
   font-size: clamp(1.15rem, 2.05vw, 1.75rem); font-weight: 600; letter-spacing: -0.012em; line-height: 1.25;
   animation: hsHeroUp 0.9s var(--ease-out) 0.18s both;
 }
+.hs-hero-byline { color: var(--muted); font-size: clamp(13px, 1.1vw, 16px); text-wrap: balance; }
+.hs-hero-byline a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .hs-hero-tag {
   display: inline-flex; align-items: center; gap: 9px; margin-top: 6px;
   font-size: 12.5px; font-weight: 700; letter-spacing: 0.075em; text-transform: uppercase;
