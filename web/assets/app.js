@@ -2729,12 +2729,16 @@ async function renderSummary(main) {
       ? `<ul class="ovbullets">${bullets.map((b) => `<li>${Blocks.inline(b)}</li>`).join('')}</ul>`
       : `<p class="ovdesc">${esc(c.summary || '')}</p>`;
     return `<a class="ovcard" style="--i:${Math.min(idx || 0, 10)}" href="${tabHref(c.id)}">
-      ${thumbHtml}
-      <div class="ovhead">
-        <h3>${esc(c.name)}<small>${esc(c.title)}</small></h3>
-        <div class="ovmeta">${techPills}${groupPill}${metaRight ? `<span class="ovcommit">${esc(metaRight)}</span>` : ''}</div>
+      <div class="ovbody">
+        ${thumbHtml}
+        <div class="ovinfo">
+          <div class="ovhead">
+            <h3>${esc(c.name)}<small>${esc(c.title)}</small></h3>
+            <div class="ovmeta">${techPills}${groupPill}${metaRight ? `<span class="ovcommit">${esc(metaRight)}</span>` : ''}</div>
+          </div>
+          ${descHtml}
+        </div>
       </div>
-      ${descHtml}
       <div class="ovfoot">
         <div class="ovnums"><div><b>${withStage.length.toLocaleString('en-US')}</b>shown</div><div><b>${rows.length.toLocaleString('en-US')}</b>designs</div>
           <div><b>${cleanCnt.toLocaleString('en-US')}</b>DRC+LVS clean</div>${c.families?.length ? `<div><b>${c.families.length}</b>families</div>` : ''}</div>
@@ -3073,7 +3077,11 @@ async function renderComponent(main) {
     </div></div>`;
   }).join('');
   const short = meta.commit ? meta.commit.slice(0, 7) : '';
-  const extraStats = (c.stats || []).map((s) => `<div class="stat"><b>${esc(s.value)}</b><span>${esc(s.label)}</span></div>`).join('');
+  const extraStats = (c.stats || []).map((s) => {
+    const val = String(s.value ?? '');
+    const wide = val.length > 14 ? ' stat-wide' : '';
+    return `<div class="stat${wide}"><b>${esc(val)}</b><span>${esc(s.label)}</span></div>`;
+  }).join('');
   const { card } = viewCfg(c);
   const sortOpts = [['', 'Generator order'], ...card.flatMap((k) => { const m = c._metric[k]; if (!m) return []; const best = m.better === 'low' ? 'asc' : 'desc'; return [[`${k}:${best}`, `Best ${m.label}`], [`${k}:${best === 'asc' ? 'desc' : 'asc'}`, `Worst ${m.label}`]]; })];
   const activePageId = isGallery ? 'gallery' : isExplore ? 'explore' : (page ? page.id : '');

@@ -274,7 +274,11 @@
   };
 
   R.stats = async (el, b) => {
-    el.innerHTML = `${head(b)}<div class="stats">${(b.items || []).map((x) => `<div class="stat"><b>${typeof x.value === 'number' ? fmt(x.value, x) : esc(x.value)}</b><span>${inline(x.label)}</span>${x.sub ? `<small>${inline(x.sub)}</small>` : ''}</div>`).join('')}</div>${caption(b)}`;
+    el.innerHTML = `${head(b)}<div class="stats">${(b.items || []).map((x) => {
+      const val = typeof x.value === 'number' ? fmt(x.value, x) : String(x.value ?? '');
+      const wide = val.length > 14 ? ' stat-wide' : '';
+      return `<div class="stat${wide}"><b>${typeof x.value === 'number' ? val : esc(val)}</b><span>${inline(x.label)}</span>${x.sub ? `<small>${inline(x.sub)}</small>` : ''}</div>`;
+    }).join('')}</div>${caption(b)}`;
   };
 
   R.kv = async (el, b) => {
