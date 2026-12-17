@@ -2683,9 +2683,18 @@ function hsRenderPlotSvg(plot) {
   if (!isFinite(xMin) || !isFinite(y1Min)) return '';
   const y1Pad = (y1Max - y1Min) * 0.08 || 0.2;
   const xTk = hsNiceTicks(xMin, xMax, 5);
-  const y1Tk = hsNiceTicks(y1Min - y1Pad * 0.5, y1Max + y1Pad * 0.5, 4);
+  let y10, y11, y1Ticks;
+  if (Array.isArray(plot.yRange) && plot.yRange.length === 2) {
+    y10 = plot.yRange[0];
+    y11 = Math.max(plot.yRange[1], y10 + 1e-9);
+    y1Ticks = Array.isArray(plot.yTicks) && plot.yTicks.length ? plot.yTicks : hsNiceTicks(y10, y11, 4).ticks;
+  } else {
+    const y1Tk = hsNiceTicks(y1Min - y1Pad * 0.5, y1Max + y1Pad * 0.5, 4);
+    y10 = y1Tk.lo;
+    y11 = Math.max(y1Tk.hi, y1Tk.lo + 1e-9);
+    y1Ticks = y1Tk.ticks;
+  }
   const x0 = xMin, x1 = Math.max(xMax, xMin + 1e-9);
-  const y10 = y1Tk.lo, y11 = Math.max(y1Tk.hi, y1Tk.lo + 1e-9);
   const mx = (v) => pad.l + ((v - x0) / (x1 - x0)) * pw;
   const my1 = (v) => pad.t + (1 - (v - y10) / (y11 - y10)) * ph;
 
@@ -2695,6 +2704,12 @@ function hsRenderPlotSvg(plot) {
     if (r2 && r2[0] === 0 && r2[1] === 255) {
       y20 = 0; y21 = 255;
       y2Ticks = [0, 64, 128, 192, 255];
+    } else if (r2 && r2[0] === 0 && r2[1] === 1023) {
+      y20 = 0; y21 = 1023;
+      y2Ticks = [0, 256, 512, 768, 1023];
+    } else if (r2 && r2[0] === 0 && r2[1] === 4095) {
+      y20 = 0; y21 = 4095;
+      y2Ticks = [0, 1024, 2048, 3072, 4095];
     } else if (r2) {
       y20 = r2[0]; y21 = Math.max(r2[1], r2[0] + 1e-9);
       y2Ticks = hsNiceTicks(y20, y21, 4).ticks;
@@ -2708,7 +2723,7 @@ function hsRenderPlotSvg(plot) {
   const my2 = (v) => pad.t + (1 - (v - y20) / (y21 - y20)) * ph;
 
   const gridLines = [];
-  for (const tv of y1Tk.ticks) {
+  for (const tv of y1Ticks) {
     const yy = my1(tv);
     if (yy < pad.t - 1 || yy > pad.t + ph + 1) continue;
     gridLines.push(`<line class="hs-grid" x1="${pad.l}" y1="${yy.toFixed(1)}" x2="${pad.l + pw}" y2="${yy.toFixed(1)}"/>`);
@@ -2769,10 +2784,35 @@ function hsRenderPlotSvg(plot) {
 
 function hsRenderSwitchSchematic(schem) {
   if (!schem) return '';
-  const title = schem.title || 'Bulk-Bootstrapped DNW Switch Schematic';
-  const sub = schem.subtitle || '200 fF MIM bootstrap pump · isolated DNWELL (V_SB = 0 V) · dummy Q-cancel';
-  const vdd = schem.vdd || '3.3 V';
+  const hasDummy = schem.hasDummy !== undefined ? Boolean(schem.hasDummy) : schem.topology !== 'boot_dnw';
+  const title = schem.title || (hasDummy ? 'Bulk-Bootstrapped DNW + Q-Cancel Schematic' : 'Bulk-Bootstrapped DNW Switch Schematic');
+  const sub = schem.subtitle || (hasDummy
+    ? '200 fF MIM bootstrap pump · isolated DNWELL (V_SB = 0 V) · dummy Q-cancel'
+    : '200 fF MIM bootstrap pump · isolated DNWELL body tie (V_SB = 0 V)');
+  const vdd = schem.vdd || '1.8 V';
   const cb = schem.cb || '200 fF';
+  const dummySvg = hasDummy ? `
+        <!-- OUT Bus + Complementary Dummy Q-Cancel Pair (M_dum_p, M_dum_n) -->
+        <line class="hs-sc-w-sig" x1="398" y1="150" x2="511" y2="150"/>
+        <circle class="hs-sc-dot" cx="468" cy="150" r="2.3"/>
+        <text class="hs-sc-net" x="472" y="102" text-anchor="middle">Dummy Q-cancel</text>
+        <line class="hs-sc-w" x1="468" y1="150" x2="468" y2="132"/>
+        <polyline class="hs-sc-w" points="468,132 468,116 474,116 474,132 468,132"/>
+        <line class="hs-sc-w" x1="478" y1="117" x2="478" y2="131"/>
+        <circle class="hs-sc-bub" cx="481" cy="124" r="2.2"/>
+        <line class="hs-sc-w-clk" x1="483.2" y1="124" x2="491" y2="124"/>
+        <text class="hs-sc-clk" x="494" y="127">CKB</text>
+        <text class="hs-sc-dev" x="463" y="127" text-anchor="end">dum_p</text>
+        <line class="hs-sc-w" x1="468" y1="150" x2="468" y2="168"/>
+        <polyline class="hs-sc-w" points="468,168 468,184 474,184 474,168 468,168"/>
+        <line class="hs-sc-w" x1="478" y1="169" x2="478" y2="183"/>
+        <line class="hs-sc-w-clk" x1="478" y1="176" x2="491" y2="176"/>
+        <text class="hs-sc-clk" x="494" y="179">CKB</text>
+        <text class="hs-sc-dev" x="463" y="179" text-anchor="end">dum_n</text>` : `
+        <!-- Direct low-Ron OUT Bus -->
+        <line class="hs-sc-w-sig" x1="398" y1="150" x2="511" y2="150"/>
+        <rect class="hs-sc-pill" x="444" y="120" width="60" height="18" rx="4"/>
+        <text class="hs-sc-sub" x="474" y="132" text-anchor="middle">Low-R_on</text>`;
   return `
     <div class="hs-plot-card hs-schem-card">
       <div class="hs-plot-head">
@@ -2826,7 +2866,7 @@ function hsRenderSwitchSchematic(schem) {
         <text class="hs-sc-vg" x="143" y="42" text-anchor="end">VG</text>
         <text class="hs-sc-dev" x="174" y="42">M_pre</text>
 
-        <!-- NTOP node + Bootstrap Capacitor CB (200 fF) -->
+        <!-- NTOP node + Bootstrap Capacitor CB -->
         <line class="hs-sc-w" x1="168" y1="60" x2="232" y2="60"/>
         <circle class="hs-sc-dot" cx="168" cy="60" r="2.2"/>
         <circle class="hs-sc-dot" cx="198" cy="60" r="2.2"/>
@@ -2838,11 +2878,10 @@ function hsRenderSwitchSchematic(schem) {
         <text class="hs-sc-cap-lbl" x="181" y="83" text-anchor="end">CB</text>
         <text class="hs-sc-sub" x="181" y="93" text-anchor="end">${esc(cb)}</text>
 
-        <!-- NBOT node + M_pd (NMOS -> local VSS) + M_bot (NMOS -> IN) -->
+        <!-- NBOT node + M_pd + M_bot -->
         <line class="hs-sc-w" x1="154" y1="108" x2="226" y2="108"/>
         <circle class="hs-sc-dot" cx="198" cy="108" r="2.2"/>
         <text class="hs-sc-net" x="178" y="103" text-anchor="middle">NBOT</text>
-        <!-- M_pd -->
         <polyline class="hs-sc-w" points="154,108 154,114 149,114 149,129 154,129 154,136"/>
         <line class="hs-sc-w" x1="145" y1="115" x2="145" y2="128"/>
         <line class="hs-sc-w-clk" x1="136" y1="121.5" x2="145" y2="121.5"/>
@@ -2850,7 +2889,6 @@ function hsRenderSwitchSchematic(schem) {
         <text class="hs-sc-dev" x="159" y="125">M_pd</text>
         <line class="hs-sc-w" x1="148" y1="136" x2="160" y2="136"/>
         <line class="hs-sc-w" x1="151" y1="139" x2="157" y2="139"/>
-        <!-- M_bot (connects NBOT to IN rail at y=150) -->
         <polyline class="hs-sc-w" points="226,108 226,120 231,120 231,136 226,136 226,150"/>
         <line class="hs-sc-w" x1="235" y1="121" x2="235" y2="135"/>
         <line class="hs-sc-w-vg" x1="235" y1="128" x2="243" y2="128"/>
@@ -2867,11 +2905,10 @@ function hsRenderSwitchSchematic(schem) {
         <text class="hs-sc-dev" x="251" y="94.5" text-anchor="middle">G_P ctrl</text>
         <text class="hs-sc-dev" x="251" y="52" text-anchor="middle">M_top</text>
 
-        <!-- Bootstrapped VG Bus + M_vgpd (NMOS VG -> local VSS, gate CKB) -->
+        <!-- Bootstrapped VG Bus + M_vgpd -->
         <line class="hs-sc-w-vg" x1="272" y1="60" x2="378" y2="60"/>
         <circle class="hs-sc-dot-vg" cx="302" cy="60" r="2.3"/>
         <text class="hs-sc-vg-hero" x="344" y="51" text-anchor="middle">VG = VIN + VDD</text>
-        <!-- M_vgpd -->
         <polyline class="hs-sc-w" points="302,60 302,75 307,75 307,93 302,93 302,103"/>
         <line class="hs-sc-w" x1="311" y1="76" x2="311" y2="92"/>
         <line class="hs-sc-w-clk" x1="311" y1="84" x2="319" y2="84"/>
@@ -2880,32 +2917,29 @@ function hsRenderSwitchSchematic(schem) {
         <line class="hs-sc-w" x1="296" y1="103" x2="308" y2="103"/>
         <line class="hs-sc-w" x1="299" y1="106" x2="305" y2="106"/>
 
-        <!-- Horizontal Signal Highway: IN -> M_sw (in DNWELL) -> Dummy Q-Cancel -> OUT -->
+        <!-- Horizontal Signal Highway: IN -> M_sw (in DNWELL) -> OUT -->
         <circle class="hs-sc-pin-sig" cx="26" cy="150" r="3.4"/>
         <text class="hs-sc-pin-lbl" x="26" y="140" text-anchor="middle">IN</text>
         <line class="hs-sc-w-sig" x1="29.4" y1="150" x2="358" y2="150"/>
-
-        <!-- VG vertical drop into M_sw gate -->
         <line class="hs-sc-w-vg" x1="378" y1="60" x2="378" y2="138"/>
 
-        <!-- Primary Pass Switch M_sw (n3v3 inside DNWELL) -->
+        <!-- Primary Pass Switch M_sw (inside DNWELL) -->
         <polyline class="hs-sc-w-hero" points="358,150 364,150 364,144 392,144 392,150 398,150"/>
         <line class="hs-sc-w-vg" x1="364" y1="138" x2="392" y2="138"/>
         <text class="hs-sc-hero-lbl" x="400" y="135">M_sw</text>
-        <!-- Bulk tie from M_sw channel down to VB -->
         <line class="hs-sc-w-dnw" x1="378" y1="145" x2="378" y2="173"/>
         <polygon class="hs-sc-dnw-arr" points="378,145 374.5,152 381.5,152"/>
         <circle class="hs-sc-dot-dnw" cx="378" cy="173" r="2.3"/>
         <text class="hs-sc-dnw-lbl" x="384" y="167">V_B</text>
 
-        <!-- Body-On Switch M_bon (ties VB to IN when VG is high -> V_SB = 0 V) -->
+        <!-- Body-On Switch M_bon (V_SB = 0 V) -->
         <line class="hs-sc-w" x1="336" y1="150" x2="336" y2="173"/>
         <circle class="hs-sc-dot" cx="336" cy="150" r="2.2"/>
         <polyline class="hs-sc-w" points="336,173 345,173 345,168 366,168 366,173 378,173"/>
         <line class="hs-sc-w-vg" x1="346" y1="164" x2="365" y2="164"/>
         <text class="hs-sc-dev" x="355.5" y="160.5" text-anchor="middle">M_bon</text>
 
-        <!-- Body-Off Pull-Down M_boff (ties VB to VSS when CKB is high) -->
+        <!-- Body-Off Pull-Down M_boff -->
         <line class="hs-sc-w-dnw" x1="378" y1="173" x2="410" y2="173"/>
         <polyline class="hs-sc-w" points="410,173 410,190 405,190 405,204 410,204 410,214"/>
         <line class="hs-sc-w" x1="401" y1="191" x2="401" y2="203"/>
@@ -2913,26 +2947,7 @@ function hsRenderSwitchSchematic(schem) {
         <text class="hs-sc-clk" x="390" y="200" text-anchor="end">CKB</text>
         <text class="hs-sc-dev" x="415" y="200">M_boff</text>
         <circle class="hs-sc-dot" cx="410" cy="214" r="2.2"/>
-
-        <!-- OUT Bus + Complementary Dummy Q-Cancel Pair (M_dum_p, M_dum_n) -->
-        <line class="hs-sc-w-sig" x1="398" y1="150" x2="511" y2="150"/>
-        <circle class="hs-sc-dot" cx="468" cy="150" r="2.3"/>
-        <text class="hs-sc-net" x="472" y="102" text-anchor="middle">Dummy Q-cancel</text>
-        <!-- M_dum_p (PMOS S=D=OUT, gate CKB) -->
-        <line class="hs-sc-w" x1="468" y1="150" x2="468" y2="132"/>
-        <polyline class="hs-sc-w" points="468,132 468,116 474,116 474,132 468,132"/>
-        <line class="hs-sc-w" x1="478" y1="117" x2="478" y2="131"/>
-        <circle class="hs-sc-bub" cx="481" cy="124" r="2.2"/>
-        <line class="hs-sc-w-clk" x1="483.2" y1="124" x2="491" y2="124"/>
-        <text class="hs-sc-clk" x="494" y="127">CKB</text>
-        <text class="hs-sc-dev" x="463" y="127" text-anchor="end">dum_p</text>
-        <!-- M_dum_n (NMOS S=D=OUT, gate CKB) -->
-        <line class="hs-sc-w" x1="468" y1="150" x2="468" y2="168"/>
-        <polyline class="hs-sc-w" points="468,168 468,184 474,184 474,168 468,168"/>
-        <line class="hs-sc-w" x1="478" y1="169" x2="478" y2="183"/>
-        <line class="hs-sc-w-clk" x1="478" y1="176" x2="491" y2="176"/>
-        <text class="hs-sc-clk" x="494" y="179">CKB</text>
-        <text class="hs-sc-dev" x="463" y="179" text-anchor="end">dum_n</text>
+        ${dummySvg}
 
         <!-- OUT pin -->
         <circle class="hs-sc-pin-sig" cx="514" cy="150" r="3.4"/>
@@ -2945,6 +2960,15 @@ const HS_ARROW_SVG = '<svg class="hs-ico" viewBox="0 0 16 16" fill="none" stroke
 const HS_CHEVRON_DOWN_SVG = '<svg class="hs-ico hs-ico-down" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.8 6.2L8 10.4l4.2-4.2"/></svg>';
 const HS_CHEVRON_RIGHT_SVG = '<svg class="hs-crumb-sep" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 2.5L7.8 6l-3.6 3.5"/></svg>';
 
+const HS_WAYPOINTS = [
+  { key: 'pool',    label: 'Switch Pool', p: 0.00 },
+  { key: 'switch',  label: 'Switch',      p: 0.22 },
+  { key: 'sar',     label: 'SAR Slice',   p: 0.42 },
+  { key: 'ti',      label: 'TI-ADC',      p: 0.62 },
+  { key: 'tipool',  label: 'TI-ADC Pool', p: 0.82 },
+  { key: 'explore', label: 'Explore',     p: 0.98 },
+];
+
 function hsContainBox(vw, vh, iw, ih, padPx = 10) {
   const aw = Math.max(20, vw - padPx * 2);
   const ah = Math.max(20, vh - padPx * 2);
@@ -2952,6 +2976,68 @@ function hsContainBox(vw, vh, iw, ih, padPx = 10) {
   let w = aw, h = aw / ar;
   if (h > ah) { h = ah; w = ah * ar; }
   return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
+}
+
+function hsRenderCardInner(st) {
+  const cb = st.childBox;
+  const staticBox = cb ? `<div class="hs-callout hs-callout-static" style="left:${(cb.x * 100).toFixed(2)}%;top:${(cb.y * 100).toFixed(2)}%;width:${(cb.w * 100).toFixed(2)}%;height:${(cb.h * 100).toFixed(2)}%;"><span class="hs-callout-tag">${esc(cb.label || '')}</span></div>` : '';
+  return `
+      <div class="hs-card-top">
+        <span class="hs-tier-pill">${esc(st.tier)} · ${esc(st.tierLabel)}</span>
+        <span class="hs-id-pill mono">${esc(st.design_id)}</span>
+      </div>
+      <div class="hs-card-static-layout">
+        <div class="hs-static-img-wrap">
+          <img src="${esc(st.image?.src || '')}" alt="${esc(st.title)} GDS layout" width="${st.image?.w || 720}" height="${st.image?.h || 720}" decoding="async">
+          ${staticBox}
+        </div>
+        <div class="hs-static-meta">${esc(st.dimensions)} · ${esc(st.tech)}${st.vdd ? ` · ${esc(st.vdd)}` : ''}</div>
+      </div>
+      <h2 class="hs-card-title">${esc(st.title)}</h2>
+      <p class="hs-card-desc">${esc(st.description)}</p>
+      <div class="hs-specs">
+        ${(st.specs || []).map((sp) => `<div class="hs-spec"><span class="hs-spec-k">${esc(sp.k)}</span><b class="hs-spec-v">${esc(sp.v)}</b></div>`).join('')}
+      </div>
+      ${st.schematic ? hsRenderSwitchSchematic(st.schematic) : hsRenderPlotSvg(st.plot)}
+      <div class="hs-card-actions">
+        <a class="hs-cta" href="${esc(st.href)}">${esc(st.ctaLabel || 'Open Design')} ${HS_ARROW_SVG}</a>
+        <a class="hs-link-sub" href="${tabHref('hierarchy')}">Full hierarchy</a>
+      </div>`;
+}
+
+function hsDbStatsFallback(story) {
+  const s = story?.dbStats;
+  if (s && s.pdks > 0 && s.categories > 0 && s.designPoints > 0) return s;
+  const comps = CAT?.components || [];
+  let designPoints = 0, validatedLayouts = 0;
+  for (const c of comps) {
+    for (const r of c.rows || []) {
+      designPoints += 1;
+      if (r[4]) validatedLayouts += 1;
+    }
+  }
+  return {
+    pdks: Object.keys(CAT?.technologies || {}).length || 5,
+    categories: comps.length,
+    topologies: s?.topologies || comps.length,
+    designPoints,
+    validatedLayouts,
+  };
+}
+
+function hsInitialCandIdx(candidates) {
+  const n = candidates.length;
+  if (n <= 1) return 0;
+  let raw = S.cand || '';
+  if (!raw) {
+    try { raw = new URLSearchParams(location.search).get('cand') || ''; } catch (e) { /* ignore */ }
+  }
+  if (!raw) {
+    try { raw = sessionStorage.getItem('aicdb_home_cand') || ''; } catch (e) { /* ignore */ }
+  }
+  const parsed = parseInt(raw, 10);
+  if (Number.isFinite(parsed) && parsed >= 1 && parsed <= n) return parsed - 1;
+  return 0;
 }
 
 async function renderHome(main) {
@@ -2964,7 +3050,13 @@ async function renderHome(main) {
     }
   }
   const story = HOME_STORY;
-  if (!story || !Array.isArray(story.steps) || story.steps.length < 3) {
+  const candidates = (story && Array.isArray(story.candidates) && story.candidates.length)
+    ? story.candidates
+    : (story && Array.isArray(story.steps) && story.steps.length >= 3
+      ? [{ index: 1, label: '#1', tag: '', chain: story.chain || {}, steps: story.steps }]
+      : []);
+
+  if (!story || !candidates.length) {
     main.innerHTML = `<section id="home-stage" class="home-stage" aria-label="Home">
       <div class="hs-outro">
         <div class="hs-outro-inner">
@@ -2973,7 +3065,7 @@ async function renderHome(main) {
             <p>${esc(CAT.site?.subtitle || 'Automatically generated, layout-verified analog building blocks')}</p>
           </div>
           <div class="hs-outro-actions">
-            <a class="hs-cta" href="${tabHref('hierarchy')}">Explore Full Hierarchy ${HS_ARROW_SVG}</a>
+            <a class="hs-cta" href="${tabHref('hierarchy')}">Explore Block Hierarchy ${HS_ARROW_SVG}</a>
             <a class="hs-cta hs-cta-sec" href="${tabHref('summary')}">Browse All ${CAT.components.length} Generators</a>
           </div>
         </div>
@@ -2982,13 +3074,18 @@ async function renderHome(main) {
     return;
   }
 
-  const [swStep, sarStep, tiStep] = story.steps;
+  let activeCandIdx = hsInitialCandIdx(candidates);
+  let activeCand = candidates[activeCandIdx];
+  let activeSteps = activeCand.steps;
+  let [swStep, sarStep, tiStep] = activeSteps;
+
   const swPool = story.pool || { cols: 10, rows: 8, items: [] };
   const tiPool = story.tiPool || { cols: 8, rows: 5, items: [] };
   const poolItems = swPool.items || [];
   const tiPoolItems = tiPool.items || [];
   const totalSw = swPool.totalSwitchDesigns || swPool.totalDesigns || poolItems.length;
   const totalTi = tiPool.totalTiDesigns || tiPool.totalDesigns || tiPoolItems.length;
+  const dbStats = hsDbStatsFallback(story);
 
   const isMobInit = typeof window !== 'undefined' && window.innerWidth <= 900;
   const swCols = isMobInit ? 8 : (swPool.cols || 10);
@@ -3018,39 +3115,45 @@ async function renderHome(main) {
       </div>
     </div>`).join('');
 
-  const layerHtml = story.steps.map((st) => `
+  const layerHtml = activeSteps.map((st) => `
       <div class="hs-layer" data-layer="${esc(st.key)}">
         <img src="${esc(st.image?.src || '')}" alt="${esc(st.title)} GDS layout" width="${st.image?.w || 720}" height="${st.image?.h || 720}" loading="eager" decoding="sync">
       </div>`).join('');
 
-  const cardsHtml = story.steps.map((st, idx) => {
-    const cb = st.childBox;
-    const staticBox = cb ? `<div class="hs-callout hs-callout-static" style="left:${(cb.x * 100).toFixed(2)}%;top:${(cb.y * 100).toFixed(2)}%;width:${(cb.w * 100).toFixed(2)}%;height:${(cb.h * 100).toFixed(2)}%;"><span class="hs-callout-tag">${esc(cb.label || '')}</span></div>` : '';
-    return `
+  const cardsHtml = activeSteps.map((st, idx) => `
     <article class="hs-card" data-card="${esc(st.key)}" data-step-idx="${idx}" aria-hidden="${idx === 0 ? 'false' : 'true'}">
-      <div class="hs-card-top">
-        <span class="hs-tier-pill">${esc(st.tier)} · ${esc(st.tierLabel)}</span>
-        <span class="hs-id-pill mono">${esc(st.design_id)}</span>
+      ${hsRenderCardInner(st)}
+    </article>`).join('');
+
+  const candBarHtml = candidates.length > 1 ? `
+    <div class="hs-cand-bar" id="hs-cand-bar" role="group" aria-label="Temporary layout candidate selector">
+      <span class="hs-cand-lbl">Candidate:</span>
+      <div class="hs-cand-btns">
+        ${candidates.map((c, i) => {
+          const tip = `${c.label}: ${c.chain?.switch || ''} -> ${c.chain?.sar || ''} -> ${c.chain?.ti || ''}${c.tag ? ` (${c.tag})` : ''}`;
+          return `<button type="button" class="hs-cand-btn${i === activeCandIdx ? ' on' : ''}" data-cand="${i}" title="${esc(tip)}" aria-pressed="${i === activeCandIdx ? 'true' : 'false'}">${esc(c.label)}</button>`;
+        }).join('')}
       </div>
-      <div class="hs-card-static-layout">
-        <div class="hs-static-img-wrap">
-          <img src="${esc(st.image?.src || '')}" alt="${esc(st.title)} GDS layout" width="${st.image?.w || 720}" height="${st.image?.h || 720}" decoding="async">
-          ${staticBox}
-        </div>
-        <div class="hs-static-meta">${esc(st.dimensions)} · ${esc(st.tech)}${st.vdd ? ` · ${esc(st.vdd)}` : ''}</div>
-      </div>
-      <h2 class="hs-card-title">${esc(st.title)}</h2>
-      <p class="hs-card-desc">${esc(st.description)}</p>
-      <div class="hs-specs">
-        ${(st.specs || []).map((sp) => `<div class="hs-spec"><span class="hs-spec-k">${esc(sp.k)}</span><b class="hs-spec-v">${esc(sp.v)}</b></div>`).join('')}
-      </div>
-      ${st.schematic ? hsRenderSwitchSchematic(st.schematic) : hsRenderPlotSvg(st.plot)}
-      <div class="hs-card-actions">
-        <a class="hs-cta" href="${esc(st.href)}">${esc(st.ctaLabel || 'Open Design')} ${HS_ARROW_SVG}</a>
-        <a class="hs-link-sub" href="${tabHref('hierarchy')}">Full hierarchy</a>
-      </div>
-    </article>`;
-  }).join('');
+    </div>` : '';
+
+  const waypointsHtml = HS_WAYPOINTS.map((wp, i) => `
+      <button type="button" class="hs-vs-wp${i === 0 ? ' on' : ''}" data-wp="${i}" data-p="${wp.p}" style="top:${(wp.p * 100).toFixed(1)}%" aria-label="Jump to ${esc(wp.label)}" title="${esc(wp.label)}">
+        <span class="hs-vs-lbl">${esc(wp.label)}</span>
+        <span class="hs-vs-dot"></span>
+      </button>`).join('');
+
+  const dbStatusCards = [
+    { val: dbStats.pdks, lbl: 'PDKs' },
+    { val: dbStats.categories, lbl: 'Categories' },
+    { val: dbStats.topologies, lbl: 'Topologies' },
+    { val: dbStats.designPoints, lbl: 'Explored Design Points' },
+    { val: dbStats.validatedLayouts, lbl: 'Validated Tape-out Ready Layouts' },
+  ];
+
+  const openingSubline = (tiSt) => {
+    const ch = tiSt?.mChannels || 8;
+    return `Scroll to trace one verified switch into a SAR ADC slice, a ${ch}-way TI-ADC, and the full TI-ADC family.`;
+  };
 
   main.innerHTML = `
     <section id="home-stage" class="home-stage" aria-label="Hierarchical Analog IC Synthesis Showcase">
@@ -3059,7 +3162,7 @@ async function renderHome(main) {
           <div class="hs-intro" id="hs-intro">
             <div class="hs-eyebrow">Hierarchical Analog IC Synthesis · ${totalSw.toLocaleString('en-US')} Generated Switches</div>
             <h1 class="hs-headline">From Silicon Building Blocks to Full-Chip ADCs</h1>
-            <p class="hs-subline">Scroll to trace one verified switch into a SAR ADC slice, an 8-way TI-ADC, and the full TI-ADC family.</p>
+            <p class="hs-subline" id="hs-intro-sub">${esc(openingSubline(tiStep))}</p>
           </div>
 
           <div class="hs-stage" id="hs-stage">
@@ -3097,6 +3200,12 @@ async function renderHome(main) {
             </div>
           </div>
 
+          <!-- Single crisp Switch Subject Layer for clean Opening -> 1 size-only transition -->
+          <div class="hs-subject" id="hs-switch-subject" aria-hidden="true">
+            <img id="hs-switch-subject-img" src="${esc(swStep.image?.src || '')}" alt="" width="${swStep.image?.w || 720}" height="${swStep.image?.h || 720}" loading="eager" decoding="sync">
+          </div>
+
+          <!-- Page 4: 8x5 TI-ADC Pool (zero full-viewport dark scrim in Light Theme!) -->
           <div class="hs-ti-pool-wrap" id="hs-ti-pool-wrap" aria-hidden="true">
             <div class="hs-ti-pool-head" id="hs-ti-pool-head">
               <div class="hs-eyebrow">Full-Chip System Pool · ${totalTi.toLocaleString('en-US')} Generated TI-ADCs</div>
@@ -3111,8 +3220,25 @@ async function renderHome(main) {
               <a class="hs-cta hs-cta-sec" href="${tabHref('hierarchy')}">Explore Full Hierarchy</a>
               <a class="hs-cta hs-cta-sec" href="${tabHref('summary')}">All ${CAT.components.length} Generators</a>
             </div>
-            <div class="hs-spotlight hs-pool-spotlight" id="hs-ti-spotlight" aria-hidden="true">
-              <span class="hs-spotlight-tag" id="hs-ti-spotlight-tag">Featured 8-way TI-ADC</span>
+          </div>
+
+          <!-- Page 5: Continue Exploring Analog IC DB + Live Database Status -->
+          <div class="hs-explore-wrap" id="hs-explore-wrap" aria-hidden="true">
+            <div class="hs-explore-card">
+              <div class="hs-eyebrow">Verified Across ${dbStats.pdks} Open &amp; Commercial PDKs</div>
+              <h2 class="hs-explore-title">Continue Exploring Analog IC DB</h2>
+              <p class="hs-explore-sub">Inspect the complete multi-tier dependency graph connecting every building block to full-chip systems, or browse all ${dbStats.categories} layout-verified analog and mixed-signal generators.</p>
+              <div class="hs-explore-actions">
+                <a class="hs-cta hs-explore-cta" href="${tabHref('hierarchy')}">Explore Block Hierarchy ${HS_ARROW_SVG}</a>
+                <a class="hs-cta hs-cta-sec" href="${tabHref('summary')}">Browse All ${dbStats.categories} Generators</a>
+              </div>
+              <div class="hs-db-status" aria-label="Database status">
+                ${dbStatusCards.map((it) => `
+                  <div class="hs-db-stat">
+                    <b>${Number(it.val || 0).toLocaleString('en-US')}</b>
+                    <span>${esc(it.lbl)}</span>
+                  </div>`).join('')}
+              </div>
             </div>
           </div>
 
@@ -3121,30 +3247,17 @@ async function renderHome(main) {
             ${HS_CHEVRON_DOWN_SVG}
           </div>
 
-          <nav class="hs-rail" id="hs-rail" aria-label="Story chapters">
-            <div class="hs-rail-btns">
-              <button type="button" class="hs-ch on" data-target="0">Switch Pool</button>
-              <button type="button" class="hs-ch" data-target="0.28">Switch</button>
-              <button type="button" class="hs-ch" data-target="0.525">SAR Slice</button>
-              <button type="button" class="hs-ch" data-target="0.765">TI-ADC</button>
-              <button type="button" class="hs-ch" data-target="0.96">TI-ADC Pool</button>
-            </div>
-            <div class="hs-rail-track"><div class="hs-rail-fill" id="hs-rail-fill"></div></div>
-          </nav>
-        </div>
-      </div>
+          ${candBarHtml}
 
-      <div class="hs-outro">
-        <div class="hs-outro-inner">
-          <div>
-            <div class="hs-outro-eyebrow">Verified Across ${Object.keys(CAT.technologies || {}).length} Open &amp; Commercial PDKs</div>
-            <h2>Continue Exploring Analog IC DB</h2>
-            <p>Inspect the complete multi-tier dependency graph or browse all ${CAT.components.length} layout-verified analog and mixed-signal generators.</p>
-          </div>
-          <div class="hs-outro-actions">
-            <a class="hs-cta" href="${tabHref('hierarchy')}">Explore Full Hierarchy ${HS_ARROW_SVG}</a>
-            <a class="hs-cta hs-cta-sec" href="${tabHref('summary')}">Browse All ${CAT.components.length} Generators</a>
-          </div>
+          <!-- Right-Hand Vertical Waypoint Slider -->
+          <aside class="hs-vslider" id="hs-vslider" aria-label="Story chapters">
+            <div class="hs-vs-track" id="hs-vs-track" role="slider" tabindex="0" aria-orientation="vertical" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="Home showcase scroll position">
+              <div class="hs-vs-rail"></div>
+              <div class="hs-vs-fill" id="hs-vs-fill"></div>
+              <div class="hs-vs-thumb" id="hs-vs-thumb"></div>
+              ${waypointsHtml}
+            </div>
+          </aside>
         </div>
       </div>
     </section>`;
@@ -3153,20 +3266,21 @@ async function renderHome(main) {
   const trackEl = $('#hs-track');
   const stickyEl = $('#hs-sticky');
   const introEl = $('#hs-intro');
+  const introSubEl = $('#hs-intro-sub');
   const scrollCueEl = $('#hs-scroll-cue');
   const poolWrapEl = $('#hs-pool-wrap');
   const poolGridEl = $('#hs-pool-grid');
   const featTileEl = poolGridEl.querySelector('.hs-tile.is-featured');
   const featImgEl = featTileEl ? featTileEl.querySelector('img') : null;
-  const otherTiles = [...poolGridEl.querySelectorAll('.hs-tile:not(.is-featured)')];
-  const otherRadii = otherTiles.map((el) => parseFloat(el.dataset.r || '0.5'));
+  const subjectEl = $('#hs-switch-subject');
+  const subjectImgEl = $('#hs-switch-subject-img');
   const tiPoolWrapEl = $('#hs-ti-pool-wrap');
   const tiPoolHeadEl = $('#hs-ti-pool-head');
   const tiPoolActionsEl = $('#hs-ti-pool-actions');
   const tiPoolGridEl = $('#hs-ti-pool-grid');
   const tiFeatTileEl = tiPoolGridEl.querySelector('.hs-ti-tile.is-featured');
   const tiFeatImgEl = tiFeatTileEl ? tiFeatTileEl.querySelector('img') : null;
-  const tiSpotEl = $('#hs-ti-spotlight');
+  const exploreWrapEl = $('#hs-explore-wrap');
   const frameEl = $('#hs-frame');
   const viewportEl = $('#hs-viewport');
   const spotEl = $('#hs-spotlight');
@@ -3174,8 +3288,12 @@ async function renderHome(main) {
   const crumbsEl = $('#hs-crumbs');
   const badgeDimEl = $('#hs-badge-dim');
   const badgeTechEl = $('#hs-badge-tech');
-  const railFillEl = $('#hs-rail-fill');
-  const chBtns = [...stageRoot.querySelectorAll('.hs-ch')];
+  const candBarEl = $('#hs-cand-bar');
+  const candBtns = candBarEl ? [...candBarEl.querySelectorAll('.hs-cand-btn')] : [];
+  const vsTrackEl = $('#hs-vs-track');
+  const vsFillEl = $('#hs-vs-fill');
+  const vsThumbEl = $('#hs-vs-thumb');
+  const vsWps = [...stageRoot.querySelectorAll('.hs-vs-wp')];
   const crumbs = Object.fromEntries([...stageRoot.querySelectorAll('.hs-crumb')].map((el) => [el.dataset.crumb, el]));
   const layers = Object.fromEntries([...viewportEl.querySelectorAll('.hs-layer')].map((el) => [el.dataset.layer, el]));
   const cards = Object.fromEntries([...stageRoot.querySelectorAll('.hs-card')].map((el) => [el.dataset.card, el]));
@@ -3190,6 +3308,7 @@ async function renderHome(main) {
       requestAnimationFrame(() => {
         if (disposed) return;
         poolGridEl.classList.add('is-ready');
+        subjectEl.classList.add('is-ready');
         if (!reducedMotion && document.body.contains(stageRoot)) {
           measureGeometry();
           applyFrame(getProgress());
@@ -3197,7 +3316,10 @@ async function renderHome(main) {
       });
     })
     .catch(() => {
-      if (!disposed) poolGridEl.classList.add('is-ready');
+      if (!disposed) {
+        poolGridEl.classList.add('is-ready');
+        subjectEl.classList.add('is-ready');
+      }
     });
   hydrateHomePool(tiPool, tiPoolGridEl, tiStep.image?.src)
     .then(() => {
@@ -3212,18 +3334,86 @@ async function renderHome(main) {
       if (!disposed) tiPoolGridEl.classList.add('is-ready');
     });
 
+  let metrics = null;
+  let rafId = 0;
+
+  function applyCandidateInPlace(newIdx) {
+    if (newIdx < 0 || newIdx >= candidates.length) return;
+    activeCandIdx = newIdx;
+    activeCand = candidates[activeCandIdx];
+    activeSteps = activeCand.steps;
+    [swStep, sarStep, tiStep] = activeSteps;
+
+    // Persist choice without resetting scroll or triggering hashchange
+    try { sessionStorage.setItem('aicdb_home_cand', String(activeCandIdx + 1)); } catch (e) { /* ignore */ }
+    try {
+      const url = new URL(location.href);
+      if (activeCandIdx === 0) url.searchParams.delete('cand');
+      else url.searchParams.set('cand', String(activeCandIdx + 1));
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch (e) { /* ignore */ }
+
+    candBtns.forEach((btn, i) => {
+      const on = i === activeCandIdx;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+
+    if (introSubEl) introSubEl.textContent = openingSubline(tiStep);
+
+    // Update main switch subject & pool featured thumbnails
+    if (subjectImgEl && swStep.image?.src) {
+      subjectImgEl.src = swStep.image.src;
+      subjectImgEl.width = swStep.image.w || 720;
+      subjectImgEl.height = swStep.image.h || 720;
+    }
+    if (featImgEl && swStep.image?.src) {
+      featImgEl.src = swStep.image.src;
+      featImgEl.alt = swStep.subtitle || swStep.title || '';
+    }
+    if (tiFeatImgEl && tiStep.image?.src) {
+      tiFeatImgEl.src = tiStep.image.src;
+      tiFeatImgEl.alt = tiStep.subtitle || tiStep.title || '';
+    }
+
+    // Update 3 hero silicon layers & 3 editorial cards in place
+    for (const st of activeSteps) {
+      const layerImg = layers[st.key]?.querySelector('img');
+      if (layerImg && st.image?.src) {
+        layerImg.src = st.image.src;
+        layerImg.alt = `${st.title} GDS layout`;
+        layerImg.width = st.image.w || 720;
+        layerImg.height = st.image.h || 720;
+        if (layerImg.decode) layerImg.decode().catch(() => {});
+      }
+      const cardEl = cards[st.key];
+      if (cardEl) cardEl.innerHTML = hsRenderCardInner(st);
+    }
+
+    if (!reducedMotion) {
+      measureGeometry();
+      applyFrame(getProgress());
+    }
+  }
+
+  candBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.cand || '0', 10);
+      if (idx !== activeCandIdx) applyCandidateInPlace(idx);
+    });
+  });
+
   if (reducedMotion) {
     stageRoot.classList.add('is-reduced');
     poolGridEl.classList.add('is-ready');
+    subjectEl.classList.add('is-ready');
     tiPoolGridEl.classList.add('is-ready');
     tiPoolWrapEl.setAttribute('aria-hidden', 'false');
+    exploreWrapEl.setAttribute('aria-hidden', 'false');
     Object.values(cards).forEach((el) => { el.setAttribute('aria-hidden', 'false'); });
     homeStoryCleanup = () => { disposed = true; };
     return;
   }
-
-  let metrics = null;
-  let rafId = 0;
 
   function measureGeometry() {
     const hdr = $('header.top');
@@ -3231,12 +3421,12 @@ async function renderHome(main) {
     const hdrH = (hdr && hdrStyle && hdrStyle.position === 'sticky') ? Math.round(hdr.getBoundingClientRect().height) : 0;
     stageRoot.style.setProperty('--hdr-h', `${hdrH}px`);
 
-    // Size each hero layer cleanly inside the viewport using exact aspect ratios
+    const stickyRect = stickyEl.getBoundingClientRect();
     const vpRect = viewportEl.getBoundingClientRect();
     const vw = vpRect.width || 480;
     const vh = vpRect.height || 480;
     const boxes = {};
-    for (const st of story.steps) {
+    for (const st of activeSteps) {
       const box = hsContainBox(vw, vh, st.image?.w || 720, st.image?.h || 720, 10);
       boxes[st.key] = box;
       const el = layers[st.key];
@@ -3246,44 +3436,44 @@ async function renderHome(main) {
       el.style.height = `${box.h.toFixed(2)}px`;
     }
 
-    // Measure Switch pool featured image resting layout size (offsetWidth/Height ignore radial entrance transform!)
-    const prevTf = poolGridEl.style.transform;
-    poolGridEl.style.transform = 'none';
-    const gridRect = poolGridEl.getBoundingClientRect();
-    const featTileRect = featTileEl ? featTileEl.getBoundingClientRect() : gridRect;
-    const featCx = featTileRect.left + featTileRect.width / 2;
-    const featCy = featTileRect.top + featTileRect.height / 2;
-    let featImgW = featImgEl ? featImgEl.offsetWidth : 0;
-    let featImgH = featImgEl ? featImgEl.offsetHeight : 0;
-    if (!(featImgW > 8 && featImgH > 8)) {
-      const inner = hsContainBox(Math.max(12, featTileRect.width - 8), Math.max(12, featTileRect.height - 8), swStep.image?.w || 720, swStep.image?.h || 720, 0);
-      featImgW = inner.w;
-      featImgH = inner.h;
-    }
-    poolGridEl.style.transform = prevTf;
-
+    // Measure Switch pool featured slot resting rect relative to stickyEl (pool grid stays static!)
+    const featTileRect = featTileEl ? featTileEl.getBoundingClientRect() : poolGridEl.getBoundingClientRect();
+    const featInner = hsContainBox(
+      Math.max(12, featTileRect.width - 8),
+      Math.max(12, featTileRect.height - 8),
+      swStep.image?.w || 720,
+      swStep.image?.h || 720,
+      0
+    );
+    const startCx = (featTileRect.left - stickyRect.left) + featTileRect.width / 2;
+    const startCy = (featTileRect.top - stickyRect.top) + featTileRect.height / 2;
     const swBox = boxes.switch;
-    const targetSwCx = vpRect.left + swBox.x + swBox.w / 2;
-    const targetSwCy = vpRect.top + swBox.y + swBox.h / 2;
-    const gridCx = gridRect.left + gridRect.width / 2;
-    const gridCy = gridRect.top + gridRect.height / 2;
-    const zoomScale = featImgW > 8 ? Math.min(swBox.w / featImgW, swBox.h / featImgH) : 5.5;
+    const endLeft = (vpRect.left - stickyRect.left) + swBox.x;
+    const endTop = (vpRect.top - stickyRect.top) + swBox.y;
+    const endCx = endLeft + swBox.w / 2;
+    const endCy = endTop + swBox.h / 2;
+    const startScale = swBox.w > 8 ? Math.min(featInner.w / swBox.w, featInner.h / swBox.h) : 0.18;
 
-    // Measure TI-ADC pool resting rect & featured tile rect (offsetWidth/Height immune to transforms)
+    // Position the single crisp Switch subject element at its exact Step 1 destination rect
+    subjectEl.style.left = `${endLeft.toFixed(2)}px`;
+    subjectEl.style.top = `${endTop.toFixed(2)}px`;
+    subjectEl.style.width = `${swBox.w.toFixed(2)}px`;
+    subjectEl.style.height = `${swBox.h.toFixed(2)}px`;
+
+    // Measure TI-ADC pool resting rect & featured tile rect
     const prevTiTf = tiPoolGridEl.style.transform;
     tiPoolGridEl.style.transform = 'none';
-    const tiWrapRect = tiPoolWrapEl.getBoundingClientRect();
     const tiGridRect = tiPoolGridEl.getBoundingClientRect();
     const tiFeatRect = tiFeatTileEl ? tiFeatTileEl.getBoundingClientRect() : tiGridRect;
     const tiFeatCx = tiFeatRect.left + tiFeatRect.width / 2;
     const tiFeatCy = tiFeatRect.top + tiFeatRect.height / 2;
-    let tiFeatW = tiFeatImgEl ? tiFeatImgEl.offsetWidth : 0;
-    let tiFeatH = tiFeatImgEl ? tiFeatImgEl.offsetHeight : 0;
-    if (!(tiFeatW > 8 && tiFeatH > 8)) {
-      const inner = hsContainBox(Math.max(12, tiFeatRect.width - 10), Math.max(12, tiFeatRect.height - 10), tiStep.image?.w || 720, tiStep.image?.h || 720, 0);
-      tiFeatW = inner.w;
-      tiFeatH = inner.h;
-    }
+    const tiInner = hsContainBox(
+      Math.max(12, tiFeatRect.width - 10),
+      Math.max(12, tiFeatRect.height - 10),
+      tiStep.image?.w || 720,
+      tiStep.image?.h || 720,
+      0
+    );
     tiPoolGridEl.style.transform = prevTiTf;
 
     const tiBox = boxes.ti;
@@ -3291,44 +3481,40 @@ async function renderHome(main) {
     const targetTiCy = vpRect.top + tiBox.y + tiBox.h / 2;
     const tiGridCx = tiGridRect.left + tiGridRect.width / 2;
     const tiGridCy = tiGridRect.top + tiGridRect.height / 2;
-    const tiStartScale = tiFeatW > 8 ? Math.min(tiBox.w / tiFeatW, tiBox.h / tiFeatH) : 4.2;
+    const tiStartScale = tiInner.w > 8 ? Math.min(tiBox.w / tiInner.w, tiBox.h / tiInner.h) : 4.2;
 
-    // Precompute exact pixel-locked child -> parent zoom kinematics
+    // Precompute exact pixel-locked child -> parent zoom kinematics (supporting 90-deg rotated subcells)
     function buildZoomPair(childKey, parentKey, childBox) {
       const c = boxes[childKey];
       const p = boxes[parentKey];
       const ccx = c.x + c.w / 2, ccy = c.y + c.h / 2;
       const pcx = p.x + p.w / 2, pcy = p.y + p.h / 2;
-      const cb = childBox || { x: 0.35, y: 0.35, w: 0.3, h: 0.3 };
+      const cb = childBox || { x: 0.35, y: 0.35, w: 0.3, h: 0.3, rotDeg: 0 };
+      const rotDeg = Number(cb.rotDeg || 0);
       const bx0 = p.x + cb.x * p.w;
       const by0 = p.y + cb.y * p.h;
       const bw0 = cb.w * p.w;
       const bh0 = cb.h * p.h;
       const tcx = bx0 + bw0 / 2;
       const tcy = by0 + bh0 / 2;
-      const sEnd = Math.min(bw0 / Math.max(1, c.w), bh0 / Math.max(1, c.h));
-      return { ccx, ccy, pcx, pcy, tcx, tcy, sEnd, bx0, by0, bw0, bh0, label: cb.label || '' };
+      const swapAxes = Math.abs(Math.abs(rotDeg) - 90) < 1;
+      const effW = swapAxes ? c.h : c.w;
+      const effH = swapAxes ? c.w : c.h;
+      const sEnd = Math.min(bw0 / Math.max(1, effW), bh0 / Math.max(1, effH));
+      return { ccx, ccy, pcx, pcy, tcx, tcy, sEnd, rotDeg, bx0, by0, bw0, bh0, label: cb.label || '' };
     }
 
     metrics = {
       hdrH,
       boxes,
-      pool: {
-        featOffX: featCx - gridCx,
-        featOffY: featCy - gridCy,
-        targetOffX: targetSwCx - gridCx,
-        targetOffY: targetSwCy - gridCy,
-        zoomScale,
+      subject: {
+        dx0: startCx - endCx,
+        dy0: startCy - endCy,
+        s0: startScale,
       },
       tiPool: {
-        wrapLeft: tiWrapRect.left,
-        wrapTop: tiWrapRect.top,
-        gridCx: tiGridCx,
-        gridCy: tiGridCy,
         featOffX: tiFeatCx - tiGridCx,
         featOffY: tiFeatCy - tiGridCy,
-        featW: tiFeatRect.width || 90,
-        featH: tiFeatRect.height || 90,
         targetOffX: targetTiCx - tiGridCx,
         targetOffY: targetTiCy - tiGridCy,
         startScale: Math.max(1.2, tiStartScale),
@@ -3339,7 +3525,6 @@ async function renderHome(main) {
   }
 
   function applyPairTransform(childEl, parentEl, pair, u) {
-    // Exponential scale interpolation keeps perceived zoom velocity rock-steady
     const sC = Math.pow(pair.sEnd, u);
     const f = (sC - 1) / (pair.sEnd - 1);
     const dxC = (pair.tcx - pair.ccx) * f;
@@ -3347,7 +3532,9 @@ async function renderHome(main) {
     const sP = sC / pair.sEnd;
     const dxP = (pair.ccx + dxC) - pair.pcx - (pair.tcx - pair.pcx) * sP;
     const dyP = (pair.ccy + dyC) - pair.pcy - (pair.tcy - pair.pcy) * sP;
-    childEl.style.transform = `translate3d(${dxC.toFixed(2)}px, ${dyC.toFixed(2)}px, 0) scale(${sC.toFixed(4)})`;
+    const rotU = pair.rotDeg ? hsSmooth(0.0, 0.38, u) : 0;
+    const rot = pair.rotDeg ? ` rotate(${(pair.rotDeg * rotU).toFixed(2)}deg)` : '';
+    childEl.style.transform = `translate3d(${dxC.toFixed(2)}px, ${dyC.toFixed(2)}px, 0) scale(${sC.toFixed(4)})${rot}`;
     parentEl.style.transform = `translate3d(${dxP.toFixed(2)}px, ${dyP.toFixed(2)}px, 0) scale(${sP.toFixed(4)})`;
     return {
       sx: pair.pcx + dxP + (pair.bx0 - pair.pcx) * sP,
@@ -3385,94 +3572,92 @@ async function renderHome(main) {
     return hsClamp01(scrolled / scrollable);
   }
 
+  function scrollYForProgress(targetP) {
+    const stickyH = stickyEl.offsetHeight || window.innerHeight;
+    const scrollable = Math.max(1, trackEl.offsetHeight - stickyH);
+    const trackTop = trackEl.getBoundingClientRect().top + window.scrollY;
+    return Math.max(0, trackTop - (metrics?.hdrH || 0) + hsClamp01(targetP) * scrollable);
+  }
+
   function applyFrame(p) {
     if (!metrics) measureGeometry();
 
-    // 1. Opening header & scroll cue fade-out
-    const introOp = 1 - hsSmoother(0.01, 0.085, p);
-    introEl.style.opacity = introOp.toFixed(3);
-    introEl.style.transform = `translate3d(0, ${(-18 * (1 - introOp)).toFixed(1)}px, 0)`;
-    const cueOp = 1 - hsSmoother(0.004, 0.055, p);
-    scrollCueEl.style.opacity = cueOp.toFixed(3);
-    scrollCueEl.style.transform = `translate3d(-50%, ${(10 * (1 - cueOp)).toFixed(1)}px, 0)`;
+    // Timeline (6 stationary pages):
+    //   Page 0 (Switch Pool): 0.000 -> 0.020
+    //   Trans 0 -> 1:         0.020 -> 0.165 (uniform old bg fade-out, uniform new bg fade-in, pure subject scale)
+    //   Page 1 (Switch):      0.165 -> 0.280 (stationary @ 0.22)
+    //   Trans 1 -> 2:         0.280 -> 0.365 (Switch -> SAR zoom-out + clipped orange spotlight)
+    //   Page 2 (SAR Slice):   0.365 -> 0.480 (stationary @ 0.42)
+    //   Trans 2 -> 3:         0.480 -> 0.565 (SAR -> TI-ADC zoom-out + clipped orange spotlight)
+    //   Page 3 (TI-ADC):      0.565 -> 0.680 (stationary @ 0.62)
+    //   Trans 3 -> 4:         0.680 -> 0.770 (TI-ADC -> 8x5 TI-ADC Pool, zero page darkening)
+    //   Page 4 (TI-ADC Pool): 0.770 -> 0.870 (stationary @ 0.82)
+    //   Trans 4 -> 5:         0.870 -> 0.935 (TI-ADC Pool fade-out -> Page 5 Explore fade-in)
+    //   Page 5 (Explore):     0.935 -> 1.000 (stationary @ 0.98)
 
-    // 2. Opening -> Act 1: Smooth quintic zoom + radial outward-to-inward funnel fade + pixel-locked handoff (p: 0.025 -> 0.21)
-    const poolZoom = hsSmoother(0.025, 0.21, p);
-    const poolWrapOp = 1 - hsSmoother(0.205, 0.228, p);
-    if (poolWrapOp <= 0.001) {
+    // 1. Opening -> 1: Old background uniform fade-out (pool + headline + scroll cue)
+    const oldBgOp = 1 - hsSmooth(0.020, 0.130, p);
+    introEl.style.opacity = oldBgOp.toFixed(3);
+    introEl.style.visibility = oldBgOp <= 0.001 ? 'hidden' : 'visible';
+    const cueOp = 1 - hsSmooth(0.004, 0.060, p);
+    scrollCueEl.style.opacity = cueOp.toFixed(3);
+    scrollCueEl.style.visibility = cueOp <= 0.001 ? 'hidden' : 'visible';
+
+    if (oldBgOp <= 0.001) {
       poolWrapEl.style.opacity = '0';
       poolWrapEl.style.visibility = 'hidden';
     } else {
       poolWrapEl.style.visibility = 'visible';
-      poolWrapEl.style.opacity = poolWrapOp.toFixed(3);
-      const pm = metrics.pool;
-      // Exponential scale gives rock-steady perceived optical zoom velocity with zero jerk
-      const s = Math.pow(pm.zoomScale, poolZoom);
-      const desiredCxOff = pm.featOffX + (pm.targetOffX - pm.featOffX) * poolZoom;
-      const desiredCyOff = pm.featOffY + (pm.targetOffY - pm.featOffY) * poolZoom;
-      const dx = desiredCxOff - pm.featOffX * s;
-      const dy = desiredCyOff - pm.featOffY * s;
-      poolGridEl.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${s.toFixed(4)})`;
-
-      // Outer tiles fade slightly earlier than inner neighbors for a smooth optical funnel
-      for (let i = 0; i < otherTiles.length; i++) {
-        const r = otherRadii[i];
-        const fadeStart = 0.022 + (1 - r) * 0.048;
-        const tileOp = 1 - hsSmoother(fadeStart, fadeStart + 0.088, p);
-        const tileSc = 1 - 0.10 * (1 - tileOp);
-        otherTiles[i].style.opacity = tileOp.toFixed(3);
-        otherTiles[i].style.transform = `scale(${tileSc.toFixed(3)})`;
-      }
-      if (featTileEl) {
-        const hl = hsSmoother(0.02, 0.09, p) * (1 - hsSmoother(0.155, 0.205, p));
-        const chrome = 1 - hsSmoother(0.155, 0.205, p);
-        featTileEl.style.setProperty('--hl', hl.toFixed(3));
-        featTileEl.style.setProperty('--chrome', chrome.toFixed(3));
-      }
+      poolWrapEl.style.opacity = oldBgOp.toFixed(3);
     }
 
-    // 3. Showcase Frame reveal (melts in smoothly behind pixel-locked switch) & handoff to TI-ADC pool
-    const frameIn = hsSmoother(0.165, 0.212, p);
-    const frameOut = 1 - hsSmoother(0.832, 0.862, p);
-    const frameOp = frameIn * frameOut;
+    // 2. Main Switch Subject: ONE crisp layer that ONLY changes size & position during 0 -> 1
+    const subjU = hsSmooth(0.020, 0.165, p);
+    const useSubject = p < 0.168;
+    if (useSubject) {
+      const sm = metrics.subject;
+      const sc = sm.s0 + (1 - sm.s0) * subjU;
+      const tx = sm.dx0 * (1 - subjU);
+      const ty = sm.dy0 * (1 - subjU);
+      subjectEl.style.visibility = 'visible';
+      subjectEl.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+    } else {
+      subjectEl.style.visibility = 'hidden';
+    }
+
+    // 3. New background (Step 1 canvas frame + crumbs): clean uniform fade-in (0->1) & fade-out (3->4)
+    const newBgIn = hsSmooth(0.055, 0.165, p);
+    const frameOut = 1 - hsSmooth(0.680, 0.708, p);
+    const frameOp = newBgIn * frameOut;
     frameEl.style.opacity = frameOp.toFixed(3);
     frameEl.style.visibility = frameOp <= 0.001 ? 'hidden' : 'visible';
-    const crumbsOp = hsSmoother(0.18, 0.22, p) * (1 - hsSmoother(0.82, 0.855, p));
-    crumbsEl.style.opacity = crumbsOp.toFixed(3);
+    crumbsEl.style.opacity = frameOp.toFixed(3);
+    crumbsEl.style.visibility = frameOp <= 0.001 ? 'hidden' : 'visible';
 
-    // 4. Three Silicon Layout Layers with optical zoom-out + Orange Box & Outer Shadow Spotlight
-    //    Opening -> 1: 0.025 -> 0.21  (10x8 Switch Pool -> Switch smooth quintic glide)
-    //    Act 1 Hold:   0.21  -> 0.35  (Switch still + compact vector schematic)
-    //    Trans 1 -> 2: 0.35  -> 0.45  (Switch -> SAR zoom-out + orange spotlight & outer shadow)
-    //    Act 2 Hold:   0.45  -> 0.60  (SAR still + 16-cycle sine & reconstructed digital output)
-    //    Trans 2 -> 3: 0.60  -> 0.70  (SAR -> TI-ADC zoom-out + orange spotlight & outer shadow)
-    //    Act 3 Hold:   0.70  -> 0.83  (TI-ADC still + T/H & vernier transient)
-    //    Trans 3 -> 4: 0.83  -> 0.92  (TI-ADC -> TI-ADC Pool zoom-out + orange spotlight & outer shadow)
-    //    Act 4 Hold:   0.92  -> 1.00  (TI-ADC Pool full view)
-    const t12 = hsSmooth(0.35, 0.45, p);
-    const t23 = hsSmooth(0.60, 0.70, p);
-    const t34 = hsSmooth(0.83, 0.92, p);
+    // 4. Three Silicon Layout Layers inside .hs-viewport (strictly clipped spotlight on 1->2 & 2->3)
+    const t12 = hsSmooth(0.280, 0.365, p);
+    const t23 = hsSmooth(0.480, 0.565, p);
+    const t34 = hsSmooth(0.680, 0.770, p);
 
-    if (p < 0.35) {
-      // Crossfade switch hero right as zoomed featured tile hits 99.9% exact screen rect (zero pop/snap)
-      layers.switch.style.opacity = hsSmoother(0.195, 0.215, p).toFixed(3);
+    if (p < 0.280) {
+      layers.switch.style.opacity = useSubject ? '0' : '1';
       layers.switch.style.transform = 'translate3d(0,0,0) scale(1)';
       layers.sar.style.opacity = '0';
       layers.ti.style.opacity = '0';
       setSpotlight(spotEl, spotTagEl, null, 0);
-    } else if (p < 0.45) {
+    } else if (p < 0.365) {
       const sRect = applyPairTransform(layers.switch, layers.sar, metrics.swToSar, t12);
       layers.switch.style.opacity = (1 - hsSmooth(0.25, 0.85, t12)).toFixed(3);
       layers.sar.style.opacity = hsSmooth(0.02, 0.52, t12).toFixed(3);
       layers.ti.style.opacity = '0';
       setSpotlight(spotEl, spotTagEl, sRect, hsSpotlightEnvelope(t12), metrics.swToSar.label);
-    } else if (p < 0.60) {
+    } else if (p < 0.480) {
       layers.switch.style.opacity = '0';
       layers.sar.style.opacity = '1';
       layers.sar.style.transform = 'translate3d(0,0,0) scale(1)';
       layers.ti.style.opacity = '0';
       setSpotlight(spotEl, spotTagEl, null, 0);
-    } else if (p < 0.70) {
+    } else if (p < 0.565) {
       layers.switch.style.opacity = '0';
       const sRect = applyPairTransform(layers.sar, layers.ti, metrics.sarToTi, t23);
       layers.sar.style.opacity = (1 - hsSmooth(0.25, 0.85, t23)).toFixed(3);
@@ -3481,38 +3666,34 @@ async function renderHome(main) {
     } else {
       layers.switch.style.opacity = '0';
       layers.sar.style.opacity = '0';
-      layers.ti.style.opacity = p < 0.865 ? '1' : '0';
+      layers.ti.style.opacity = p < 0.715 ? '1' : '0';
       layers.ti.style.transform = 'translate3d(0,0,0) scale(1)';
       setSpotlight(spotEl, spotTagEl, null, 0);
     }
 
-    // 5. Right-side narrative + specs + schematic/plot cards (Acts 1..3)
-    const cardWindows = [
-      ['switch', 0.195, 0.24, 0.315, 0.35],
-      ['sar',    0.445, 0.485, 0.565, 0.60],
-      ['ti',     0.695, 0.735, 0.795, 0.83],
-    ];
-    for (const [key, inA, inB, outA, outB] of cardWindows) {
+    // 5. Right-side editorial + specs + schematic/plot cards (Pages 1..3)
+    const swCardOp = newBgIn * (1 - hsSmooth(0.255, 0.285, p));
+    const sarCardOp = hsEnvelope(p, 0.355, 0.395, 0.455, 0.485);
+    const tiCardOp = hsEnvelope(p, 0.555, 0.595, 0.655, 0.685);
+    const cardOps = [['switch', swCardOp], ['sar', sarCardOp], ['ti', tiCardOp]];
+    for (const [key, op] of cardOps) {
       const el = cards[key];
-      const op = hsEnvelope(p, inA, inB, outA, outB);
-      let ty = 0;
-      if (p < inB) ty = 18 * (1 - hsSmoother(inA, inB, p));
-      else if (p > outA) ty = -14 * hsSmoother(outA, outB, p);
       el.style.opacity = op.toFixed(3);
-      el.style.transform = `translate3d(0, ${ty.toFixed(1)}px, 0)`;
+      el.style.visibility = op <= 0.001 ? 'hidden' : 'visible';
       const active = op > 0.25;
       el.style.pointerEvents = active ? 'auto' : 'none';
       el.setAttribute('aria-hidden', active ? 'false' : 'true');
     }
 
-    // 6. Trans 3 -> 4 & Act 4: TI-ADC zooming out into 8x5 TI-ADC Pool + Orange Spotlight & Outer Shadow
-    const tiPoolOp = hsSmooth(0.828, 0.852, p);
+    // 6. Trans 3 -> 4 & Page 4: TI-ADC Pool (ZERO dark scrim on outer Light Theme background!)
+    const tiPoolIn = hsSmooth(0.678, 0.708, p);
+    const tiPoolOut = 1 - hsSmooth(0.870, 0.920, p);
+    const tiPoolOp = tiPoolIn * tiPoolOut;
     if (tiPoolOp <= 0.001) {
       tiPoolWrapEl.style.opacity = '0';
       tiPoolWrapEl.style.visibility = 'hidden';
       tiPoolWrapEl.style.pointerEvents = 'none';
       tiPoolWrapEl.setAttribute('aria-hidden', 'true');
-      setSpotlight(tiSpotEl, null, null, 0);
     } else {
       tiPoolWrapEl.style.visibility = 'visible';
       tiPoolWrapEl.style.opacity = tiPoolOp.toFixed(3);
@@ -3527,45 +3708,70 @@ async function renderHome(main) {
       const dy = desiredCyOff - tm.featOffY * s;
       tiPoolGridEl.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${s.toFixed(4)})`;
 
-      // Orange box + shadowed outside region around featured TI-ADC tile during 3->4, fading cleanly near completion
-      const tiSpotOp = p < 0.92 ? hsSpotlightEnvelope(u) : 0;
-      if (tiSpotOp > 0.002) {
-        const w = tm.featW * s;
-        const h = tm.featH * s;
-        const cx = (tm.gridCx - tm.wrapLeft) + desiredCxOff;
-        const cy = (tm.gridCy - tm.wrapTop) + desiredCyOff;
-        setSpotlight(tiSpotEl, null, { sx: cx - w / 2, sy: cy - h / 2, sw: w, sh: h }, tiSpotOp);
-      } else {
-        setSpotlight(tiSpotEl, null, null, 0);
-      }
+      // Per-tile highlight/dim strictly inside each dark tile — NEVER darkens page canvas!
+      const tiSpot = p < 0.775 ? hsSpotlightEnvelope(u) : 0;
+      tiPoolGridEl.style.setProperty('--ti-spot', tiSpot.toFixed(3));
 
-      // Reveal Act 4 header & action buttons cleanly as zoom-out completes
-      const act4Ui = hsSmooth(0.895, 0.945, p);
+      const act4Ui = hsSmooth(0.745, 0.790, p) * tiPoolOut;
       tiPoolHeadEl.style.opacity = act4Ui.toFixed(3);
-      tiPoolHeadEl.style.transform = `translate3d(0, ${(12 * (1 - act4Ui)).toFixed(1)}px, 0)`;
       tiPoolActionsEl.style.opacity = act4Ui.toFixed(3);
-      tiPoolActionsEl.style.transform = `translate3d(0, ${(12 * (1 - act4Ui)).toFixed(1)}px, 0)`;
-      tiPoolActionsEl.style.pointerEvents = act4Ui > 0.35 ? 'auto' : 'none';
-      tiPoolWrapEl.style.pointerEvents = act4Ui > 0.35 ? 'auto' : 'none';
+      const act4Click = act4Ui > 0.35;
+      tiPoolActionsEl.style.pointerEvents = act4Click ? 'auto' : 'none';
+      tiPoolWrapEl.style.pointerEvents = act4Click ? 'auto' : 'none';
     }
 
-    // 7. Active metadata badge, breadcrumb, and 5-chapter rail
-    const activeTier = p < 0.15 ? 'pool' : p < 0.40 ? 'switch' : p < 0.65 ? 'sar' : p < 0.875 ? 'ti' : 'tipool';
+    // 7. Trans 4 -> 5 & Page 5: Continue Exploring Analog IC DB + Live DB Status
+    const expOp = hsSmooth(0.895, 0.945, p);
+    if (expOp <= 0.001) {
+      exploreWrapEl.style.opacity = '0';
+      exploreWrapEl.style.visibility = 'hidden';
+      exploreWrapEl.style.pointerEvents = 'none';
+      exploreWrapEl.setAttribute('aria-hidden', 'true');
+    } else {
+      exploreWrapEl.style.visibility = 'visible';
+      exploreWrapEl.style.opacity = expOp.toFixed(3);
+      exploreWrapEl.style.pointerEvents = expOp > 0.35 ? 'auto' : 'none';
+      exploreWrapEl.setAttribute('aria-hidden', expOp > 0.35 ? 'false' : 'true');
+    }
+
+    // Keep temporary Candidate Selector clearly accessible on silicon pages (0..4), fade out cleanly on Page 5
+    if (candBarEl) {
+      const candOp = 1 - hsSmooth(0.875, 0.925, p);
+      candBarEl.style.opacity = candOp.toFixed(3);
+      candBarEl.style.pointerEvents = candOp > 0.3 ? 'auto' : 'none';
+      candBarEl.style.visibility = candOp <= 0.001 ? 'hidden' : 'visible';
+    }
+
+    // 8. Active metadata badge, breadcrumb, and Right-Hand Vertical Waypoint Slider
+    const activeTier = p < 0.11 ? 'pool'
+      : p < 0.32 ? 'switch'
+      : p < 0.52 ? 'sar'
+      : p < 0.72 ? 'ti'
+      : p < 0.90 ? 'tipool'
+      : 'explore';
     const metaStep = activeTier === 'ti' || activeTier === 'tipool' ? tiStep : activeTier === 'sar' ? sarStep : swStep;
     if (badgeDimEl.textContent !== metaStep.dimensions) badgeDimEl.textContent = metaStep.dimensions || '';
     const techTxt = `${metaStep.tech}${metaStep.vdd ? ` · ${metaStep.vdd}` : ''}`;
     if (badgeTechEl.textContent !== techTxt) badgeTechEl.textContent = techTxt;
 
     crumbs.switch.classList.toggle('on', activeTier === 'switch');
-    crumbs.switch.classList.toggle('done', activeTier === 'sar' || activeTier === 'ti' || activeTier === 'tipool');
+    crumbs.switch.classList.toggle('done', activeTier === 'sar' || activeTier === 'ti' || activeTier === 'tipool' || activeTier === 'explore');
     crumbs.sar.classList.toggle('on', activeTier === 'sar');
-    crumbs.sar.classList.toggle('done', activeTier === 'ti' || activeTier === 'tipool');
+    crumbs.sar.classList.toggle('done', activeTier === 'ti' || activeTier === 'tipool' || activeTier === 'explore');
     crumbs.ti.classList.toggle('on', activeTier === 'ti');
-    crumbs.ti.classList.toggle('done', activeTier === 'tipool');
+    crumbs.ti.classList.toggle('done', activeTier === 'tipool' || activeTier === 'explore');
 
-    railFillEl.style.transform = `scaleX(${p.toFixed(4)})`;
-    const activeChIdx = activeTier === 'pool' ? 0 : activeTier === 'switch' ? 1 : activeTier === 'sar' ? 2 : activeTier === 'ti' ? 3 : 4;
-    chBtns.forEach((btn, i) => btn.classList.toggle('on', i === activeChIdx));
+    // Sync Right-Hand Vertical Waypoint Slider continuously with scroll progress p
+    const pct = (p * 100).toFixed(2);
+    vsFillEl.style.height = `${pct}%`;
+    vsThumbEl.style.top = `${pct}%`;
+    vsTrackEl.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+    const activeWpIdx = HS_WAYPOINTS.findIndex((w) => w.key === activeTier);
+    vsWps.forEach((btn, i) => {
+      const wpP = HS_WAYPOINTS[i].p;
+      btn.classList.toggle('on', i === activeWpIdx);
+      btn.classList.toggle('passed', p >= wpP - 0.015 && i !== activeWpIdx);
+    });
   }
 
   function scheduleSync() {
@@ -3581,15 +3787,73 @@ async function renderHome(main) {
     applyFrame(getProgress());
   }
 
-  chBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const targetP = parseFloat(btn.dataset.target || '0');
-      const stickyH = stickyEl.offsetHeight || window.innerHeight;
-      const scrollable = Math.max(1, trackEl.offsetHeight - stickyH);
-      const trackTop = trackEl.getBoundingClientRect().top + window.scrollY;
-      const y = Math.max(0, trackTop - (metrics?.hdrH || 0) + targetP * scrollable);
-      window.scrollTo({ top: y, behavior: 'smooth' });
+  // Right-Hand Vertical Slider: waypoint clicks + continuous pointer scrubbing + keyboard
+  let vsDragging = false;
+  let vsMoved = false;
+  let vsDownY = 0;
+  function scrubFromClientY(clientY) {
+    const rect = vsTrackEl.getBoundingClientRect();
+    const frac = hsClamp01((clientY - rect.top) / Math.max(1, rect.height));
+    window.scrollTo({ top: scrollYForProgress(frac), behavior: 'auto' });
+  }
+  vsTrackEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const onWp = Boolean(e.target.closest && e.target.closest('.hs-vs-wp'));
+    vsDragging = true;
+    vsMoved = false;
+    vsDownY = e.clientY;
+    vsTrackEl.classList.add('is-dragging');
+    try { vsTrackEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    if (!onWp) {
+      vsMoved = true;
+      scrubFromClientY(e.clientY);
+    }
+  });
+  vsTrackEl.addEventListener('pointermove', (e) => {
+    if (!vsDragging) return;
+    if (!vsMoved && Math.abs(e.clientY - vsDownY) > 4) vsMoved = true;
+    if (vsMoved) scrubFromClientY(e.clientY);
+  });
+  function endVsDrag(e) {
+    if (!vsDragging) return;
+    vsDragging = false;
+    vsTrackEl.classList.remove('is-dragging');
+    try { vsTrackEl.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  }
+  vsTrackEl.addEventListener('pointerup', endVsDrag);
+  vsTrackEl.addEventListener('pointercancel', endVsDrag);
+
+  vsWps.forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (vsMoved) { vsMoved = false; return; }
+      const targetP = parseFloat(btn.dataset.p || '0');
+      window.scrollTo({ top: scrollYForProgress(targetP), behavior: 'smooth' });
     });
+  });
+
+  vsTrackEl.addEventListener('keydown', (e) => {
+    const curP = getProgress();
+    let idx = 0, bestD = Infinity;
+    HS_WAYPOINTS.forEach((w, i) => {
+      const d = Math.abs(w.p - curP);
+      if (d < bestD) { bestD = d; idx = i; }
+    });
+    if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+      e.preventDefault();
+      const next = HS_WAYPOINTS[Math.min(HS_WAYPOINTS.length - 1, idx + 1)];
+      window.scrollTo({ top: scrollYForProgress(next.p), behavior: 'smooth' });
+    } else if (e.key === 'ArrowUp' || e.key === 'PageUp') {
+      e.preventDefault();
+      const prev = HS_WAYPOINTS[Math.max(0, idx - 1)];
+      window.scrollTo({ top: scrollYForProgress(prev.p), behavior: 'smooth' });
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      window.scrollTo({ top: scrollYForProgress(0), behavior: 'smooth' });
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      window.scrollTo({ top: scrollYForProgress(HS_WAYPOINTS[HS_WAYPOINTS.length - 1].p), behavior: 'smooth' });
+    }
   });
 
   window.addEventListener('scroll', scheduleSync, { passive: true });
@@ -3603,9 +3867,7 @@ async function renderHome(main) {
 
   measureGeometry();
   applyFrame(getProgress());
-  // Eagerly decode the 3 hero layout images into GPU memory so mid-transition frames never stall
   viewportEl.querySelectorAll('img').forEach((im) => { if (im.decode) im.decode().catch(() => {}); });
-  // Re-sync after render()'s window.scrollTo restores position (e.g. theme toggle)
   requestAnimationFrame(() => {
     if (document.body.contains(stageRoot)) {
       measureGeometry();
