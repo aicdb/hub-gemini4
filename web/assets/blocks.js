@@ -393,7 +393,7 @@
     if ((ctx.vdd !== 'all' || ctx.tech) && b.vdd_filter !== false && cols.some((c) => c.key === 'vdd') && (b.vdd_filter === true || isSupplyCol(rows.map((r) => cellV(r.vdd)))))
       rows = rows.filter((r) => passVdd(cellV(r.vdd), ctx, techCol ? cellV(r[techCol]) : null));
     if (ctx.tech && techCol) rows = rows.filter((r) => !cellV(r[techCol]) || cellV(r[techCol]) === ctx.tech);
-    let stageNote = '';
+    let stageNote = b.stage_note || '';
     if (b.stage_column && b.stage_group) {
       // per entity (e.g. design id): pick exact stage, else nearest higher-fidelity, else earlier fallback when enabled
       const best = new Map(), idx = STAGES.indexOf(ctx.stage);
@@ -617,18 +617,20 @@
   const SYMBOLS = ['circle', 'x', 'diamond', 'square', 'triangle-up', 'cross', 'star', 'triangle-down', 'pentagon', 'hexagon'];
   R.explorer = async (el, b, ctx) => {
     const pnorm = (v) => (v === true ? 'all' : v === false || v == null ? '' : String(v));
-    const data = await ctx.json(b.src);
+    const data = b.data || (b.src ? await ctx.json(b.src) : { columns: {} });
     const dims = (b.dims || data.dims || []).map((d) => Object.assign({ type: 'num' }, d));
     const D = Object.fromEntries(dims.map((d) => [d.key, d]));
     let C = data.columns;
     if (!C && data.rows) { C = {}; for (const d of dims) C[d.key] = data.rows.map((r) => r[d.key]); }
     const extra = [b.design_key, b.highlight, b.label_key].filter(Boolean);
     if (data.rows) for (const k of extra) if (!C[k]) C[k] = data.rows.map((r) => r[k]);
-    const N = Math.max(0, ...Object.values(C).map((a) => a.length));
+    const N = Math.max(0, ...Object.values(C || {}).map((a) => (Array.isArray(a) ? a.length : 0)));
     const num = dims.filter((d) => d.type !== 'cat'), cat = dims.filter((d) => d.type === 'cat');
+    const x0 = b.x && D[b.x] ? b.x : (num[0]?.key || dims[0]?.key || '');
+    const y0 = b.y && D[b.y] ? b.y : (num[1]?.key || num[0]?.key || dims[1]?.key || x0);
     const st = {
-      x: b.x || num[0]?.key, y: b.y || num[1]?.key, color: b.color ?? (cat[0]?.key || ''), symbol: b.symbol || '',
-      facet: b.facet_default || '', logx: D[b.x]?.log ?? false, logy: D[b.y]?.log ?? false, pareto: pnorm(b.pareto_default),
+      x: x0, y: y0, color: b.color ?? (cat[0]?.key || ''), symbol: b.symbol || '',
+      facet: b.facet_default || '', logx: b.logx ?? (D[x0]?.log ?? false), logy: b.logy ?? (D[y0]?.log ?? false), pareto: pnorm(b.pareto_default),
       f: {}, r: {},
     };
     for (const k of b.filters || []) if (D[k]?.type === 'cat') st.f[k] = new Set();
@@ -640,7 +642,7 @@
     if ((ctx.vdd !== 'all' || ctx.tech) && C.vdd && b.vdd_filter !== false && (b.vdd_filter === true || C.vdd.every((v) => v == null || (ctx.vdds || []).includes(String(v)))))
       for (let i = 0; i < N; i++) if (!passVdd(C.vdd[i], ctx, techArr ? techArr[i] : null)) base[i] = 0;
     if (ctx.tech && techArr) for (let i = 0; i < N; i++) if (techArr[i] && techArr[i] !== ctx.tech) base[i] = 0;
-    let stageNote = '';
+    let stageNote = b.stage_note || '';
     if (C.stage && b.stage_group && C[b.stage_group]) {
       // per entity (e.g. design id): pick exact stage, else nearest higher-fidelity, else earlier fallback when enabled
       const groups = new Map(), idx = STAGES.indexOf(ctx.stage);
@@ -700,8 +702,10 @@
       return true;
     };
     const axisTitle = (k) => { const d = D[k] || {}; return `${d.label || k}${d.unit ? ` (${d.unit})` : ''}`; };
-    const hoverKeys = [...new Set([st.x, st.y, ...(b.hover || [])])];
-    const hoverText = (i) => (b.label_key && C[b.label_key] ? `<b>${esc(C[b.label_key][i])}</b><br>` : '') + hoverKeys.filter((k) => C[k]).map((k) => { const d = D[k] || {}; const v = C[k][i]; return `${esc(d.label || k)}: ${typeof v === 'number' ? fmt(v, d) : esc(label(k, v))}`; }).join('<br>');
+    const hoverText = (i) => {
+      const hoverKeys = [...new Set([st.x, st.y, ...(b.hover || [])])];
+      return (b.label_key && C[b.label_key] ? `<b>${esc(C[b.label_key][i])}</b><br>` : '') + hoverKeys.filter((k) => C[k] && C[k][i] != null).map((k) => { const d = D[k] || {}; const v = C[k][i]; return `${esc(d.label || k)}: ${typeof v === 'number' ? fmt(v, d) : esc(label(k, v))}`; }).join('<br>');
+    };
     const pareto = (idx) => {
       const dx = D[st.x]?.better === 'high' ? -1 : 1, dy = D[st.y]?.better === 'low' ? 1 : -1; // default: minimise x, maximise y
       const pts = idx.map((i) => [C[st.x][i] * dx, C[st.y][i] * dy, i]).sort((a, c) => a[0] - c[0] || a[1] - c[1]);
@@ -727,6 +731,11 @@
       const xR = rng(xr, st.logx), yR = rng(yr, st.logy);
       plots.innerHTML = '';
       plots.className = `ex-plots${multi ? ' facets' : ''}`;
+      if (!idx.length) {
+        plots.innerHTML = '<div class="empty-state">No designs match the current filters or axis selection.</div>';
+        const tb = el.querySelector('.ex-table'); if (tb) tb.innerHTML = '';
+        return;
+      }
       const colorD = D[st.color];
       const isHi = (i) => (b.highlight ? !!C[b.highlight]?.[i] : false);
       const paretoOk = (i) => (b.pareto_include_highlight || !isHi(i)) && Object.entries(b.pareto_on || {}).every(([k, vals]) => vals.map(String).includes(String(C[k]?.[i])));

@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1181,6 +1182,104 @@ def link_foundations(cfg: dict, catalog: dict):
         print("foundations: " + ", ".join(f"{t['name']} <- {len(t['users'])} component{'' if len(t['users']) == 1 else 's'}" for t in tiers))
 
 
+def _pick_summary_thumb(comp: dict) -> tuple[dict, str, int, int, int, int] | None:
+    """Pick one representative, clean, well-proportioned layout from comp['gallery']."""
+    gal = comp.get("gallery") or {}
+    packs = gal.get("packs") or []
+    items = gal.get("items") or {}
+    if not packs or not items:
+        return None
+    designs_by_id = {d.get("id"): d for d in (comp.get("designs") or []) if d.get("id")}
+    best = None
+    best_score = (-1, -1, -1, -1)
+    for idx, (did, entry) in enumerate(items.items()):
+        if not isinstance(entry, (list, tuple)) or len(entry) < 5:
+            continue
+        pidx, off, length, w, h = entry[0], entry[1], entry[2], entry[3], entry[4]
+        if pidx < 0 or pidx >= len(packs) or length <= 0 or w <= 0 or h <= 0:
+            continue
+        d = designs_by_id.get(did) or {"id": did, "title": did}
+        phys = d.get("physical") or {}
+        clean = 1 if (phys.get("drc") and phys.get("lvs")) else 0
+        aspect = max(w / h, h / w)
+        good_aspect = 1 if aspect <= 2.2 else 0
+        rich = min(length, 20000)
+        score = (clean, good_aspect, rich, -idx)
+        if score > best_score:
+            best_score = score
+            best = (d, packs[pidx], int(off), int(length), int(w), int(h))
+    return best
+
+
+def _read_gallery_slice(cfg: dict, comp: dict, cid: str, out: Path, pack_name: str, off: int, length: int) -> bytes | None:
+    """Read [off:off+length] from local gallery pack or via HTTP Range from shard."""
+    candidates = [out / "c" / cid / pack_name]
+    for sh in (cfg.get("shards") or {}).values():
+        if sh.get("path"):
+            candidates.append(HUB_ROOT / sh["path"] / "c" / cid / pack_name)
+    for p in candidates:
+        if p.is_file():
+            try:
+                with p.open("rb") as fh:
+                    fh.seek(off)
+                    blob = fh.read(length)
+                if len(blob) == length and blob[:2] == b"\xff\xd8":
+                    return blob
+            except OSError:
+                pass
+    base = comp.get("base") or ""
+    if base.startswith("/hub-gemini4-assets-1/"):
+        base = "https://aicdb.github.io" + base
+    if base.startswith(("http://", "https://")):
+        url = base.rstrip("/") + "/" + urllib.parse.quote(pack_name)
+        req = urllib.request.Request(url, headers={"Range": f"bytes={off}-{off + length - 1}"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                blob = resp.read()
+            if len(blob) >= length and blob[:2] == b"\xff\xd8":
+                return blob[:length]
+        except Exception:
+            pass
+    return None
+
+
+def extract_summary_thumbs(cfg: dict, out: Path, catalog: dict, link: bool = False):
+    """Extract 1 representative Chip Gallery layout JPEG per component into data/summary_thumbs/<cid>.jpg."""
+    thumb_dir = out / "data" / "summary_thumbs"
+    thumb_dir.mkdir(parents=True, exist_ok=True)
+    ok_cnt = 0
+    for cat_item in catalog.get("components", []):
+        cid = cat_item.get("id")
+        if not cid:
+            continue
+        cpath = out / "data" / "components" / f"{cid}.json"
+        if not cpath.is_file():
+            continue
+        try:
+            comp = json.loads(cpath.read_text())
+        except Exception:
+            continue
+        picked = _pick_summary_thumb(comp)
+        if not picked:
+            continue
+        d, pack_name, off, length, w, h = picked
+        blob = _read_gallery_slice(cfg, comp, cid, out, pack_name, off, length)
+        if not blob:
+            continue
+        dest = thumb_dir / f"{cid}.jpg"
+        dest.write_bytes(blob)
+        cat_item["example_thumb"] = {
+            "path": f"data/summary_thumbs/{cid}.jpg",
+            "design_id": d.get("id", ""),
+            "title": d.get("title") or d.get("id", ""),
+            "tech": d.get("technology") or comp.get("technology") or "",
+            "w": w,
+            "h": h,
+        }
+        ok_cnt += 1
+    print(f"summary_thumbs: {ok_cnt}/{len(catalog.get('components', []))} extracted")
+
+
 def _read_locks(lock_file: Path) -> dict[str, str]:
     if not lock_file.is_file():
         return {}
@@ -1480,6 +1579,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
 
     link_hierarchy(out, catalog)
     link_foundations(cfg, catalog)
+    extract_summary_thumbs(cfg, out, catalog, link=link)
     sys.path.insert(0, str(HUB_ROOT / "tools"))
     import hierarchy_opt  # noqa: E402
     hier = hierarchy_opt.precompute_hierarchy(catalog, verbose=True, jobs=jobs)

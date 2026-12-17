@@ -7,7 +7,7 @@ const STAGE_SHORT = { pre: 'pre', partial: 'part', full: 'full' };
 const GLOBAL_KEYS = ['tech', 'stage', 'fb', 'vdd', 'ver', 'q'];
 const DEFAULTS = { tech: '', stage: 'full', fb: '1', vdd: '', ver: '', q: '', view: 'matrix', fam: '', sort: '', fig: '', page: '', mm: '', tm: '' };
 const DEFAULT_THIN_GATE_VDD = { gf180mcuD: 3.3, sky130A: 1.8, ihp130: 1.2, icsprout55: 1.2, asap7: 0.7 };
-const TOP_PAGES = new Set(['', 'summary']);
+const TOP_PAGES = new Set(['', 'home', 'hierarchy', 'summary']);
 const isCompTab = (tab = S.tab) => Boolean(tab && !TOP_PAGES.has(tab));
 const PAGE = 60;
 
@@ -841,47 +841,52 @@ function catalogComponentTiers() {
   return tierOf;
 }
 function renderTabs() {
-  const pageLinks = [
-    `<a href="${tabHref('')}" class="${!S.tab ? 'on' : ''}">Home</a>`,
-    `<a href="${tabHref('summary')}" class="${S.tab === 'summary' ? 'on' : ''}">Summary</a>`,
-  ].join('');
-  if (!S.tab) {
-    $('#tabs').innerHTML = `<div class="ttier ttier-home">${pageLinks}<span class="nav-sep" aria-hidden="true">|</span><span class="nav-hint">Click a block to see the details</span></div>`;
-    return;
-  }
+  const tabsEl = $('#tabs');
   const counts = Object.fromEntries(CAT.components.map((c) => [c.id, shownRows(c).length]));
-  const tierOf = catalogComponentTiers();
-  const byTier = new Map();
-  for (const c of CAT.components) {
-    const tn = tierOf.get(c.id) || 1;
-    if (!byTier.has(tn)) byTier.set(tn, []);
-    byTier.get(tn).push(c);
-  }
-  const tierNums = [...byTier.keys()].sort((a, b) => b - a);
-  const renderTierLinks = (list) => {
-    // Keep standalone components first and each named group contiguous
-    const ungrouped = list.filter((c) => !c.group);
-    const grouped = list.filter((c) => c.group);
-    const ordered = [...ungrouped, ...grouped];
-    return ordered
-      .map((c) => {
+  if (!tabsEl.dataset.built) {
+    const pageLinks = [
+      `<a data-tab="" href="${tabHref('')}">Home</a>`,
+      `<a data-tab="hierarchy" href="${tabHref('hierarchy')}">Hierarchy</a>`,
+      `<a data-tab="summary" href="${tabHref('summary')}">Summary</a>`,
+    ].join('');
+    const tierOf = catalogComponentTiers();
+    const byTier = new Map();
+    for (const c of CAT.components) {
+      const tn = tierOf.get(c.id) || 1;
+      if (!byTier.has(tn)) byTier.set(tn, []);
+      byTier.get(tn).push(c);
+    }
+    const tierNums = [...byTier.keys()].sort((a, b) => b - a);
+    const renderTierLinks = (list) => {
+      const ungrouped = list.filter((c) => !c.group);
+      const grouped = list.filter((c) => c.group);
+      return [...ungrouped, ...grouped].map((c) => {
         const nw = Math.max(1, String(c.rows.length).length);
-        return `<a href="${tabHref(c.id)}" class="${S.tab === c.id ? 'on' : ''}">${esc(c.name)}<span class="n" style="width:calc(${nw}ch + 1px)">${counts[c.id]}</span></a>`;
-      })
-      .join('');
-  };
-  let html = '';
-  if (!tierNums.length) {
-    html = `<div class="ttier">${pageLinks}</div>`;
-  } else {
-    html = tierNums.map((tn, idx) => {
-      const lbl = `<span class="ttier-lbl${idx === 0 ? ' with-sep' : ''}" title="${esc(TIER_TITLES[tn] || `Tier ${tn}`)}">TIER ${tn}</span>`;
-      const lead = idx === 0 ? pageLinks : '';
-      return `<div class="ttier">${lead}${lbl}${renderTierLinks(byTier.get(tn))}</div>`;
+        return `<a data-tab="${esc(c.id)}" href="${tabHref(c.id)}">${esc(c.name)}<span class="n" data-cid="${esc(c.id)}" style="width:calc(${nw}ch + 1px)">${counts[c.id]}</span></a>`;
+      }).join('');
+    };
+    const tierRows = tierNums.map((tn) => {
+      const lbl = `<span class="ttier-lbl" title="${esc(TIER_TITLES[tn] || `Tier ${tn}`)}">TIER ${tn}</span>`;
+      return `<div class="ttier ttier-comp">${lbl}${renderTierLinks(byTier.get(tn))}</div>`;
     }).join('');
+    tabsEl.innerHTML =
+      `<div class="ttier ttier-top">${pageLinks}<span class="nav-hier-hint"><span class="nav-sep" aria-hidden="true">|</span><span class="nav-hint">Click a block to see the details</span></span></div>` +
+      `<div class="nav-expand"><div class="nav-expand-inner">${tierRows}</div></div>`;
+    tabsEl.dataset.built = '1';
   }
-  $('#tabs').innerHTML = html;
-  $('#tabs a.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const activeTab = S.tab || '';
+  const expanded = Boolean(S.tab && S.tab !== 'hierarchy');
+  tabsEl.classList.toggle('is-expanded', expanded);
+  tabsEl.classList.toggle('is-hier', S.tab === 'hierarchy');
+  tabsEl.querySelectorAll('a[data-tab]').forEach((a) => {
+    const id = a.dataset.tab;
+    a.classList.toggle('on', id === activeTab);
+    a.setAttribute('href', tabHref(id));
+  });
+  tabsEl.querySelectorAll('span.n[data-cid]').forEach((sp) => {
+    const v = String(counts[sp.dataset.cid] ?? 0);
+    if (sp.textContent !== v) sp.textContent = v;
+  });
 }
 
 
@@ -905,12 +910,10 @@ function hierSigHash(sig) {
   }
   return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
 }
-/** width the diagram may use without scrolling: #main minus the panel's padding and border */
+const HIER_FIXED_WIDTH = 1354;
+/** Fixed desktop width for the block hierarchy so narrow mobile viewports scroll horizontally without weird redraws */
 function hierAvail() {
-  const m = $('#main');
-  if (!m) return 1100;
-  const cs = getComputedStyle(m);
-  return Math.floor(m.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 38);
+  return HIER_FIXED_WIDTH;
 }
 /** rendered text width (px) in the page font (or an explicit font/tracking), so boxes are sized before the SVG exists */
 function hierTextW(s, px, wt = 400, font = null, lsEm = 0) {
@@ -2534,6 +2537,10 @@ function catalogStats() {
 }
 
 async function renderHome(main) {
+  main.innerHTML = `<section id="home-stage" class="home-stage" aria-label="Home"></section>`;
+}
+
+async function renderHierarchy(main) {
   if (S.q) return renderSearch(main);
   const { total, exact, clean } = catalogStats();
   const techList = Object.keys(CAT.technologies || {}).map(techShort);
@@ -2547,7 +2554,7 @@ async function renderHome(main) {
         </div>
         <p>Unified catalog of ${CAT.components.length} automatically generated, layout-verified analog and mixed-signal IP generators${esc(techTxt)}.
         The global options bar above filters technology, simulation stage, supply voltage (defaulting to each PDK&rsquo;s thin-gate rail, or single/ranged V<sub>DD</sub>),
-        verification status, and search across every page. Click any block in the hierarchy below to explore its designs, Chip gallery, and post-PEX evidence,
+        verification status, and search across every page. Click any block in the hierarchy below to explore its catalog, Chip Gallery, Design Space Explorer, and post-PEX evidence,
         or browse every generator on the <a href="${tabHref('summary')}">Summary</a> page.</p>
       </div>
       <div class="stats stats-4">
@@ -2558,6 +2565,96 @@ async function renderHome(main) {
       </div>
     </section>
     ${hierarchyHtml()}`;
+}
+
+function splitTopLevel(text, sepRe) {
+  const out = [];
+  let depth = 0, cur = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    if (depth === 0) {
+      const m = text.slice(i).match(sepRe);
+      if (m) {
+        if (cur.trim()) out.push(cur.trim());
+        cur = '';
+        i += m[0].length - 1;
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function summaryBullets(c) {
+  let raw = cleanText(c.summary || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return [];
+  // Normalize repetitive retired-site phrasing cleanly
+  raw = raw.replace(/Primary metric on the retired site:\s*/gi, 'Primary metric: ');
+  // Split into sentences outside parentheses (avoid decimals, abbrevs like incl., vs., e.g.)
+  const sents = [];
+  let depth = 0, cur = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '(' || ch === '[') depth++;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    cur += ch;
+    if (depth === 0 && ch === '.' && (i + 1 === raw.length || raw[i + 1] === ' ')) {
+      const prev = cur.trim();
+      const nextCh = raw[i + 2] || '';
+      const isAbbrev = /(?:incl|vs|approx|e\.g|i\.e|fig|no|st|dr|rev|min|max)\.$/i.test(prev);
+      const isDecimal = /\d\.$/.test(prev) && /^\d/.test(raw.slice(i + 1));
+      if (!isAbbrev && !isDecimal && (i + 1 === raw.length || /[A-Z0-9`]/.test(nextCh))) {
+        sents.push(prev.replace(/\.$/, '').trim());
+        cur = '';
+      }
+    }
+  }
+  if (cur.trim()) sents.push(cur.trim().replace(/\.$/, ''));
+
+  const bullets = [];
+  const pushClean = (s) => {
+    const t = s.replace(/^[,;:\s]+|[,;:\s.]+$/g, '').trim();
+    if (!t || t.length < 6) return;
+    const cap = t[0].toUpperCase() + t.slice(1);
+    if (!bullets.some((b) => b.toLowerCase() === cap.toLowerCase())) bullets.push(cap);
+  };
+
+  for (const s of sents) {
+    // Split on top-level semicolons first
+    const semiParts = splitTopLevel(s, /^;\s+/);
+    for (const part of semiParts) {
+      if (part.length > 155) {
+        // Split long sentences at clear top-level clause boundaries (verification, composition, comparison)
+        const clauseParts = splitTopLevel(part, /^,\s+(?=(?:verified|closed\s+through|built\s+(?:on|from|with)|combining|composing|integrating|instantiating|comparing|with\s+closed-loop|with\s+4-gate|with\s+background|laid\s+out|re-simulated|each\s+with|and\s+unwashed)\b)/i);
+        if (clauseParts.length > 1) {
+          clauseParts.forEach(pushClean);
+          continue;
+        }
+      }
+      pushClean(part);
+    }
+  }
+
+  // If still a single sentence, split cleanly at a natural mid-clause boundary if available
+  if (bullets.length === 1 && bullets[0].length > 90) {
+    const one = bullets[0];
+    const parts = splitTopLevel(one, /^,\s+(?=(?:verified|closed|built|combining|composing|integrating|comparing|with\s+4-gate|with\s+closed-loop|spanning)\b)/i);
+    if (parts.length > 1) {
+      bullets.length = 0;
+      parts.forEach(pushClean);
+    } else {
+      const m = splitTopLevel(one, /^\s+(?=(?:across|verified|built|combining|comparing|with\s+strictly)\b)/i);
+      if (m.length === 2 && m[0].length >= 30 && m[1].length >= 24) {
+        bullets.length = 0;
+        m.forEach(pushClean);
+      }
+    }
+  }
+  return bullets;
 }
 
 async function renderSummary(main) {
@@ -2620,10 +2717,24 @@ async function renderSummary(main) {
     const sha = c.commit && c.commit !== 'missing' ? String(c.commit).slice(0, 7) : '';
     const dt = fmtDateShort(c.commit_date || c.generated);
     const metaRight = [sha, dt].filter(Boolean).join(' · ');
+    const bullets = summaryBullets(c);
+    const thumb = c.example_thumb;
+    const thumbHtml = thumb?.path
+      ? `<div class="ovthumb">
+          <img loading="lazy" decoding="async" src="${esc(thumb.path)}" alt="${esc(`${c.name} example layout: ${thumb.title || thumb.design_id}`)}"${thumb.w && thumb.h ? ` width="${thumb.w}" height="${thumb.h}"` : ''}>
+          <span class="ovthumb-cap">Example layout${thumb.title ? ` · ${esc(thumb.title)}` : ''}</span>
+        </div>`
+      : '';
+    const descHtml = bullets.length
+      ? `<ul class="ovbullets">${bullets.map((b) => `<li>${Blocks.inline(b)}</li>`).join('')}</ul>`
+      : `<p class="ovdesc">${esc(c.summary || '')}</p>`;
     return `<a class="ovcard" style="--i:${Math.min(idx || 0, 10)}" href="${tabHref(c.id)}">
-      <h3>${esc(c.name)}<small>${esc(c.title)}</small></h3>
-      <div class="ovmeta">${techPills}${groupPill}${metaRight ? `<span class="ovcommit">${esc(metaRight)}</span>` : ''}</div>
-      <p class="ovdesc">${esc(c.summary || '')}</p>
+      ${thumbHtml}
+      <div class="ovhead">
+        <h3>${esc(c.name)}<small>${esc(c.title)}</small></h3>
+        <div class="ovmeta">${techPills}${groupPill}${metaRight ? `<span class="ovcommit">${esc(metaRight)}</span>` : ''}</div>
+      </div>
+      ${descHtml}
       <div class="ovfoot">
         <div class="ovnums"><div><b>${withStage.length.toLocaleString('en-US')}</b>shown</div><div><b>${rows.length.toLocaleString('en-US')}</b>designs</div>
           <div><b>${cleanCnt.toLocaleString('en-US')}</b>DRC+LVS clean</div>${c.families?.length ? `<div><b>${c.families.length}</b>families</div>` : ''}</div>
@@ -2659,9 +2770,9 @@ async function renderSummary(main) {
           <div class="eyebrow">All ${CAT.components.length} generators across ${techOrder.length} PDKs</div>
         </div>
         <p>Complete catalog of all ${CAT.components.length} automatically generated, layout-verified analog and mixed-signal IP generators
-        spanning ${esc(techFull)}, grouped by hierarchy tier (IP, Module, and Building blocks). Every generator card below shows its full description,
-        supported PDKs, and verification coverage across Pre-PEX, Partial post-PEX, and Full post-PEX stages; click any card to open its design matrix,
-        Chip gallery, and layout evidence, or return to the interactive <a href="${tabHref('')}">Block hierarchy</a>.</p>
+        spanning ${esc(techFull)}, grouped by hierarchy tier (IP, Module, and Building blocks). Every generator card below shows an example layout from its Chip Gallery,
+        organized highlights, supported PDKs, and verification coverage across Pre-PEX, Partial post-PEX, and Full post-PEX stages; click any card to open its Catalog,
+        Chip Gallery, and Design Space Explorer, or return to the interactive <a href="${tabHref('hierarchy')}">Block hierarchy</a>.</p>
       </div>
       <div class="stats stats-4">
         <div class="stat"><b>${narrowFilter ? `${visible.length} / ${CAT.components.length}` : CAT.components.length}</b><span>generators${narrowFilter ? ' shown' : ''}</span></div>
@@ -2717,28 +2828,238 @@ function genSourceLink(c) {
   return `<a class="gen-src-btn" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(`${tip} (private source repository)`)}">link to generator source</a>`;
 }
 
+const RESERVED_PAGE_IDS = new Set(['', 'designs', 'catalog', 'gallery', 'chip-gallery', 'explore', 'explorer', 'dse', 'design-space', 'design_space']);
+const RESERVED_PAGE_TITLE_RE = /^(?:designs?|catalog|chip\s*gallery|gallery|design[\s-]*space(?:\s*explorer)?(?:\s*\([^)]*\))?|design[\s-]*space\s*&\s*trade-?offs?)$/i;
+function isReservedCompPage(p) {
+  if (!p) return true;
+  const id = String(p.id || '').toLowerCase();
+  if (RESERVED_PAGE_IDS.has(id)) return true;
+  return RESERVED_PAGE_TITLE_RE.test(cleanText(p.title || '').trim());
+}
+function findExistingExplorePage(c) {
+  return (c.pages || []).find((p) => ['explore', 'dse', 'explorer', 'design-space', 'design_space'].includes(String(p.id || '').toLowerCase())) || null;
+}
+
+function buildCatalogExplorerBlock(c, designs) {
+  const dims = [];
+  const columns = { design: [], title: [] };
+  const activeMetrics = [];
+  const metricValues = new Map();
+  for (const m of c.metrics || []) {
+    const vals = designs.map((d) => {
+      const x = mval(d, m.key);
+      return x && typeof x.v === 'number' && Number.isFinite(x.v) ? x.v : null;
+    });
+    const nums = vals.filter((v) => v !== null);
+    if (nums.length >= 2 || (designs.length <= 2 && nums.length >= 1)) {
+      const pos = nums.filter((v) => v > 0);
+      let lo = Infinity, hi = -Infinity;
+      for (const v of pos) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      const useLog = Boolean(m.si && pos.length === nums.length && lo > 0 && hi / lo > 4) || (pos.length === nums.length && lo > 0 && hi / lo > 25);
+      dims.push({
+        key: m.key,
+        label: m.label || m.key,
+        unit: m.unit || '',
+        si: !!m.si,
+        digits: m.digits || 3,
+        better: m.better || 'high',
+        log: useLog,
+        type: 'num',
+      });
+      columns[m.key] = vals;
+      activeMetrics.push(m);
+      metricValues.set(m.key, nums);
+    }
+  }
+  for (const d of designs) {
+    columns.design.push(d.id);
+    columns.title.push(d.title || d.id);
+  }
+  const catDims = [];
+  if (c.families?.length > 1) {
+    const labels = Object.fromEntries(c.families.map((f) => [f.id, f.label || f.id]));
+    const order = c.families.map((f) => f.id);
+    columns.family = designs.map((d) => d.family || '');
+    const uniq = new Set(columns.family.filter(Boolean));
+    if (uniq.size > 1) {
+      const dim = { key: 'family', label: 'Family', labels, order, type: 'cat' };
+      dims.push(dim);
+      catDims.push(dim);
+    }
+  }
+  for (const [ak, ax] of Object.entries(c.axes || {})) {
+    const vals = designs.map((d) => d.axes?.[ak] ?? null);
+    const uniq = new Set(vals.filter((v) => v !== null && v !== ''));
+    if (uniq.size > 1) {
+      const labels = Object.fromEntries((ax.values || []).map((v) => [v.id, v.label || v.id]));
+      const order = (ax.values || []).map((v) => v.id);
+      columns[ak] = vals;
+      const dim = { key: ak, label: ax.label || ak, labels, order, type: 'cat' };
+      dims.push(dim);
+      catDims.push(dim);
+    }
+  }
+  const pdkVals = designs.map((d) => d.technology || c.technology || '');
+  const pdkUniq = new Set(pdkVals.filter(Boolean));
+  if (pdkUniq.size > 1) {
+    const labels = Object.fromEntries([...pdkUniq].map((t) => [t, techShort(t)]));
+    columns.pdk = pdkVals;
+    const dim = { key: 'pdk', label: 'Process', labels, order: Object.keys(CAT.technologies || {}), type: 'cat' };
+    dims.push(dim);
+    catDims.push(dim);
+  }
+  const vddVals = designs.map((d) => (d.vdd != null ? `${num(Number(d.vdd), 3)} V` : null));
+  if (new Set(vddVals.filter(Boolean)).size > 1) {
+    columns.vdd_cat = vddVals;
+    const dim = { key: 'vdd_cat', label: 'VDD', type: 'cat' };
+    dims.push(dim);
+    catDims.push(dim);
+  }
+
+  const dimByKey = Object.fromEntries(dims.map((d) => [d.key, d]));
+  const preferredOrder = [...new Set([...(c.card_metrics || []), ...(c.table_metrics || []), ...activeMetrics.map((m) => m.key)])]
+    .filter((k) => dimByKey[k] && dimByKey[k].type === 'num');
+
+  // Choose clean domain-optimal X (prefer cost/power/area/low-is-better) and Y (prefer headline perf)
+  const costKey = preferredOrder.find((k) => /pdc|power|idd|area|energy|iq|i_dd|ron|r_on/i.test(k))
+    || preferredOrder.find((k) => dimByKey[k].better === 'low')
+    || preferredOrder[0];
+  const perfKey = preferredOrder.find((k) => k !== costKey && dimByKey[k].better === 'high')
+    || preferredOrder.find((k) => k !== costKey)
+    || costKey;
+
+  // Synthesize up to 4 clean LNA-style presets
+  const presets = [];
+  const addPreset = (xk, yk) => {
+    if (!xk || !yk || xk === yk || !dimByKey[xk] || !dimByKey[yk]) return;
+    if (presets.some((p) => p.x === xk && p.y === yk)) return;
+    presets.push({
+      label: `${dimByKey[yk].label} vs ${dimByKey[xk].label}`,
+      x: xk,
+      y: yk,
+      logx: !!dimByKey[xk].log,
+      logy: !!dimByKey[yk].log,
+    });
+  };
+  addPreset(costKey, perfKey);
+  for (const k of preferredOrder) {
+    if (presets.length >= 4) break;
+    if (k !== costKey && k !== perfKey) addPreset(costKey, k);
+  }
+  if (presets.length < 4 && preferredOrder.length >= 3) {
+    addPreset(preferredOrder[1], preferredOrder[2]);
+    if (presets.length < 4 && preferredOrder.length >= 4) addPreset(preferredOrder[2], preferredOrder[3]);
+  }
+
+  const colorDim = catDims.find((d) => /arch|topo|family|mode|type/i.test(d.key)) || catDims[0] || null;
+  const symbolDim = catDims.find((d) => d.key === 'pdk' && d.key !== colorDim?.key)
+    || catDims.find((d) => d.key !== colorDim?.key && new Set(columns[d.key].filter(Boolean)).size <= 6)
+    || null;
+  const filters = catDims.filter((d) => new Set(columns[d.key].filter(Boolean)).size <= 16).slice(0, 4).map((d) => d.key);
+  const colorCount = colorDim ? new Set(columns[colorDim.key].filter(Boolean)).size : 0;
+
+  return {
+    type: 'explorer',
+    title: `${c.title} Design Space`,
+    intro: `Interactive design-space exploration across ${designs.length.toLocaleString('en-US')} ${c.name} designs (${techLabel(compTechs(c, designs))}).`,
+    data: { columns },
+    dims,
+    x: costKey,
+    y: perfKey,
+    color: colorDim ? colorDim.key : '',
+    symbol: symbolDim ? symbolDim.key : '',
+    pareto_default: colorDim && colorCount > 1 && colorCount <= 12 ? 'color' : 'all',
+    filters,
+    presets: presets.length >= 2 ? presets : [],
+    preset_default: presets.length >= 2 ? 0 : undefined,
+    design_key: 'design',
+    label_key: 'title',
+    hover: preferredOrder.slice(0, 5),
+    stage_note: ` · ${STAGE_LABEL[S.stage]}`,
+    height: 520,
+    vdd_filter: false,
+  };
+}
+
+function findExplorerInBlocks(blocks) {
+  for (const b of blocks || []) {
+    if (!b || typeof b !== 'object') continue;
+    if (b.type === 'explorer') return b;
+    if (b.blocks) {
+      const hit = findExplorerInBlocks(b.blocks);
+      if (hit) return hit;
+    }
+    if (b.tabs) {
+      for (const t of b.tabs) {
+        const hit = findExplorerInBlocks(t.blocks);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
+}
+
+async function renderDesignSpaceExplorer(body, c, designs) {
+  body.innerHTML = `<div class="panel ex-panel"><div class="empty-state">Loading Design Space Explorer…</div></div>`;
+  const ctx = ctxFor(c);
+  let block = null;
+  const exPage = findExistingExplorePage(c);
+  if (exPage) {
+    try {
+      const doc = exPage.src ? await ctx.json(exPage.src) : exPage;
+      const found = findExplorerInBlocks(doc.blocks || []);
+      if (found) {
+        block = Object.assign({}, found, {
+          title: found.title || `${c.title} Design Space`,
+          intro: found.intro || doc.intro || '',
+          pareto_default: found.pareto_default ?? 'color',
+          height: 520,
+          table: undefined,
+        });
+      }
+    } catch (e) { /* fall back to catalog-driven explorer */ }
+  }
+  if (!block) {
+    if (!designs.length) {
+      body.innerHTML = `<div class="panel ex-panel"><div class="empty-state">No designs match the current global filters.</div></div>`;
+      return;
+    }
+    block = buildCatalogExplorerBlock(c, designs);
+    if (!block.x || !block.y) {
+      body.innerHTML = `<div class="panel ex-panel"><div class="empty-state">Not enough numeric metrics available for ${esc(c.name)} at the current filter selection.</div></div>`;
+      return;
+    }
+  }
+  body.innerHTML = `<div class="panel ex-panel"></div>`;
+  const host = body.querySelector('.ex-panel');
+  await Blocks.render(host, [block], ctx);
+}
+
 async function renderComponent(main) {
   const meta = CAT.components.find((x) => x.id === S.tab);
-  if (!meta) { main.innerHTML = `<div class="empty-state">Unknown component “${esc(S.tab)}”. <a href="#/">Back to Home</a></div>`; return; }
+  if (!meta) { main.innerHTML = `<div class="empty-state">Unknown component “${esc(S.tab)}”. <a href="#/hierarchy">Back to Hierarchy</a></div>`; return; }
   main.innerHTML = `<div class="empty-state">Loading ${esc(meta.name)}…</div>`;
   const c = await loadComp(S.tab);
   if (S.q) renderGlobals();
   if (S.design) return renderDetail(main, c);
-  const isGallery = S.page === 'gallery';
-  const page = isGallery ? null : (c.pages || []).find((p) => p.id === S.page);
-  if (!isGallery && c.families?.length && !c._fam[S.fam]) S.fam = c.families[0].id;
+  const pageIdRaw = String(S.page || '').toLowerCase();
+  const isGallery = pageIdRaw === 'gallery' || pageIdRaw === 'chip-gallery';
+  const isExplore = ['explore', 'explorer', 'dse', 'design-space', 'design_space'].includes(pageIdRaw);
+  const extraPages = (c.pages || []).filter((p) => !isReservedCompPage(p));
+  const page = (isGallery || isExplore) ? null : extraPages.find((p) => p.id === S.page);
+  if (!isGallery && !isExplore && c.families?.length && !c._fam[S.fam]) S.fam = c.families[0].id;
 
   const allGlobal = c.designs.filter((d) => passGlobal(c, d));
-  const famDesigns = isGallery ? c.designs : c.designs.filter((d) => !c.families?.length || d.family === S.fam);
-  const base = isGallery ? allGlobal : famDesigns.filter((d) => passGlobal(c, d));
+  const famDesigns = (isGallery || isExplore) ? c.designs : c.designs.filter((d) => !c.families?.length || d.family === S.fam);
+  const base = (isGallery || isExplore) ? allGlobal : famDesigns.filter((d) => passGlobal(c, d));
   // axis filters (only axes with >1 value present in this family)
-  const axesUsed = isGallery ? [] : Object.keys(c.axes).filter((ak) => new Set(famDesigns.map((d) => d.axes[ak]).filter((v) => v !== undefined)).size > 1);
-  const list = isGallery ? allGlobal : base.filter((d) => axesUsed.every((ak) => !S.f[ak] || d.axes[ak] === S.f[ak]));
+  const axesUsed = (isGallery || isExplore) ? [] : Object.keys(c.axes).filter((ak) => new Set(famDesigns.map((d) => d.axes[ak]).filter((v) => v !== undefined)).size > 1);
+  const list = (isGallery || isExplore) ? allGlobal : base.filter((d) => axesUsed.every((ak) => !S.f[ak] || d.axes[ak] === S.f[ak]));
   const withStage = list.filter((d) => resolve(d));
   const exact = list.filter((d) => resolve(d, S.stage, false)).length;
   const robust = list.filter((d) => vinfo(d).robust).length;
 
-  const fam = isGallery ? null : c._fam[S.fam];
+  const fam = (isGallery || isExplore) ? null : c._fam[S.fam];
   const famTabs = c.families?.length ? `<div class="subtabs">${c.families.map((f) => {
     const n = c.designs.filter((d) => d.family === f.id && passGlobal(c, d)).length;
     return `<button class="chip ${f.id === S.fam ? 'on' : ''}" data-fam="${esc(f.id)}">${esc(f.label)}<span class="n">${n}</span></button>`;
@@ -2755,7 +3076,13 @@ async function renderComponent(main) {
   const extraStats = (c.stats || []).map((s) => `<div class="stat"><b>${esc(s.value)}</b><span>${esc(s.label)}</span></div>`).join('');
   const { card } = viewCfg(c);
   const sortOpts = [['', 'Generator order'], ...card.flatMap((k) => { const m = c._metric[k]; if (!m) return []; const best = m.better === 'low' ? 'asc' : 'desc'; return [[`${k}:${best}`, `Best ${m.label}`], [`${k}:${best === 'asc' ? 'desc' : 'asc'}`, `Worst ${m.label}`]]; })];
-  const activePageId = isGallery ? 'gallery' : (page ? page.id : '');
+  const activePageId = isGallery ? 'gallery' : isExplore ? 'explore' : (page ? page.id : '');
+  const navTabs = [
+    { id: '', title: 'Catalog' },
+    { id: 'gallery', title: 'Chip Gallery' },
+    { id: 'explore', title: 'Design Space Explorer' },
+    ...extraPages,
+  ];
 
   main.innerHTML = `
     <section class="intro">
@@ -2785,7 +3112,7 @@ async function renderComponent(main) {
         ${extraStats}
       </div>
     </section>
-    <nav class="pagenav">${[{ id: '', title: 'Designs' }, { id: 'gallery', title: 'Chip gallery' }, ...(c.pages || [])].map((p) => `<a href="${tabHref(c.id, '', p.id)}" class="${activePageId === p.id ? 'on' : ''}">${esc(p.title)}</a>`).join('')}</nav>
+    <nav class="pagenav">${navTabs.map((p) => `<a href="${tabHref(c.id, '', p.id)}" class="${activePageId === p.id ? 'on' : ''}">${esc(p.title)}</a>`).join('')}</nav>
     <div id="pagebody">
     ${famTabs}
     <div class="panel">
@@ -2800,6 +3127,11 @@ async function renderComponent(main) {
 
   if (isGallery) {
     renderChipGallery($('#pagebody'), c, allGlobal);
+    return;
+  }
+
+  if (isExplore) {
+    await renderDesignSpaceExplorer($('#pagebody'), c, allGlobal);
     return;
   }
 
@@ -3591,10 +3923,16 @@ async function render() {
   const prevTab = S.tab, prevDesign = S.design, prevPage = S.page;
   const y = window.scrollY;
   S = parseHash();
-  if (S.tab === 'about') {
+  if (S.tab === 'about' || S.tab === 'home') {
     const next = hashFor({ ...S, tab: '', design: '', page: '' });
     if (location.hash !== next) history.replaceState(null, '', next);
     S.tab = '';
+    S.design = '';
+    S.page = '';
+  } else if (S.tab === 'overview') {
+    const next = hashFor({ ...S, tab: 'hierarchy', design: '', page: '' });
+    if (location.hash !== next) history.replaceState(null, '', next);
+    S.tab = 'hierarchy';
     S.design = '';
     S.page = '';
   }
@@ -3603,14 +3941,17 @@ async function render() {
   if (!sameView) limit = PAGE;
   const cur = CAT.components.find((c) => c.id === S.tab);
   document.title = !S.tab ? 'Analog IC DB'
+    : S.tab === 'hierarchy' ? 'Hierarchy · Analog IC DB'
     : S.tab === 'summary' ? 'Summary · Analog IC DB'
     : `${cur ? `${cur.group ? `${cur.group} · ` : ''}${cur.name}` : S.tab} · Analog IC DB`;
   document.body.classList.toggle('home', !S.tab);
+  document.body.classList.toggle('hier-page', S.tab === 'hierarchy');
   renderGlobals();
   renderTabs();
   const main = $('#main');
   try {
     if (!S.tab) await renderHome(main);
+    else if (S.tab === 'hierarchy') await renderHierarchy(main);
     else if (S.tab === 'summary') await renderSummary(main);
     else await renderComponent(main);
     window.scrollTo(0, sameView ? y : 0);
