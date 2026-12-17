@@ -2611,7 +2611,7 @@ async function renderSummary(main) {
     return m ? `${m[2]}/${m[3]}/${m[1]}` : '';
   };
 
-  const renderCard = (it) => {
+  const renderCard = (it, idx) => {
     const { c, rows, withStage, per, cleanCnt, activeTechs } = it;
     const bars = STAGES.map((s, i) => `<div class="sb ${s === S.stage ? 'cur' : ''}"><span>${STAGE_LABEL[s]}</span>
       <div class="track"><div class="fill" style="width:${rows.length ? (100 * per[i]) / rows.length : 0}%"></div></div><span class="num">${per[i]}</span></div>`).join('');
@@ -2620,7 +2620,7 @@ async function renderSummary(main) {
     const sha = c.commit && c.commit !== 'missing' ? String(c.commit).slice(0, 7) : '';
     const dt = fmtDateShort(c.commit_date || c.generated);
     const metaRight = [sha, dt].filter(Boolean).join(' · ');
-    return `<a class="ovcard" href="${tabHref(c.id)}">
+    return `<a class="ovcard" style="--i:${Math.min(idx || 0, 10)}" href="${tabHref(c.id)}">
       <h3>${esc(c.name)}<small>${esc(c.title)}</small></h3>
       <div class="ovmeta">${techPills}${groupPill}${metaRight ? `<span class="ovcommit">${esc(metaRight)}</span>` : ''}</div>
       <p class="ovdesc">${esc(c.summary || '')}</p>
