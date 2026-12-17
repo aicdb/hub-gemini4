@@ -1901,6 +1901,37 @@ def _extract_home_pool(cfg: dict, comp: dict, cid: str, out: Path, story_dir: Pa
     }
 
 
+_EXPLORED_LABEL_RE = re.compile(r"\b(dse|design[- ]space sweep|sweep configurations|explored design points)\b", re.I)
+_EXPLORED_LABEL_SKIP_RE = re.compile(r"feasible|robust|pvt|corner", re.I)
+_EXPLORED_NUM_RE = re.compile(r"(?<![\d.])\d{1,3}(?:,\d{3})+(?![\d,])|(?<![\d.,])\d+(?![\d,])")
+
+
+def _component_explored_points(c_obj: dict) -> int:
+    """True explored design-point count of one component: every design-space-explorer (DSE) /
+    sweep candidate evaluated, including candidates that never got a layout.
+
+    Derived only from the component JSON `stats` (present in local builds and in
+    shard-cache-restored CI builds alike). A stat counts when its label names a DSE / design-space
+    sweep; numbers embedded in the label as "(<variant>: N)" are further explored sets (e.g. the
+    op-amp 200 fF library) and are added. Several matching stats of one component describe the same
+    sweep, so the largest wins (no double counting).
+    """
+    best = 0
+    for s in c_obj.get("stats") or []:
+        label = str(s.get("label") or "")
+        if not _EXPLORED_LABEL_RE.search(label) or _EXPLORED_LABEL_SKIP_RE.search(label):
+            continue
+        val = str(s.get("value") or "").strip()
+        m = _EXPLORED_NUM_RE.fullmatch(val)
+        if not m:
+            continue
+        n = int(val.replace(",", ""))
+        for extra in re.findall(r"\(\s*[^():]+:\s*(\d{1,3}(?:,\d{3})+|\d+)\s*\)", label):
+            n += int(extra.replace(",", ""))
+        best = max(best, n)
+    return best
+
+
 def _compute_db_stats(out: Path, catalog: dict) -> dict:
     """Compute exact real database status counters across all active catalog components."""
     comps = catalog.get("components") or []
@@ -1909,9 +1940,13 @@ def _compute_db_stats(out: Path, catalog: dict) -> dict:
     total_designs = 0
     total_clean = 0
     total_topologies = 0
+    explored_total = 0
+    explored_extra: dict[str, list[int]] = {}
     for c_item in comps:
         cid = c_item.get("id")
         rows = c_item.get("rows") or []
+        n_designs = len(rows)
+        n_explored = 0
         for r in rows:
             t = r[0] if r else None
             if allowed_techs and t and t not in allowed_techs:
@@ -1926,6 +1961,8 @@ def _compute_db_stats(out: Path, catalog: dict) -> dict:
         if cpath.is_file():
             try:
                 c_obj = json.loads(cpath.read_text())
+                n_designs = max(n_designs, len(c_obj.get("designs") or []))
+                n_explored = _component_explored_points(c_obj)
                 axes = c_obj.get("axes") or {}
                 fams = c_obj.get("families") or []
                 topo_ax = axes.get("topology") or axes.get("arch") or axes.get("architecture")
@@ -1938,11 +1975,17 @@ def _compute_db_stats(out: Path, catalog: dict) -> dict:
             except Exception:  # noqa: BLE001
                 nf = 1
         total_topologies += nf
+        explored_total += max(n_designs, n_explored)
+        if n_explored > n_designs:
+            explored_extra[cid] = [n_designs, n_explored]
+    print("explored design points (max(designs, DSE/sweep) per component): " + ", ".join(
+        f"{k}={v[1]:,} (catalog {v[0]:,})" for k, v in sorted(explored_extra.items())) + f" => total {explored_total:,}")
     return {
         "pdks": len(seen_techs) or len(allowed_techs),
         "categories": len(comps),
         "topologies": total_topologies,
         "designPoints": total_designs,
+        "exploredDesignPoints": explored_total,
         "validatedLayouts": total_clean,
     }
 

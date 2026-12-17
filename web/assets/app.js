@@ -3292,6 +3292,85 @@ function hsMachineFlowSvg(vertical, anim) {
   return `<svg class="hs-flow-svg ${vertical ? 'is-v' : 'is-h'}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Machine analog design flow: circuit knowledge feeds LLM agents that generate three schematics with two layout variants each, batch simulation and automated screening fill a valid design database; a new chip spec then goes through data-driven design, a draft assembled from database cells, iterative refinement and final GDS">${hfMarkers(id)}${wires}${dots}${nodes}</svg>`;
 }
 
+// Frustrated engineer (adapted from the project illustration): scratches their head while the simulated step response
+// (solid) keeps missing the target (dashed). All colours come from the theme palette via .hs-eng classes.
+function hsEngineerSvg() {
+  return `<svg class="hs-eng" viewBox="-6 -4 716 336" role="img" aria-label="A frustrated engineer scratches their head while comparing a schematic with a simulated step response that misses its target">
+<g id="engineer-at-workstation">
+<g id="display" transform="translate(36 0) scale(1) scale(0.956 1)">
+<path class="f-mut" d="M505 234H577L585 309H497Z"/>
+<rect class="f-hw" x="462" y="305" width="158" height="14" rx="7"/>
+<rect class="f-hw" x="387" y="43" width="309" height="221" rx="15"/>
+<rect class="f-paper" x="397" y="54" width="289" height="184" rx="7"/>
+<rect class="f-sf" x="397" y="54" width="289" height="21" rx="5"/>
+<path class="s-key" stroke-width="2" d="M398 75L685 75"/>
+<ellipse class="f-swt eg-blink" cx="413" cy="65" rx="3.5" ry="3.5"/>
+<ellipse class="f-mut" cx="427" cy="65" rx="3.5" ry="3.5"/>
+<ellipse class="f-dot2" cx="441" cy="65" rx="3.5" ry="3.5"/>
+<ellipse class="f-dot3" cx="541" cy="251" rx="3.7" ry="3.7"/>
+<path class="s-key" stroke-width="2" d="M543 91L543 221"/>
+<g id="feedback-amplifier" transform="translate(410 93) scale(1)">
+<path class="f-soft s-ink" stroke-width="4" d="M32 2V66L92 34Z"/>
+<path class="s-ink" stroke-width="3.5" d="M40 21H51M45.5 15.5V26.5M40 47H51"/>
+<path class="s-ink" stroke-width="3.5" d="M2 21H32M32 47H14V74H42M80 74H105V34M92 34H118M14 74V82M14 105V112M4 112H24M8 118H20"/>
+<path class="s-acc" stroke-width="3.6" d="M42 74L46 67L52 81L58 67L64 81L70 67L76 81L80 74M14 82L9 85L19 90L9 96L19 101L14 105"/>
+<ellipse class="f-ink" cx="105" cy="34" rx="4.3" ry="4.3"/>
+<ellipse class="f-ink" cx="14" cy="74" rx="4.3" ry="4.3"/>
+<ellipse class="f-paper s-acc" stroke-width="3" cx="2" cy="21" rx="4" ry="4"/>
+<ellipse class="f-paper s-acc" stroke-width="3" cx="118" cy="34" rx="4" ry="4"/>
+</g>
+<g class="eg-resp" id="transient-response" transform="translate(557 100) scale(1)">
+<rect class="f-band" x="0" y="26" width="113" height="15" rx="0"/>
+<path class="s-ink" stroke-width="3.9" d="M0 0V106H115"/>
+<path class="s-mut" stroke-width="3.5" d="M2 90H19V34H113" stroke-dasharray="5 7"/>
+<path class="s-acc" stroke-width="5" d="M2 90H14C23 90 22 5 35 5C48 5 43 51 56 51C68 51 66 25 79 29S90 37 112 34" pathLength="1"/>
+</g>
+</g>
+<g id="engineer">
+<g id="right-forearm">
+<path class="f-skin" d="M20 150C10 131 17 116 33 104C48 92 65 84 84 64L109 58L113 82C99 103 92 113 67 141L47 168Z"/>
+</g>
+<path class="f-swt" d="M86 106Q120 152 165 157L220 158C299 152 349 168 371 227Q347 249 298 257L289 318H90L104 244Q47 223 7 153Q34 121 86 106Z"/>
+<path class="s-acc" stroke-width="5" d="M105 244Q118 212 108 198M297 252Q290 218 267 207"/>
+<path class="s-acc" stroke-width="4" d="M24 171Q48 141 96 124M296 228Q325 204 359 209"/>
+<path class="f-acc" d="M146 154Q188 141 232 157C237 206 153 198 146 154Z"/>
+<path class="f-skin" d="M171 115L158 159Q164 179 197 182Q214 183 223 166L216 114Z"/>
+<g class="eg-head" id="engineer-expression" transform="rotate(7 204 101)">
+<path class="f-hair" d="M158 143Q118 123 125 86Q114 64 129 46Q141 27 168 31Q183 12 209 18Q220 19 230 29C257 19 282 44 267 67Q262 76 244 78L184 142Z"/>
+<path class="f-skin" d="M168 85C172 45 229 39 245 63L251 98L262 112Q266 119 252 119L250 136C246 154 225 158 195 145L180 137L168 116Z"/>
+<path class="f-hair" d="M143 99Q131 57 169 40Q236 10 259 66Q230 72 206 54Q204 74 182 83L177 107L156 116Z"/>
+<ellipse class="f-skin" cx="165" cy="109" rx="14.5" ry="14.5"/>
+<path class="s-hair" stroke-width="3" d="M159 108Q165 101 170 112"/>
+<path class="s-hair" stroke-width="4.5" d="M176 102L195 98M228 96H236"/>
+<ellipse class="f-white s-hair" stroke-width="4.4" cx="209" cy="99" rx="17.8" ry="17.8"/>
+<ellipse class="f-white s-hair" stroke-width="4.4" cx="249" cy="98" rx="13" ry="16"/>
+<ellipse class="f-hair" cx="216" cy="100" rx="3.8" ry="5.4"/>
+<ellipse class="f-hair" cx="254" cy="99" rx="3.4" ry="5"/>
+<path class="s-hair" stroke-width="3.9" d="M194 78L209 72M239 73L251 77M221 134Q229 127 238 131"/>
+</g>
+<g class="eg-scratch" id="right-hand-scratching">
+<path class="f-skin2" d="M105 51L121 36L139 28L144 34L149 43C153 48 151 53 145 57L135 66L110 54Z"/>
+<path class="f-skin" d="M74 74C92 56 97 43 110 34L130 21C135 18 138 18 143 20L157 25C161 27 162 29 163 33L166 42C167 49 159 50 156 45L152 37Q151 35 148 34L140 32Q137 31 134 34L124 43C127 42 131 42 134 44L144 50Q149 53 145 58Q143 61 139 62Q141 68 134 72L130 74Q129 80 123 82Q112 85 102 98Z"/>
+<path class="f-hair" d="M109 49C115 45 121 42 126 42C131 41 136 45 143 49L139 48.3C134 46 130 43 126 44Q120 45 111 51Q108 52 109 49Z"/>
+<path class="f-hair" d="M109 58C113 55 118 52 123 54L134 58Q138 60 139 62L136 61L123 56Q119 54.5 111 60Q108 61 109 58Z"/>
+<path class="f-hair" d="M108 67Q114 62 120 65L127 69Q130 71 130 74L127 72L119 67Q115 65 110 69Q107 70 108 67Z"/>
+<path class="s-glint" stroke-width="2.15" d="M175 38Q177 42 175 47M182 36Q184 40 183 44"/>
+</g>
+</g>
+<g id="keyboard">
+<path class="f-hw" d="M184 272H394L435 317H148Z"/>
+<path class="" class="eg-keys" d="M190 280h11v5h-11zM207 280h11v5h-11zM224 280h11v5h-11zM241 280h11v5h-11zM258 280h11v5h-11zM275 280h11v5h-11zM292 280h11v5h-11zM309 280h11v5h-11zM326 280h11v5h-11zM343 280h11v5h-11zM360 280h11v5h-11zM377 280h11v5h-11zM181 291h11v5h-11zM198 291h11v5h-11zM215 291h11v5h-11zM232 291h11v5h-11zM249 291h11v5h-11zM266 291h11v5h-11zM283 291h11v5h-11zM300 291h11v5h-11zM317 291h11v5h-11zM334 291h11v5h-11zM351 291h11v5h-11zM368 291h11v5h-11zM385 291h11v5h-11zM172 302h11v5h-11zM189 302h11v5h-11zM206 302h11v5h-11zM223 302h11v5h-11zM240 302h11v5h-11zM257 302h11v5h-11zM274 302h11v5h-11zM291 302h11v5h-11zM308 302h11v5h-11zM325 302h11v5h-11zM342 302h11v5h-11zM359 302h11v5h-11zM376 302h11v5h-11zM393 302h11v5h-11z"/>
+</g>
+<g id="left-hand-on-keyboard">
+<path class="f-skin2" d="M239 249L212 254Q204 255 201 259L188 274C184 280 191 286 197 281L211 272L243 263Z"/>
+<path class="f-skin" d="M302 234C325 217 355 213 369 221C384 234 382 257 366 267C348 278 316 274 289 273Q272 271 264 274L258 278Q255 281 253 287C250 294 242 291 243 285L245 278L241 281Q239 282 239 286L236 294C234 301 225 299 226 292L229 277L223 284L220 296C218 302 209 302 209 294L211 279L216 270L211 274L205 286C202 293 193 290 195 282L199 270Q201 264 205 261L228 244C234 240 243 236 251 237L272 241C285 244 298 240 308 238Q304 237 302 234Z"/>
+<path class="s-hair" stroke-width="2.15" d="M214.3 272Q222 262 234 259M228 278.2Q234 270 245 266M244 279Q249 273 255 272"/>
+</g>
+<rect class="f-hw" x="7" y="317" width="692" height="7.5" rx="3.75"/>
+</g>
+</svg>`;
+}
+
 function hsIntroPagesHtml(anim) {
   return `
           <div class="hs-ipage hs-hero" id="hs-hero" aria-label="AICDB title">
@@ -3306,10 +3385,13 @@ function hsIntroPagesHtml(anim) {
 
           <div class="hs-ipage hs-flow" id="hs-human" aria-hidden="true">
             <div class="hs-flow-inner">
-              <header class="hs-flow-head">
-                <div class="hs-eyebrow">Conventional Flow · Iterative</div>
-                <h2 class="hs-flow-title">Human Design Process</h2>
-                <p class="hs-flow-sub">One target at a time: every new spec walks the whole cycle by hand, and every miss sends it back.</p>
+              <header class="hs-flow-head hs-flow-head-eng">
+                <div class="hs-eng-wrap">${hsEngineerSvg()}</div>
+                <div class="hs-flow-head-txt">
+                  <div class="hs-eyebrow">Conventional Flow · Iterative</div>
+                  <h2 class="hs-flow-title">Human Design Process</h2>
+                  <p class="hs-flow-sub">One target at a time: every new spec walks the whole cycle by hand, and every miss sends it back.</p>
+                </div>
               </header>
               <figure class="hs-flow-fig">
                 <figcaption class="hs-flow-cap">Design cycle, repeated for every target</figcaption>
@@ -3522,7 +3604,7 @@ async function renderHome(main) {
     { val: dbStats.pdks, lbl: 'PDKs' },
     { val: dbStats.categories, lbl: 'Categories' },
     { val: dbStats.topologies, lbl: 'Topologies' },
-    { val: dbStats.designPoints, lbl: 'Explored Design Points' },
+    { val: dbStats.exploredDesignPoints || dbStats.designPoints, lbl: 'Explored Design Points' },
     { val: dbStats.validatedLayouts, lbl: 'Validated Tape-out Ready Layouts' },
   ];
 
