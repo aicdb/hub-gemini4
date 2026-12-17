@@ -2751,13 +2751,14 @@ async function renderSummary(main) {
     const list = byTier.get(tn);
     const ordered = [...list.filter((it) => !it.c.group), ...list.filter((it) => it.c.group)];
     const tierDesigns = ordered.reduce((a, it) => a + it.withStage.length, 0);
+    const gridCls = ordered.length === 1 ? 'ovgrid ovgrid-1' : ordered.length === 3 ? 'ovgrid ovgrid-3' : 'ovgrid';
     return `<section class="sum-tier">
       <div class="sum-tier-head">
         <span class="sum-tier-tag">TIER ${tn}</span>
         <h2>${esc(TIER_NAME[tn] || `Tier ${tn}`)}</h2>
         <span class="subtle">${esc(TIER_SUB[tn] || '')} · ${ordered.length} generator${ordered.length === 1 ? '' : 's'} · ${tierDesigns.toLocaleString('en-US')} shown</span>
       </div>
-      <div class="ovgrid">${ordered.map(renderCard).join('')}</div>
+      <div class="${gridCls}">${ordered.map(renderCard).join('')}</div>
     </section>`;
   }).join('');
 
@@ -3842,7 +3843,7 @@ function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
   if (buckets.waveforms.length) {
     const wbs = buckets.waveforms;
     const distinctSlots = (list) => new Set((list || []).map((k, idx) => k?.alt || `#${idx}`)).size;
-    // Promote 2..4 distinct rich multi-block non-collapsed analysis sections (e.g. serdes-top) into parallel tabs
+    // Promote 2..4 distinct rich multi-block non-collapsed analysis sections into parallel tabs
     const allRich = wbs.length >= 2 && wbs.length <= 4 && wbs.every((b) => (
       b.type === 'section' && !b.collapsed && b.title && distinctSlots(b.blocks) >= 2
     ));

@@ -463,6 +463,17 @@ main { max-width: 1600px; margin: 0 auto; padding: 22px 24px 60px; }
   column-count: 2; column-gap: 14px;
   padding: 2px 2px 0;
 }
+.ovgrid.ovgrid-1 {
+  display: grid; column-count: auto;
+  grid-template-columns: 1fr; gap: 14px;
+}
+.ovgrid.ovgrid-3 {
+  display: grid; column-count: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+  align-items: stretch;
+}
+.ovgrid.ovgrid-1 .ovcard, .ovgrid.ovgrid-3 .ovcard { margin-bottom: 0; }
+.ovgrid.ovgrid-3 .ovcard:nth-child(3) { grid-column: 1 / -1; }
 .ovcard {
   position: relative; overflow: hidden;
   display: flex; flex-direction: column; gap: 10px;
@@ -681,6 +692,7 @@ footer .buildinfo { font-size: 11.5px; }
 
 @media (max-width: 1060px) {
   .ovgrid { column-count: 1; }
+  .ovgrid.ovgrid-3 { grid-template-columns: 1fr; }
 }
 @media (max-width: 640px) {
   .ovbody { flex-direction: column; gap: 10px; }
