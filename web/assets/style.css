@@ -696,9 +696,9 @@ footer .buildinfo { font-size: 11.5px; }
 }
 @media (max-width: 640px) {
   .ovbody { flex-direction: column; gap: 10px; }
-  .ovthumb { flex: none; width: 100%; height: 148px; }
-  .ovfoot { flex-direction: column; align-items: stretch; }
-  .stagebars { max-width: none; min-width: 0; }
+  .ovthumb { flex: none; width: 168px; height: 168px; max-width: 100%; align-self: center; }
+  .ovfoot { flex-direction: column; align-items: stretch; gap: 8px; }
+  .stagebars { flex: 0 0 auto; max-width: none; min-width: 0; gap: 4px; }
 }
 
 @media (max-width: 900px) {
