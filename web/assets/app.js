@@ -319,14 +319,13 @@ function resolve(d, stage = S.stage, fb = S.fb === '1') {
   }
   return null;
 }
-function resolveMask(mask, robustMask, verMask = mask) {
-  const ord = stageOrder(S.stage, S.fb === '1');
+function resolveMask(mask, robustMask, verMask = mask, ord = stageOrder()) {
   for (let k = 0; k < ord.length; k++) {
     const i = ord[k];
     if (!(mask & (1 << i))) continue;
     for (let m = k; m < ord.length; m++) {
       const j = ord[m];
-      if (verMask & (1 << j)) return { i, robust: !!(robustMask & (1 << j)) };
+      if (verMask & (1 << j)) return { i, robust: !!(robustMask & (1 << j)), verdictStage: j };
     }
     return { i, robust: false };
   }
@@ -434,15 +433,6 @@ function passGlobalNoVdd(c, d) {
     const t = designText(c, d);
     if (!S.q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => t.includes(w))) return false;
   }
-  return true;
-}
-function passGlobalRow(row) {
-  const [tech, vdd, , mask, phys, robust, verMask = mask] = row;
-  if (CAT.technologies && tech && !(tech in CAT.technologies)) return false;
-  if (S.tech && tech !== S.tech) return false;
-  if (!passVddVal(vdd, S.vdd, tech)) return false;
-  if (S.ver === 'clean' && !phys) return false;
-  if (S.ver === 'robust') { const r = resolveMask(mask, robust, verMask); if (!r || !r.robust) return false; }
   return true;
 }
 function designText(c, d) {
@@ -776,7 +766,7 @@ function renderGlobals() {
     renderGlobals();
   };
   segButtons($('#g-ver'), [['', 'All'], ['clean', 'DRC+LVS', 'DRC and LVS clean layout'],
-    ['robust', 'PVT-robust', "Meets the generator's own PVT/MC criterion at the selected stage"]], S.ver, 'ver');
+    ['robust', 'PVT-robust', "Meets the generator's PVT/MC criterion. Earlier verdicts are used only when enabled and no verdict is available at the selected or higher stages."]], S.ver, 'ver');
 
   const q = $('#g-q');
   if (document.activeElement !== q) q.value = S.q;
@@ -785,7 +775,7 @@ function renderGlobals() {
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 /** the one design count used everywhere (nav badges, overview cards, hierarchy nodes) */
-const shownRows = (c) => c.rows.filter((r) => passGlobalRow(r) && resolveMask(r[3], r[5], r[6] ?? r[3]));
+const shownRows = (c) => c.rows.filter((r) => passVddVal(r[1], S.vdd, r[0]) && passGlobalRowNoVdd(r));
 const HIER_EXPANDED_GROUPS = new Set(['Aux blocks']);
 const HIER_MERGED_GROUPS = {
   'aux-dco_vco': 'DCOs & VCOs',
@@ -2524,18 +2514,40 @@ function hierarchyHtml() {
 })();
 
 /* ------------------------------------------------------------------ home & summary */
-function catalogStats() {
-  let total = 0, shown = 0, exact = 0, clean = 0;
-  for (const c of CAT.components) {
-    const rows = c.rows.filter((r) => (!CAT.technologies || !r[0] || r[0] in CAT.technologies) && (!S.tech || r[0] === S.tech) && passVddVal(r[1], S.vdd, r[0]));
-    const pass = rows.filter(passGlobalRow);
-    const withStage = pass.filter((r) => resolveMask(r[3], r[5], r[6] ?? r[3]));
-    total += rows.length;
-    shown += withStage.length;
-    clean += rows.filter((r) => r[4]).length;
-    exact += rows.filter((r) => (r[3] >> STAGES.indexOf(S.stage)) !== 0).length;
+// Physical checks, simulation coverage and PVT verdicts are independent.
+// A higher stage can satisfy a filter, but it is not a result at a lower stage.
+function verificationStats(rows, stage, fallback) {
+  const order = stageOrder(stage, fallback);
+  const perStage = STAGES.map(() => 0);
+  let clean = 0, assessed = 0, robust = 0, earlier = 0;
+  for (const [, , , mask, physical, robustMask, verdictMask] of rows) {
+    if (physical) clean++;
+    for (let i = 0; i < STAGES.length; i++) if (mask & (1 << i)) perStage[i]++;
+    const result = resolveMask(mask, robustMask, verdictMask ?? mask, order);
+    if (result?.verdictStage != null) assessed++;
+    if (result?.robust) {
+      robust++;
+      if (result.verdictStage < order[0]) earlier++;
+    }
   }
-  return { total, shown, exact, clean };
+  return { total: rows.length, clean, full: perStage[STAGES.indexOf('full')], assessed, robust, earlier, perStage };
+}
+
+function overviewStatsHtml(rows) {
+  const { total, clean, full, assessed, robust, earlier } = verificationStats(rows, S.stage, S.fb === '1');
+  const fallbackNote = earlier
+    ? ` ${earlier.toLocaleString('en-US')} PVT ${earlier === 1 ? 'pass uses' : 'passes use'} an earlier stage.`
+    : '';
+  const missingNote = assessed < total
+    ? ` ${(total - assessed).toLocaleString('en-US')} ${total - assessed === 1 ? 'design has' : 'designs have'} no PVT verdict at the eligible stages.`
+    : '';
+  return `<div class="stats stats-4">
+    <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs shown</span></div>
+    <div class="stat"><b>${clean.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
+    <div class="stat"><b>${full.toLocaleString('en-US')}</b><span>full post-PEX results</span></div>
+    <div class="stat"><b>${robust.toLocaleString('en-US')}</b><span>PVT-robust</span></div>
+  </div>
+  <p class="verification-note">Full post-PEX includes designs with passing or failing simulation results. PVT criteria vary by generator.${fallbackNote}${missingNote}</p>`;
 }
 
 function cleanupHomeStory() {
@@ -3204,7 +3216,7 @@ function hsMachineFlowSvg(vertical, anim) {
       { icon: 'pareto', t: ['Data-Driven', 'Design'], d: [] },
       { icon: 'draft', t: ['Draft Design'], d: ['(Assembled from', 'Database Cells)'] },
       { icon: 'refine', t: ['Iterative', 'Refine'], d: [] },
-      { icon: 'layers', t: ['Final GDS'], d: ['Tape-out ready'], final: true },
+      { icon: 'layers', t: ['GDS export'], d: ['For signoff'], final: true },
     ];
     nodes += BOT.map((b, i) => {
       const x = BX(i), fin = !!b.final, acc = i === 1 || i === 2;
@@ -3277,7 +3289,7 @@ function hsMachineFlowSvg(vertical, anim) {
       { x: RX[1], y: R1, t: ['Data-Driven', 'Design'], d: '', acc: true },
       { x: RX[2], y: R1, t: ['Draft Design'], d: 'from DB cells', acc: true },
       { x: RX[2], y: R2, t: ['Iterative', 'Refine'], d: '' },
-      { x: RX[1], y: R2, t: ['Final GDS'], d: 'Tape-out ready', final: true },
+      { x: RX[1], y: R2, t: ['GDS export'], d: 'For signoff', final: true },
     ];
     nodes += ROWC.map((b, i) => {
       const fin = !!b.final;
@@ -3422,7 +3434,7 @@ function hsIntroPagesHtml(anim) {
                 <li><b>Parallel generation.</b> LLM agents size known topologies into many schematics, each expanded into several layout variants at once.</li>
                 <li><b>One-pass screening.</b> A single batch of post-PEX simulations checks every variant; only DRC/LVS-clean, on-spec cells enter the Valid Design Database.</li>
                 <li><b>Pareto-driven assembly.</b> A new chip spec picks cells from the database Pareto front and composes them hierarchically into a draft.</li>
-                <li><b>Targeted refinement.</b> A short, focused refine loop closes the remaining gap and exports tape-out-ready GDS.</li>
+                <li><b>Targeted refinement.</b> The flow refines the assembled design and exports GDS for signoff checks.</li>
               </ul>
             </div>
           </div>`;
@@ -3462,26 +3474,6 @@ function hsRenderCardInner(st) {
         <a class="hs-cta" href="${esc(st.href)}">${esc(st.ctaLabel || 'Open Design')} ${HS_ARROW_SVG}</a>
         <a class="hs-link-sub" href="${tabHref('hierarchy')}">Full hierarchy</a>
       </div>`;
-}
-
-function hsDbStatsFallback(story) {
-  const s = story?.dbStats;
-  if (s && s.pdks > 0 && s.categories > 0 && s.designPoints > 0) return s;
-  const comps = CAT?.components || [];
-  let designPoints = 0, validatedLayouts = 0;
-  for (const c of comps) {
-    for (const r of c.rows || []) {
-      designPoints += 1;
-      if (r[4]) validatedLayouts += 1;
-    }
-  }
-  return {
-    pdks: Object.keys(CAT?.technologies || {}).length || 5,
-    categories: comps.length,
-    topologies: s?.topologies || comps.length,
-    designPoints,
-    validatedLayouts,
-  };
 }
 
 function hsInitialCandIdx(candidates) {
@@ -3544,7 +3536,9 @@ async function renderHome(main) {
   const tiPoolItems = tiPool.items || [];
   const totalSw = swPool.totalSwitchDesigns || swPool.totalDesigns || poolItems.length;
   const totalTi = tiPool.totalTiDesigns || tiPool.totalDesigns || tiPoolItems.length;
-  const dbStats = hsDbStatsFallback(story);
+  // Home always describes the complete catalog, even when returning from a filtered view.
+  const dbStats = story.dbStats || {};
+  const coverage = verificationStats(CAT.components.flatMap((c) => c.rows), 'full', false);
 
   const isMobInit = typeof window !== 'undefined' && window.innerWidth <= 900;
   const swCols = isMobInit ? 8 : (swPool.cols || 10);
@@ -3602,12 +3596,12 @@ async function renderHome(main) {
       </button>`).join('');
 
   const dbStatusCards = [
-    { val: dbStats.pdks, lbl: 'PDKs' },
-    { val: dbStats.categories, lbl: 'Categories' },
-    { val: dbStats.topologies, lbl: 'Topologies' },
-    { val: dbStats.exploredDesignPoints || dbStats.designPoints, lbl: 'Explored Design Points' },
-    { val: dbStats.validatedLayouts, lbl: 'Validated Tape-out Ready Layouts' },
-  ];
+    { val: dbStats.exploredDesignPoints, lbl: 'Explored Design Points' },
+    { val: coverage.total, lbl: 'Catalog Entries' },
+    { val: coverage.clean, lbl: 'DRC + LVS Clean Layouts' },
+    { val: coverage.full, lbl: 'Full Post-PEX Results' },
+    { val: coverage.robust, lbl: 'PVT-Robust at Full Post-PEX' },
+  ].filter((item) => item.val != null);
 
   const openingSubline = (tiSt) => {
     const ch = tiSt?.mChannels || 8;
@@ -3690,12 +3684,12 @@ async function renderHome(main) {
           <!-- Page 5: Continue Exploring Analog IC DB + Live Database Status -->
           <div class="hs-explore-wrap" id="hs-explore-wrap" aria-hidden="true">
             <div class="hs-explore-card">
-              <div class="hs-eyebrow">Verified Across ${dbStats.pdks} Open &amp; Commercial PDKs</div>
-              <h2 class="hs-explore-title">Continue Exploring Analog IC DB</h2>
-              <p class="hs-explore-sub">Inspect the complete multi-tier dependency graph connecting every building block to full-chip systems, or browse all ${dbStats.categories} layout-verified analog and mixed-signal generators.</p>
+              <div class="hs-eyebrow">${Object.keys(CAT.technologies || {}).length} PDKs · ${CAT.components.length} generators${dbStats.topologies ? ` · ${Number(dbStats.topologies).toLocaleString('en-US')} topologies` : ''}</div>
+              <h2 class="hs-explore-title">Explore Analog IC DB</h2>
+              <p class="hs-explore-sub">These counts cover the entire catalog. Each generator defines its own PVT criteria.</p>
               <div class="hs-explore-actions">
                 <a class="hs-cta hs-explore-cta" href="${tabHref('hierarchy')}">Explore Block Hierarchy ${HS_ARROW_SVG}</a>
-                <a class="hs-cta hs-cta-sec" href="${tabHref('summary')}">Browse All ${dbStats.categories} Generators</a>
+                <a class="hs-cta hs-cta-sec" href="${tabHref('summary')}">Browse All ${CAT.components.length} Generators</a>
               </div>
               <div class="hs-db-status" aria-label="Database status">
                 ${dbStatusCards.map((it) => `
@@ -4403,7 +4397,7 @@ async function renderHome(main) {
 
 async function renderHierarchy(main) {
   if (S.q) return renderSearch(main);
-  const { total, exact, clean } = catalogStats();
+  const visible = CAT.components.map(shownRows).filter((rows) => rows.length);
   const techList = Object.keys(CAT.technologies || {}).map(techShort);
   const techTxt = techList.length ? ` across ${techList.length} process technologies (${techList.join(', ')})` : '';
   main.innerHTML = `
@@ -4411,19 +4405,12 @@ async function renderHierarchy(main) {
       <div>
         <div class="ov-head">
           <h1>${esc(CAT.site?.title || 'Analog IC DB')}</h1>
-          <div class="eyebrow">${esc(CAT.site?.subtitle || '')}</div>
+          <div class="eyebrow">${visible.length} of ${CAT.components.length} generators shown</div>
         </div>
-        <p>Unified catalog of ${CAT.components.length} automatically generated, layout-verified analog and mixed-signal IP generators${esc(techTxt)}.
-        The global options bar above filters technology, simulation stage, supply voltage (defaulting to each PDK&rsquo;s thin-gate rail, or single/ranged V<sub>DD</sub>),
-        verification status, and search across every page. Click any block in the hierarchy below to explore its catalog, Chip Gallery, Design Space Explorer, and post-PEX evidence,
-        or browse every generator on the <a href="${tabHref('summary')}">Summary</a> page.</p>
+        <p>Explore how analog and mixed-signal blocks fit together${esc(techTxt)}.
+        Select a block to see its designs and verification results, or browse the <a href="${tabHref('summary')}">Summary</a>.</p>
       </div>
-      <div class="stats stats-4">
-        <div class="stat"><b>${CAT.components.length}</b><span>component types</span></div>
-        <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs${S.tech || (S.vdd && S.vdd !== 'all') ? ' (filtered)' : ''}</span></div>
-        <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''} results</span></div>
-        <div class="stat"><b>${clean.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
-      </div>
+      ${overviewStatsHtml(visible.flat())}
     </section>
     ${hierarchyHtml()}`;
 }
@@ -4522,33 +4509,19 @@ async function renderSummary(main) {
   const tierOf = catalogComponentTiers();
   const techOrder = Object.keys(CAT.technologies || {});
   const qWords = S.q ? S.q.toLowerCase().split(/\s+/).filter(Boolean) : [];
-  const narrowFilter = Boolean(S.tech || S.ver || (S.vdd && S.vdd !== 'all') || S.fb === '0' || qWords.length);
-
-  const items = CAT.components.map((c) => {
-    const rows = c.rows.filter((r) => (!CAT.technologies || !r[0] || r[0] in CAT.technologies) && (!S.tech || r[0] === S.tech) && passVddVal(r[1], S.vdd, r[0]));
-    const pass = rows.filter(passGlobalRow);
-    const withStage = pass.filter((r) => resolveMask(r[3], r[5], r[6] ?? r[3]));
-    const per = STAGES.map((_, i) => rows.filter((r) => (r[3] >> i) !== 0).length);
-    const cleanCnt = rows.filter((r) => r[4]).length;
-    const exactCnt = rows.filter((r) => (r[3] >> STAGES.indexOf(S.stage)) !== 0).length;
-    const activeTechs = [...new Set((rows.length ? rows : c.rows).map((r) => r[0]).filter((t) => t && (!CAT.technologies || t in CAT.technologies)))]
+  const visible = CAT.components.map((c) => {
+    const rows = shownRows(c);
+    const activeTechs = [...new Set(rows.map((r) => r[0]).filter(Boolean))]
       .sort((a, b) => (techOrder.indexOf(a) + 1 || 99) - (techOrder.indexOf(b) + 1 || 99));
     const searchBlob = [c.id, c.name, c.title, c.summary || '', c.group || '', c.repo || '', ...activeTechs.map(techLabel)].join(' ').toLowerCase();
     const matchesQ = !qWords.length || qWords.every((w) => searchBlob.includes(w));
-    return { c, tier: tierOf.get(c.id) || 1, rows, withStage, per, cleanCnt, exactCnt, activeTechs, matchesQ };
-  });
+    return { c, tier: tierOf.get(c.id) || 1, rows, activeTechs, matchesQ };
+  }).filter((it) => it.matchesQ && it.rows.length);
 
-  if (qWords.length && !items.some((it) => it.matchesQ && it.withStage.length > 0)) {
+  if (qWords.length && !visible.length) {
     return renderSearch(main);
   }
 
-  const visible = narrowFilter
-    ? items.filter((it) => it.matchesQ && it.withStage.length > 0)
-    : items;
-
-  const total = visible.reduce((a, it) => a + it.rows.length, 0);
-  const exact = visible.reduce((a, it) => a + it.exactCnt, 0);
-  const clean = visible.reduce((a, it) => a + it.cleanCnt, 0);
   const TIER_NAME = { 3: 'IP', 2: 'Module', 1: 'Building blocks' };
   const TIER_SUB = {
     3: 'Subsystem & macro IP cores',
@@ -4570,9 +4543,10 @@ async function renderSummary(main) {
   };
 
   const renderCard = (it, idx) => {
-    const { c, rows, withStage, per, cleanCnt, activeTechs } = it;
-    const bars = STAGES.map((s, i) => `<div class="sb ${s === S.stage ? 'cur' : ''}"><span>${STAGE_LABEL[s]}</span>
-      <div class="track"><div class="fill" style="width:${rows.length ? (100 * per[i]) / rows.length : 0}%"></div></div><span class="num">${per[i]}</span></div>`).join('');
+    const { c, rows, activeTechs } = it;
+    const { total, clean, assessed, robust, perStage } = verificationStats(rows, S.stage, S.fb === '1');
+    const bars = STAGES.map((s, i) => `<div class="sb ${s === S.stage ? 'cur' : ''}" title="Designs with results at this stage"><span>${STAGE_LABEL[s]}</span>
+      <div class="track"><div class="fill" style="width:${100 * perStage[i] / total}%"></div></div><span class="num">${perStage[i]}</span></div>`).join('');
     const techPills = activeTechs.map((t) => `<span class="badge">${esc(techShort(t))}</span>`).join('');
     const groupPill = c.group ? `<span class="badge tag">${esc(c.group)}</span>` : '';
     const sha = c.commit && c.commit !== 'missing' ? String(c.commit).slice(0, 7) : '';
@@ -4601,8 +4575,9 @@ async function renderSummary(main) {
         </div>
       </div>
       <div class="ovfoot">
-        <div class="ovnums"><div><b>${withStage.length.toLocaleString('en-US')}</b>shown</div><div><b>${rows.length.toLocaleString('en-US')}</b>designs</div>
-          <div><b>${cleanCnt.toLocaleString('en-US')}</b>DRC+LVS clean</div>${c.families?.length ? `<div><b>${c.families.length}</b>families</div>` : ''}</div>
+        <div class="ovnums"><div><b>${total.toLocaleString('en-US')}</b>shown</div>
+          <div><b>${clean.toLocaleString('en-US')}</b>DRC + LVS clean</div>
+          <div>${assessed ? `<b>${robust.toLocaleString('en-US')}</b>PVT-robust` : '<b>—</b>No PVT verdict'}</div>${c.families?.length ? `<div><b>${c.families.length}</b>families</div>` : ''}</div>
         <div class="stagebars">${bars}</div>
       </div>
     </a>`;
@@ -4611,7 +4586,7 @@ async function renderSummary(main) {
   const sections = tierNums.map((tn) => {
     const list = byTier.get(tn);
     const ordered = [...list.filter((it) => !it.c.group), ...list.filter((it) => it.c.group)];
-    const tierDesigns = ordered.reduce((a, it) => a + it.withStage.length, 0);
+    const tierDesigns = ordered.reduce((a, it) => a + it.rows.length, 0);
     const gridCls = ordered.length === 1 ? 'ovgrid ovgrid-1' : ordered.length === 3 ? 'ovgrid ovgrid-3' : 'ovgrid';
     return `<section class="sum-tier">
       <div class="sum-tier-head">
@@ -4623,7 +4598,6 @@ async function renderSummary(main) {
     </section>`;
   }).join('');
 
-  const techFull = techOrder.map((t) => techLabel(t)).join(', ');
   const searchBar = qWords.length
     ? `<div class="sum-search-bar"><span>Showing <b>${visible.length}</b> generator${visible.length === 1 ? '' : 's'} matching “${esc(S.q)}”.</span><button type="button" class="plain" id="sum-deep-search">Search individual designs for “${esc(S.q)}”</button></div>`
     : '';
@@ -4633,19 +4607,12 @@ async function renderSummary(main) {
       <div>
         <div class="ov-head">
           <h1>Summary</h1>
-          <div class="eyebrow">All ${CAT.components.length} generators across ${techOrder.length} PDKs</div>
+          <div class="eyebrow">${visible.length} of ${CAT.components.length} generators shown</div>
         </div>
-        <p>Complete catalog of all ${CAT.components.length} automatically generated, layout-verified analog and mixed-signal IP generators
-        spanning ${esc(techFull)}, grouped by hierarchy tier (IP, Module, and Building blocks). Every generator card below shows an example layout from its Chip Gallery,
-        organized highlights, supported PDKs, and verification coverage across Pre-PEX, Partial post-PEX, and Full post-PEX stages; click any card to open its Catalog,
-        Chip Gallery, and Design Space Explorer, or return to the interactive <a href="${tabHref('hierarchy')}">Block hierarchy</a>.</p>
+        <p>Select a generator to explore its designs or view the <a href="${tabHref('hierarchy')}">block hierarchy</a>.
+        The bars count designs with results at each stage. A design can appear in more than one bar.</p>
       </div>
-      <div class="stats stats-4">
-        <div class="stat"><b>${narrowFilter ? `${visible.length} / ${CAT.components.length}` : CAT.components.length}</b><span>generators${narrowFilter ? ' shown' : ''}</span></div>
-        <div class="stat"><b>${total.toLocaleString('en-US')}</b><span>designs${narrowFilter ? ' (filtered)' : ''}</span></div>
-        <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''} results</span></div>
-        <div class="stat"><b>${clean.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
-      </div>
+      ${overviewStatsHtml(visible.flatMap((it) => it.rows))}
     </section>
     ${searchBar}
     ${sections || '<div class="panel"><div class="empty-state">No generators match the current filter options.</div></div>'}`;
@@ -4922,8 +4889,8 @@ async function renderComponent(main) {
   const axesUsed = (isGallery || isExplore) ? [] : Object.keys(c.axes).filter((ak) => new Set(famDesigns.map((d) => d.axes[ak]).filter((v) => v !== undefined)).size > 1);
   const list = (isGallery || isExplore) ? allGlobal : base.filter((d) => axesUsed.every((ak) => !S.f[ak] || d.axes[ak] === S.f[ak]));
   const withStage = list.filter((d) => resolve(d));
-  const exact = list.filter((d) => resolve(d, S.stage, false)).length;
-  const robust = list.filter((d) => vinfo(d).robust).length;
+  const full = withStage.filter((d) => d.results?.full).length;
+  const verdicts = withStage.map((d) => vinfo(d).robust).filter((v) => v != null);
 
   const fam = (isGallery || isExplore) ? null : c._fam[S.fam];
   const famTabs = c.families?.length ? `<div class="subtabs">${c.families.map((f) => {
@@ -4975,10 +4942,10 @@ async function renderComponent(main) {
         </div>
       </div>
       <div class="stats">
-        <div class="stat"><b>${list.length.toLocaleString('en-US')}</b><span>designs shown</span></div>
-        <div class="stat"><b>${exact.toLocaleString('en-US')}</b><span>with ${STAGE_LABEL[S.stage]}${S.stage !== 'full' ? '+' : ''}</span></div>
-        <div class="stat"><b>${list.filter(physOk).length.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
-        ${c.designs.some((d) => STAGES.some((st) => d.results?.[st]?.robust != null)) ? `<div class="stat"><b>${robust.toLocaleString('en-US')}</b><span>robust at shown stage</span></div>` : ''}
+        <div class="stat"><b>${withStage.length.toLocaleString('en-US')}</b><span>designs with results</span></div>
+        <div class="stat"><b>${withStage.filter(physOk).length.toLocaleString('en-US')}</b><span>DRC + LVS clean</span></div>
+        <div class="stat"><b>${full.toLocaleString('en-US')}</b><span>full post-PEX results</span></div>
+        <div class="stat">${verdicts.length ? `<b>${verdicts.filter(Boolean).length.toLocaleString('en-US')}</b><span>PVT-robust</span>` : '<b>—</b><span>No PVT verdict</span>'}</div>
         ${extraStats}
       </div>
     </section>
