@@ -1714,6 +1714,8 @@ def _fmt_si_val(val, unit: str, digits: int = 3) -> str:
 
 
 # Exact pad=12 GDS-verified sub-block normalized rectangles [x, y, w, h, rotDeg] for curated candidate chains
+# (TI -> SAR boxes = Slice 0 / channel 0 at slot (0,0), R0, re-extracted from ti-gen 9c29ce7 compacted GDS;
+#  SAR -> Switch boxes = first bootstrapped switch, verified against sar-gen compact 4ddd417)
 _KNOWN_CHILD_BOXES = {
     # Candidate #1: boot_dnw__1p8v__100u-1m -> sar_10b_1v8_lu2g_mim -> ti8_hier_1v8_10b_uhs
     ("sar_10b_1v8_lu2g_mim", "boot_dnw__1p8v__100u-1m"): {
@@ -1721,7 +1723,7 @@ _KNOWN_CHILD_BOXES = {
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
     ("ti8_hier_1v8_10b_uhs", "sar_10b_1v8_lu2g_mim"): {
-        "x": 0.0224, "y": 0.1173, "w": 0.3160, "h": 0.2851, "rotDeg": 0,
+        "x": 0.0264, "y": 0.7436, "w": 0.3489, "h": 0.2374, "rotDeg": 0,
         "count": 8, "label": "10-bit SAR slice (8× interleaved)",
     },
     # Candidate #2: boot_dnw_dum__1p8v__100u-1m -> sar_12b_1v8_mvote_mim -> ti4_direct_1v8_12b_hs
@@ -1730,7 +1732,7 @@ _KNOWN_CHILD_BOXES = {
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
     ("ti4_direct_1v8_12b_hs", "sar_12b_1v8_mvote_mim"): {
-        "x": 0.0244, "y": 0.5295, "w": 0.3514, "h": 0.4430, "rotDeg": 0,
+        "x": 0.0240, "y": 0.5025, "w": 0.3311, "h": 0.4652, "rotDeg": 0,
         "count": 4, "label": "12-bit SAR slice (4× interleaved)",
     },
     # Candidate #3: boot_dnw_dum__3p3v__100u-1m -> sar_12b_3v3_mvote_mim -> ti16_hier_3v3_12b_hs
@@ -1739,7 +1741,7 @@ _KNOWN_CHILD_BOXES = {
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
     ("ti16_hier_3v3_12b_hs", "sar_12b_3v3_mvote_mim"): {
-        "x": 0.0247, "y": 0.4075, "w": 0.2348, "h": 0.1880, "rotDeg": 0,
+        "x": 0.0227, "y": 0.7401, "w": 0.1922, "h": 0.2339, "rotDeg": 0,
         "count": 16, "label": "12-bit SAR slice (16× interleaved)",
     },
     # Candidate #4: boot_dnw__3p3v__100u-1m -> sar_10b_3v3_lu2g_mim -> mp7_direct_3v3_10b_uhs
@@ -1748,7 +1750,7 @@ _KNOWN_CHILD_BOXES = {
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
     ("mp7_direct_3v3_10b_uhs", "sar_10b_3v3_lu2g_mim"): {
-        "x": 0.0224, "y": 0.0218, "w": 0.3159, "h": 0.3162, "rotDeg": 0,
+        "x": 0.0249, "y": 0.6624, "w": 0.3132, "h": 0.3133, "rotDeg": 0,
         "count": 7, "label": "10-bit SAR slice (7× interleaved)",
     },
     # Candidate #5: boot_dnw__1p8v__100u-1m -> sar_8b_1v8_lu2g_mom -> mp9_hier_1v8_8b_lu2g
@@ -1757,7 +1759,7 @@ _KNOWN_CHILD_BOXES = {
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
     ("mp9_hier_1v8_8b_lu2g", "sar_8b_1v8_lu2g_mom"): {
-        "x": 0.0210, "y": 0.2293, "w": 0.3172, "h": 0.2469, "rotDeg": 0,
+        "x": 0.0264, "y": 0.7509, "w": 0.3115, "h": 0.2252, "rotDeg": 0,
         "count": 9, "label": "8-bit SAR slice (9× interleaved)",
     },
     # Candidate #6: boot_dnw_dum__1p8v__10u-100u -> sar_10b_1v8_vcm_mom -> ti8_hier_1v8_10b_hs
@@ -1766,7 +1768,7 @@ _KNOWN_CHILD_BOXES = {
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
     ("ti8_hier_1v8_10b_hs", "sar_10b_1v8_vcm_mom"): {
-        "x": 0.0256, "y": 0.2602, "w": 0.2488, "h": 0.2353, "rotDeg": 0,
+        "x": 0.0300, "y": 0.7429, "w": 0.3023, "h": 0.2344, "rotDeg": 0,
         "count": 8, "label": "10-bit SAR slice (8× interleaved)",
     },
     # Legacy fallback

@@ -1129,7 +1129,7 @@ a.gen-src-btn:focus-visible {
 /* ---------- home scroll showcase ---------- */
 body.home main { max-width: none; padding: 0; }
 .home-stage { width: 100%; min-height: 0; --hdr-h: 136px; }
-.hs-track { position: relative; height: 980vh; width: 100%; }
+.hs-track { position: relative; height: 1400vh; width: 100%; }
 .hs-sticky {
   position: sticky; top: var(--hdr-h); height: calc(100vh - var(--hdr-h));
   width: 100%; overflow: hidden; display: flex; flex-direction: column;
@@ -1569,7 +1569,7 @@ body.home main { max-width: none; padding: 0; }
 
 /* Scroll Cue */
 .hs-scroll-cue {
-  position: absolute; bottom: 60px; left: 50%; z-index: 8; pointer-events: none;
+  position: absolute; bottom: 60px; left: 50%; z-index: 10; pointer-events: none;
   transform: translate3d(-50%, 0, 0);
   display: inline-flex; align-items: center; gap: 6px;
   padding: 5px 13px; border-radius: 999px; font-size: 12px; font-weight: 600;
@@ -1688,7 +1688,7 @@ body.home main { max-width: none; padding: 0; }
 /* Responsive Mobile (<= 900px) */
 @media (max-width: 900px) {
   body.home main { padding: 0; }
-  .hs-track { height: 880vh; }
+  .hs-track { height: 1260vh; }
   .hs-sticky { top: 0; height: 100vh; height: 100dvh; }
   .hs-intro { top: 10px; left: 12px; right: 36px; }
   .hs-headline { font-size: 19px; }
@@ -1799,4 +1799,239 @@ body.home main { max-width: none; padding: 0; }
   .hs-ti-pool-head, .hs-ti-pool-actions { opacity: 1 !important; pointer-events: auto !important; }
   .hs-ti-pool-grid { transform: none !important; width: min(100%, 920px) !important; }
   .hs-explore-wrap { position: static !important; opacity: 1 !important; visibility: visible !important; pointer-events: auto !important; padding: 24px !important; }
+}
+
+/* ---------- Home intro pages: Page 0 AICDB hero · Page 1 Human flow · Page 2 Machine flow ---------- */
+.hs-story {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  opacity: 0; visibility: hidden; will-change: opacity;
+}
+.hs-ipage {
+  position: absolute; inset: 0; z-index: 9;
+  display: flex; align-items: center; justify-content: center;
+  padding: 14px 86px 18px 28px;
+  opacity: 0; visibility: hidden; pointer-events: none; will-change: opacity, transform;
+}
+.hs-ipage.is-off *, .hs-ipage.is-off { animation-play-state: paused !important; }
+
+/* Page 0: AICDB title hero */
+.hs-hero { opacity: 1; visibility: visible; padding-left: 86px; }
+.hs-hero-glow {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse 44% 36% at 50% 46%, var(--warm-glow), transparent 70%),
+    radial-gradient(ellipse 28% 24% at 66% 60%, var(--cool-glow), transparent 72%),
+    radial-gradient(ellipse 26% 22% at 34% 34%, var(--accent-soft), transparent 70%);
+}
+.hs-hero-inner {
+  position: relative; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 16px;
+  margin-top: -2vh;
+}
+.hs-hero-title {
+  margin: 0; padding: 0 0.06em;
+  font-size: clamp(4.2rem, 11vw, 8.5rem); font-weight: 800; line-height: 0.95;
+  letter-spacing: -0.055em;
+  background: linear-gradient(100deg,
+    var(--ink) 0%, var(--ink) 40%, var(--accent) 47%, var(--accent-2) 52%, var(--ink) 60%, var(--ink) 100%);
+  background-size: 260% 100%; background-position: 100% 0;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: hsHeroUp 0.9s var(--ease-out) both, hsHeroSheen 8.5s ease-in-out 1.1s infinite;
+}
+@keyframes hsHeroSheen {
+  0% { background-position: 100% 0; }
+  42%, 100% { background-position: 0% 0; }
+}
+@keyframes hsHeroUp {
+  from { opacity: 0; transform: translate3d(0, 14px, 0); }
+  to { opacity: 1; transform: none; }
+}
+.hs-hero-rule {
+  display: block; width: min(240px, 42vw); height: 2px; border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent) 28%, var(--accent-2) 72%, transparent);
+  transform-origin: center; animation: hsRuleIn 1.3s var(--ease-out) 0.25s both;
+}
+@keyframes hsRuleIn {
+  from { opacity: 0; transform: scaleX(0); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+.hs-hero-sub {
+  margin: 0; color: var(--ink);
+  font-size: clamp(1.15rem, 2.05vw, 1.75rem); font-weight: 600; letter-spacing: -0.012em; line-height: 1.25;
+  animation: hsHeroUp 0.9s var(--ease-out) 0.18s both;
+}
+.hs-hero-tag {
+  display: inline-flex; align-items: center; gap: 9px; margin-top: 6px;
+  font-size: 12.5px; font-weight: 700; letter-spacing: 0.075em; text-transform: uppercase;
+  color: var(--accent); background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  padding: 7px 16px; border-radius: 999px;
+  animation: hsHeroUp 0.9s var(--ease-out) 0.32s both;
+}
+.hs-hero-tag::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+  box-shadow: 0 0 0 0 var(--accent-glow); animation: hsTagPing 2.4s ease-out infinite;
+}
+@keyframes hsTagPing {
+  0% { box-shadow: 0 0 0 0 var(--accent-glow); }
+  70%, 100% { box-shadow: 0 0 0 8px transparent; }
+}
+
+/* Pages 1 & 2: design-flow figures */
+.hs-flow-inner {
+  width: min(100%, 1280px); max-height: 100%;
+  display: flex; flex-direction: column; align-items: stretch; gap: 12px;
+}
+.hs-flow-head { text-align: center; }
+.hs-flow-head .hs-eyebrow { margin-bottom: 4px; }
+.hs-flow-title {
+  margin: 2px 0 5px; color: var(--ink);
+  font-size: clamp(24px, 2.5vw, 34px); font-weight: 800; letter-spacing: -0.028em; line-height: 1.12;
+}
+.hs-flow-sub { margin: 0 auto; max-width: 720px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+.hs-flow-fig {
+  margin: 0; min-height: 0;
+  background: var(--surface-card); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow);
+  padding: 12px 18px 14px; display: flex; flex-direction: column; align-items: center;
+}
+.hs-flow-cap {
+  align-self: flex-start; margin: 0 0 2px;
+  font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent);
+}
+.hs-flow-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hs-flow-svg.is-v { display: none; }
+#hs-human .hs-flow-svg.is-h { max-height: calc(100vh - var(--hdr-h) - 290px); }
+#hs-machine .hs-flow-svg.is-h { max-height: calc(100vh - var(--hdr-h) - 276px); }
+.hs-flow-bullets {
+  list-style: none; margin: 0; padding: 0 4px;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 26px;
+}
+.hs-flow-bullets.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 22px; }
+.hs-flow-bullets li {
+  position: relative; padding-left: 19px;
+  font-size: 13.2px; line-height: 1.48; color: var(--muted);
+}
+.hs-flow-bullets li::before {
+  content: ""; position: absolute; left: 2px; top: 0.5em; width: 7px; height: 7px; border-radius: 2px;
+  background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.hs-flow-bullets li b { color: var(--ink); font-weight: 700; }
+
+/* Flow SVG primitives (themed purely through palette variables) */
+.hf-card { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.3; }
+.hf-card-acc { fill: color-mix(in srgb, var(--accent) 7%, var(--paper)); stroke: color-mix(in srgb, var(--accent) 42%, var(--line-strong)); }
+.hf-card-final { stroke: color-mix(in srgb, var(--accent) 60%, transparent); stroke-width: 1; filter: drop-shadow(0 6px 14px var(--accent-glow)); }
+.hf-g0 { stop-color: var(--brand); }
+.hf-g1 { stop-color: var(--accent-2); }
+.hf-box { fill: var(--paper); stroke: var(--line-strong); stroke-width: 1.1; }
+.hf-box-rej { fill: color-mix(in srgb, var(--muted) 7%, var(--paper)); stroke-dasharray: 3 3; }
+.hf-t { font-size: 14.5px; font-weight: 700; fill: var(--ink); letter-spacing: -0.01em; }
+.hf-t-lg { font-size: 16.5px; }
+.hf-t-sm { font-size: 12.6px; }
+.hf-d { font-size: 11.8px; font-weight: 500; fill: var(--muted); }
+.hf-d-sm { font-size: 10.4px; }
+.hf-on { fill: var(--on-accent); }
+.hf-on-d { fill: var(--on-accent); opacity: 0.86; }
+.hf-lbl { font-size: 12px; font-weight: 700; fill: var(--ink); }
+.hf-sec { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; fill: var(--accent); }
+.hf-sec-sm { font-size: 9.6px; }
+.hf-loop-t { font-size: 12.5px; font-weight: 700; fill: var(--accent); }
+.hf-loop-m { font-size: 11.8px; font-weight: 600; fill: var(--muted); }
+.hf-pill { fill: var(--paper); stroke: color-mix(in srgb, var(--accent) 55%, transparent); stroke-width: 1.2; }
+.hf-fwd { fill: none; stroke: color-mix(in srgb, var(--muted) 72%, transparent); stroke-width: 1.6; }
+.hf-wire { fill: none; stroke: color-mix(in srgb, var(--muted) 58%, transparent); stroke-width: 1.35; }
+.hf-wire-acc { stroke: var(--accent); stroke-width: 1.6; }
+.hf-loop { fill: none; stroke: var(--accent); stroke-width: 1.9; stroke-dasharray: 7 6; stroke-linejoin: round; }
+.hf-conduit { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 9 6; }
+.hf-conduit-under { fill: none; stroke: color-mix(in srgb, var(--accent) 16%, transparent); stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+.hf-mk { fill: color-mix(in srgb, var(--muted) 82%, transparent); }
+.hf-mk-a { fill: var(--accent); }
+.hf-junc { fill: var(--accent); }
+.hf-dot { fill: var(--accent); stroke: var(--paper); stroke-width: 1.2; filter: drop-shadow(0 0 4px var(--accent-glow)); }
+.hf-dot-rej { fill: var(--muted); filter: none; }
+.hf-db { fill: color-mix(in srgb, var(--accent) 8%, var(--paper)); stroke: var(--accent); stroke-width: 1.6; }
+.hf-gate-ok { fill: var(--accent); }
+.hf-gate-ok-mk { fill: none; stroke: var(--on-accent); stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+.hf-gate-no { fill: var(--paper); stroke: color-mix(in srgb, var(--muted) 62%, transparent); stroke-width: 1.4; }
+.hf-gate-no-mk { fill: none; stroke: color-mix(in srgb, var(--muted) 88%, transparent); stroke-width: 1.8; stroke-linecap: round; }
+.fi { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fa { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fo { fill: none; stroke: var(--on-accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.fs { stroke-width: 1.5; }
+.fx { stroke: color-mix(in srgb, var(--muted) 70%, transparent); stroke-width: 1.1; }
+.fl { fill: none; stroke: color-mix(in srgb, var(--muted) 60%, transparent); stroke-width: 1.1; stroke-dasharray: 2 3; }
+.fp { fill: var(--paper); }
+.fn { fill: var(--paper); stroke: var(--ink); stroke-width: 1.6; }
+.fna { fill: var(--accent); }
+.faf { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; }
+.fm { fill: color-mix(in srgb, var(--muted) 62%, transparent); }
+.flo { fill: color-mix(in srgb, var(--soft) 70%, var(--paper)); stroke: color-mix(in srgb, var(--ink) 55%, transparent); stroke-width: 1; }
+.fly { fill: color-mix(in srgb, var(--accent) 30%, transparent); stroke: color-mix(in srgb, var(--accent) 75%, var(--ink)); stroke-width: 0.8; }
+.fw-ok { fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.fw-bad { fill: none; stroke: color-mix(in srgb, var(--muted) 85%, transparent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Flow animations: forward signal dashes, iterative loop dashes, pipeline card sweep, DB glow, gate pops */
+.hf-flow { stroke-dasharray: 5 6; animation: hfDash 1.1s linear infinite; }
+.hf-loop.hf-flow { stroke-dasharray: 7 6; animation: hfDashL 1.3s linear infinite; }
+.hf-conduit.hf-flow { stroke-dasharray: 9 6; animation: hfDashC 0.9s linear infinite; }
+@keyframes hfDash { to { stroke-dashoffset: -11; } }
+@keyframes hfDashL { to { stroke-dashoffset: -13; } }
+@keyframes hfDashC { to { stroke-dashoffset: -15; } }
+.hs-flow-svg .hf-node:not(.hf-node-final) .hf-card { animation: hfCardSweep 6.3s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 0.62s); }
+@keyframes hfCardSweep {
+  0%, 15%, 100% { stroke: var(--line-strong); stroke-width: 1.3; }
+  6% { stroke: var(--accent); stroke-width: 2.1; }
+}
+.hs-flow-svg .hf-node-final .hf-card-final { animation: hfFinalGlow 6.3s ease-in-out infinite; }
+@keyframes hfFinalGlow {
+  0%, 60%, 100% { filter: drop-shadow(0 6px 14px var(--accent-glow)); }
+  72% { filter: drop-shadow(0 0 20px var(--accent-glow)) brightness(1.06); }
+}
+.hs-flow-svg .hf-db { animation: hfDbGlow 3.6s ease-in-out infinite; }
+@keyframes hfDbGlow {
+  0%, 58%, 100% { stroke-width: 1.6; filter: none; }
+  80% { stroke-width: 2.8; filter: drop-shadow(0 0 12px var(--accent-glow)); }
+}
+.hs-flow-svg .hf-gate.is-ok .hf-gate-in { transform-box: fill-box; transform-origin: center; animation: hfGatePop 3.6s ease-out infinite; }
+@keyframes hfGatePop {
+  0%, 66%, 100% { transform: scale(1); }
+  74% { transform: scale(1.2); }
+}
+
+/* Mobile (<= 900px): vertical flow variants, compact type */
+@media (max-width: 900px) {
+  .hs-ipage { padding: 10px 36px 12px 12px; }
+  .hs-hero { padding-left: 36px; }
+  .hs-hero-inner { gap: 12px; margin-top: -6vh; }
+  .hs-hero-tag { font-size: 10.4px; letter-spacing: 0.05em; padding: 6px 12px; max-width: 100%; text-align: center; }
+  .hs-flow-inner { gap: 8px; }
+  .hs-flow-title { font-size: 21px; margin: 0 0 3px; }
+  .hs-flow-head .hs-eyebrow { font-size: 9.6px; padding: 2px 9px; margin-bottom: 2px; }
+  .hs-flow-sub { font-size: 11.6px; line-height: 1.38; }
+  .hs-flow-fig { padding: 8px 8px 8px; border-radius: 14px; }
+  .hs-flow-cap { font-size: 9.4px; margin-bottom: 4px; }
+  .hs-flow-svg.is-h { display: none; }
+  .hs-flow-svg.is-v { display: block; margin: 0 auto; }
+  #hs-human .hs-flow-svg.is-v { max-height: calc(100dvh - 318px); }
+  #hs-machine .hs-flow-svg.is-v { max-height: calc(100dvh - 372px); }
+  .hs-flow-bullets, .hs-flow-bullets.cols-4 { grid-template-columns: 1fr; gap: 5px; padding: 0 2px; }
+  .hs-flow-bullets li { font-size: 11.3px; line-height: 1.38; padding-left: 15px; }
+  .hs-flow-bullets li::before { width: 6px; height: 6px; left: 1px; box-shadow: 0 0 0 2px var(--accent-soft); }
+}
+
+/* Reduced motion: every intro page rendered statically above the showcase */
+@media (prefers-reduced-motion: reduce) {
+  .hs-story { position: static !important; display: block !important; opacity: 1 !important; visibility: visible !important; }
+  .hs-ipage {
+    position: static !important; opacity: 1 !important; visibility: visible !important; transform: none !important;
+    pointer-events: auto !important; padding: 28px 24px !important;
+  }
+  .hs-hero { min-height: 62vh; }
+  .hs-hero-glow { position: absolute; }
+  .hs-hero, .hs-flow { position: relative !important; }
+  .hs-hero-title, .hs-hero-rule, .hs-hero-sub, .hs-hero-tag, .hs-hero-tag::before { animation: none !important; }
+  .hs-hero-title { background-position: 100% 0; }
+  .hf-flow, .hf-loop.hf-flow, .hf-conduit.hf-flow, .hs-flow-svg * { animation: none !important; }
+  #hs-human .hs-flow-svg, #hs-machine .hs-flow-svg { max-height: none !important; }
 }

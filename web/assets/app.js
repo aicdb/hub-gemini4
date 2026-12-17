@@ -2960,14 +2960,390 @@ const HS_ARROW_SVG = '<svg class="hs-ico" viewBox="0 0 16 16" fill="none" stroke
 const HS_CHEVRON_DOWN_SVG = '<svg class="hs-ico hs-ico-down" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.8 6.2L8 10.4l4.2-4.2"/></svg>';
 const HS_CHEVRON_RIGHT_SVG = '<svg class="hs-crumb-sep" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.2 2.5L7.8 6l-3.6 3.5"/></svg>';
 
+/* ------------------------------------------------------------------ Home intro pages
+   Page 0: AICDB title hero · Page 1: human (iterative) flow · Page 2: machine (data-driven, feed-forward) flow.
+   The hierarchical silicon showcase (Switch Pool -> Explore) starts at outer scroll progress HS_P0 and keeps its
+   original 0..1 timeline in story progress q = (p - HS_P0) / (1 - HS_P0). */
+const HS_P0 = 0.33;
+function hsStoryQ(p) { return hsClamp01((p - HS_P0) / (1 - HS_P0)); }
+function hsStoryP(q) { return +(HS_P0 + q * (1 - HS_P0)).toFixed(4); }
+
 const HS_WAYPOINTS = [
-  { key: 'pool',    label: 'Switch Pool', p: 0.00 },
-  { key: 'switch',  label: 'Switch',      p: 0.22 },
-  { key: 'sar',     label: 'SAR Slice',   p: 0.42 },
-  { key: 'ti',      label: 'TI-ADC',      p: 0.62 },
-  { key: 'tipool',  label: 'TI-ADC Pool', p: 0.82 },
-  { key: 'explore', label: 'Explore',     p: 0.98 },
+  { key: 'aicdb',   label: 'AICDB',        p: 0.00 },
+  { key: 'human',   label: 'Human Flow',   p: 0.125 },
+  { key: 'machine', label: 'Machine Flow', p: 0.2425 },
+  { key: 'pool',    label: 'Switch Pool',  p: hsStoryP(0.00) },
+  { key: 'switch',  label: 'Switch',       p: hsStoryP(0.22) },
+  { key: 'sar',     label: 'SAR Slice',    p: hsStoryP(0.42) },
+  { key: 'ti',      label: 'TI-ADC',       p: hsStoryP(0.62) },
+  { key: 'tipool',  label: 'TI-ADC Pool',  p: hsStoryP(0.82) },
+  { key: 'explore', label: 'Explore',      p: hsStoryP(0.98) },
 ];
+
+// 44x44 line icons (fi = ink stroke, fa = accent stroke, fo = on-accent stroke for the filled output block)
+function hfIcon(name, onAccent = false) {
+  const I = onAccent ? 'fo' : 'fi';
+  const A = onAccent ? 'fo' : 'fa';
+  switch (name) {
+    case 'bulb': return `<path class="${I}" d="M22 5.5c-6.3 0-11 4.8-11 10.8 0 3.6 1.7 6.3 4.2 8.4 1.3 1.1 2 2.4 2 4V31h9.6v-2.3c0-1.6.7-2.9 2-4 2.5-2.1 4.2-4.8 4.2-8.4 0-6-4.7-10.8-11-10.8z"/><path class="${I}" d="M17.8 35.2h8.4M19 39h6"/><path class="${A}" d="M18.6 19.5l3.4 4.2 3.4-4.2M22 23.7V31"/>`;
+    case 'schem': return `<path class="${I}" d="M13 9v26l21-13z"/><path class="${I}" d="M4 15h9M4 29h9M34 22h7"/><path class="${A}" d="M16.2 15.4h4.4M18.4 13.2v4.4M16.2 28.6h4.4"/><path class="${A}" d="M8 29v9h30V22"/>`;
+    case 'step': return `<path class="${I}" d="M6 5v33h34"/><path class="fl" d="M8 16.6h32"/><path class="${A}" d="M8 35h7c2.5 0 3-21 8-21 3.2 0 3.6 5 6.4 4.2 2.6-.7 3.4-2.6 9.6-2.6"/>`;
+    case 'layout': return `<rect class="${I}" x="5" y="5" width="34" height="34" rx="2.5"/><path class="${A}" d="M10 11.5h24M10 17.5h24"/><path class="${I}" d="M13 23v11M19.5 23v11M26 23v11M32.5 23v11"/>`;
+    case 'drc': return `<rect class="${I}" x="8" y="8" width="23" height="31" rx="2.5"/><path class="${I}" d="M15 5h9v6h-9z"/><path class="${A}" d="M12.5 18.5l2.6 2.6 4.6-4.8M12.5 27.5l2.6 2.6 4.6-4.8"/><circle class="${I} fp" cx="31" cy="31" r="6.4"/><path class="${I}" d="M35.7 35.7L41 41"/>`;
+    case 'ring': return `<path class="${I}" d="M6 5v33h34"/><path class="fl" d="M8 16.6h32"/><path class="${A}" d="M8 35h6c2.2 0 2.6-27 6.4-27 3 0 3 14 5.4 13.2 2-.7 2-6.6 4.4-6.6 2.2 0 2.4 3 4.4 2.6 1.6-.3 2.2-.9 5.4-.9"/>`;
+    case 'layers': return `<path class="${A}" d="M22 7l16 8-16 8-16-8z"/><path class="${I}" d="M6 22l16 8 16-8M6 28.5l16 8 16-8"/>`;
+    case 'cloud': return `<path class="${I}" d="M13.5 34h18.5a8.2 8.2 0 0 0 1.3-16.3A11.2 11.2 0 0 0 12 16.6 8.7 8.7 0 0 0 13.5 34z"/><path class="${A}" d="M14.5 26.5h4.2l2.2-4.4 3.2 8.6 2.2-4.2h4.2"/>`;
+    case 'llm': return `<path class="${I}" d="M22 8L8 18l4 16h20l4-16zM22 8v14M8 18l14 4 14-4M12 34l10-12 10 12"/><circle class="fn" cx="22" cy="8" r="3.1"/><circle class="fn" cx="8" cy="18" r="3.1"/><circle class="fn" cx="36" cy="18" r="3.1"/><circle class="fn" cx="12" cy="34" r="3.1"/><circle class="fn" cx="32" cy="34" r="3.1"/><circle class="fna" cx="22" cy="22" r="4.4"/>`;
+    case 'db': return `<ellipse class="${I} fp" cx="22" cy="9.5" rx="14" ry="5"/><path class="${I}" d="M8 9.5v25c0 2.8 6.3 5 14 5s14-2.2 14-5v-25"/><path class="${A}" d="M8 18c0 2.8 6.3 5 14 5s14-2.2 14-5M8 26.5c0 2.8 6.3 5 14 5s14-2.2 14-5"/>`;
+    case 'chip': return `<rect class="${I}" x="10" y="10" width="24" height="24" rx="3"/><path class="${I}" d="M16 4.5V10M22 4.5V10M28 4.5V10M16 34v5.5M22 34v5.5M28 34v5.5M4.5 16H10M4.5 22H10M4.5 28H10M34 16h5.5M34 22h5.5M34 28h5.5"/><path class="${A}" d="M15.5 17h3.5M22 17h6.5M15.5 22h3.5M22 22h6.5M15.5 27h3.5M22 27h6.5"/>`;
+    case 'pareto': return `<path class="${I}" d="M5 5v34h34"/><circle class="fm" cx="21" cy="14" r="1.7"/><circle class="fm" cx="27" cy="19" r="1.7"/><circle class="fm" cx="31" cy="12" r="1.7"/><circle class="fm" cx="24" cy="26" r="1.7"/><circle class="fm" cx="34" cy="24" r="1.7"/><circle class="fm" cx="18" cy="21" r="1.7"/><path class="${A}" d="M9.5 10.5c2.4 9.4 8.4 17.5 26.5 23.5"/><circle class="fna" cx="11.6" cy="17" r="2.3"/><circle class="fna" cx="17.4" cy="26.4" r="2.3"/><circle class="fna" cx="27.6" cy="31.6" r="2.3"/>`;
+    case 'draft': return `<rect class="${I}" x="5" y="5" width="34" height="34" rx="2.5"/><rect class="faf" x="9" y="9" width="12" height="10" rx="1"/><rect class="${I}" x="24" y="9" width="11" height="10" rx="1"/><rect class="${I}" x="9" y="22.5" width="26" height="5.5" rx="1"/><rect class="faf" x="9" y="31" width="8" height="4.5" rx="1"/><rect class="faf" x="20" y="31" width="15" height="4.5" rx="1"/>`;
+    case 'refine': return `<path class="${I}" d="M35.4 17.5A14 14 0 0 0 10 12.6M8.6 26.5A14 14 0 0 0 34 31.4"/><path class="${I}" d="M9.6 6.6v6.6h6.6M34.4 37.4v-6.6h-6.6"/><path class="${A}" d="M14.5 22h15"/><circle class="fna" cx="24.5" cy="22" r="2.7"/>`;
+    default: return '';
+  }
+}
+
+// Mini glyphs for the machine flow (local coordinates, centered at 0,0)
+function hfSchemGlyph(k) {
+  if (k === 0) return `<path class="fi fs" d="M-8 -11v22l17-11z"/><path class="fi fs" d="M-20 -5h12M-20 5h12M9 0h11"/><path class="fa fs" d="M-15 5v9h31V0"/>`;
+  if (k === 1) return `<path class="fi fs" d="M-13 -12v16M13 -12v16M-13 4h26M0 4v9M-17 -7v6M17 -7v6"/><path class="fa fs" d="M-13 -12h26"/><circle class="fna" cx="0" cy="13" r="2.2"/>`;
+  return `<path class="fi fs" d="M-18 -8v16l11-8zM2 -8v16l11-8z"/><circle class="fi fs fp" cx="-4.6" cy="0" r="2.3"/><circle class="fi fs fp" cx="15.4" cy="0" r="2.3"/><path class="fa fs" d="M-24 0h6M-2.3 0H2M17.7 0h6"/>`;
+}
+function hfLayoutGlyph(k) {
+  const v = k % 2 === 0;
+  const bars = v
+    ? [-20, -12, -4, 4, 12].map((x) => `<rect class="fly" x="${x}" y="-9" width="5" height="18" rx="0.8"/>`).join('')
+    : [-9, -3, 3].map((y) => `<rect class="fly" x="-22" y="${y}" width="44" height="4" rx="0.8"/>`).join('');
+  return `<rect class="flo" x="-26" y="-12" width="52" height="24" rx="2.5"/>${bars}`;
+}
+function hfSimGlyph(kind) {
+  const ax = '<path class="fi fs fx" d="M-27 -11v22h54"/>';
+  if (kind === 'ring') return `${ax}<path class="fl" d="M-25 -5h50"/><path class="fw-bad" d="M-25 9h4c1.6 0 2-17 4-17s2.2 14 4 14 2.2-12 4-12 2.2 10 4 10 2.2-9 4-9 2.2 8 4 8 2.2-7 4-7"/>`;
+  if (kind === 'slow') return `${ax}<path class="fl" d="M-25 -5h50"/><path class="fw-bad" d="M-25 9h4c9 0 18-5 46-7"/>`;
+  return `${ax}<path class="fl" d="M-25 -5h50"/><path class="fw-ok" d="M-25 9h5c2 0 2.6-16 6.6-16 2.6 0 3 3 5.6 2.4 2.2-.5 3-1.4 32.8-1.4"/>`;
+}
+
+function hfMarkers(id) {
+  return `<defs>
+    <marker id="${id}-m" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path class="hf-mk" d="M1.2 1.4L8.6 5 1.2 8.6z"/></marker>
+    <marker id="${id}-a" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="5.4" markerHeight="5.4" orient="auto-start-reverse"><path class="hf-mk-a" d="M1.2 1.4L8.6 5 1.2 8.6z"/></marker>
+    <linearGradient id="${id}-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="hf-g0"/><stop offset="1" class="hf-g1"/></linearGradient>
+  </defs>`;
+}
+
+function hfText(x, y, lines, cls, lh, anchor = 'middle') {
+  const arr = Array.isArray(lines) ? lines : [lines];
+  const y0 = y - ((arr.length - 1) * lh) / 2;
+  return arr.map((s, i) => `<text class="${cls}" x="${x}" y="${(y0 + i * lh).toFixed(1)}" text-anchor="${anchor}">${s}</text>`).join('');
+}
+
+function hfPulse(d, dur, begin = 0, cls = 'hf-dot', r = 3.6) {
+  return `<circle class="${cls}" r="${r}" opacity="0"><animateMotion dur="${dur}s" begin="${begin}s" repeatCount="indefinite" path="${d}"/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.06;0.88;1" dur="${dur}s" begin="${begin}s" repeatCount="indefinite"/></circle>`;
+}
+
+function hfPill(cx, cy, w, h, label, rot = 0) {
+  const tf = rot ? ` transform="rotate(${rot} ${cx} ${cy})"` : '';
+  return `<g${tf}><rect class="hf-pill" x="${cx - w / 2}" y="${cy - h / 2}" width="${w}" height="${h}" rx="${h / 2}"/><text class="hf-loop-t" x="${cx}" y="${cy + 4.3}" text-anchor="middle">${label}</text></g>`;
+}
+
+const HF_HUMAN_STAGES = [
+  { title: ['Design Idea'], desc: ['Pick a topology', 'for the targets'], m: 'Pick a topology', icon: 'bulb' },
+  { title: ['Schematic', 'Design'], desc: ['Size devices and', 'set bias currents'], m: 'Size devices and bias', icon: 'schem' },
+  { title: ['Pre-PEX Sim'], desc: ['Check gain, BW', 'and power'], m: 'Check gain, BW, power', icon: 'step' },
+  { title: ['Layout'], desc: ['Place, match and', 'route by hand'], m: 'Place, match, route', icon: 'layout' },
+  { title: ['DRC, LVS', '&amp; PEX'], desc: ['Verify rules, then', 'extract parasitics'], m: 'Verify, extract RC', icon: 'drc' },
+  { title: ['Post-PEX Sim'], desc: ['Re-verify with', 'parasitics'], m: 'Re-verify with RC', icon: 'ring' },
+  { title: ['Final GDS'], desc: ['Export once all', 'targets are met'], m: 'Export when all pass', icon: 'layers', final: true },
+];
+
+function hsHumanFlowSvg(vertical, anim) {
+  const S = HF_HUMAN_STAGES;
+  const id = vertical ? 'hfhv' : 'hfhh';
+  const flow = anim ? ' hf-flow' : '';
+  let W, H, body = '';
+  if (!vertical) {
+    W = 1222; H = 342;
+    const CW = 148, PITCH = 177, X0 = 6, CY = 74, CH = 182;
+    const cx = (i) => X0 + i * PITCH + CW / 2;
+    const midY = CY + CH / 2;
+    const laneT = 26, laneB = 300;
+    for (let i = 0; i < S.length - 1; i++) {
+      body += `<path class="hf-fwd${flow}" d="M${X0 + i * PITCH + CW + 3} ${midY}H${X0 + (i + 1) * PITCH - 4}" marker-end="url(#${id}-m)"/>`;
+    }
+    const dTop = `M${cx(5)} ${CY - 3}V${laneT}H${cx(0)}V${CY - 5}`;
+    const dTee = `M${cx(2)} ${CY - 3}V${laneT}`;
+    const dBot = `M${cx(5)} ${CY + CH + 3}V${laneB}H${cx(1)}V${CY + CH + 5}`;
+    const dBotTee = `M${cx(3)} ${laneB}V${CY + CH + 5}`;
+    body += `<path class="hf-loop${flow}" d="${dTee}"/><path class="hf-loop${flow}" d="${dTop}" marker-end="url(#${id}-a)"/>`;
+    body += `<path class="hf-loop${flow}" d="${dBot}" marker-end="url(#${id}-a)"/><path class="hf-loop${flow}" d="${dBotTee}" marker-end="url(#${id}-a)"/>`;
+    body += `<circle class="hf-junc" cx="${cx(2)}" cy="${laneT}" r="3.6"/><circle class="hf-junc" cx="${cx(3)}" cy="${laneB}" r="3.6"/>`;
+    if (anim) {
+      body += hfPulse(dTop, 4.2, 0) + hfPulse(`${dTee}H${cx(0)}V${CY - 5}`, 4.2, 2.1);
+      body += hfPulse(dBot, 4.2, 1.0) + hfPulse(`M${cx(5)} ${CY + CH + 3}V${laneB}H${cx(3)}V${CY + CH + 5}`, 4.2, 3.1);
+    }
+    body += hfPill((cx(0) + cx(2)) / 2, laneT, 138, 24, 'Revise topology');
+    body += hfPill((cx(3) + cx(5)) / 2, laneB, 140, 24, 'Retune &amp; repeat');
+    body += `<text class="hf-loop-m" x="${(cx(3) + cx(5)) / 2}" y="${laneB + 32}" text-anchor="middle">Targets missed after extraction</text>`;
+    body += S.map((st, i) => {
+      const x = X0 + i * PITCH, c = x + CW / 2, fin = !!st.final;
+      return `<g class="hf-node${fin ? ' hf-node-final' : ''}" style="--i:${i}">
+        <rect class="hf-card${fin ? ' hf-card-final' : ''}" x="${x}" y="${CY}" width="${CW}" height="${CH}" rx="14"${fin ? ` style="fill:url(#${id}-g)"` : ''}/>
+        <g transform="translate(${c - 22} ${CY + 16})">${hfIcon(st.icon, fin)}</g>
+        ${hfText(c, CY + 96.5, st.title, fin ? 'hf-t hf-on' : 'hf-t', 17)}
+        ${hfText(c, CY + 146, st.desc, fin ? 'hf-d hf-on-d' : 'hf-d', 15.5)}
+      </g>`;
+    }).join('');
+  } else {
+    W = 360; H = 458;
+    const X = 72, CW = 214, CH = 50, PITCH = 64, Y0 = 6;
+    const cy = (i) => Y0 + i * PITCH + CH / 2;
+    const midX = X + CW / 2;
+    const laneL = 34, laneR = 324;
+    for (let i = 0; i < S.length - 1; i++) {
+      body += `<path class="hf-fwd${flow}" d="M${midX} ${Y0 + i * PITCH + CH + 2}V${Y0 + (i + 1) * PITCH - 3}" marker-end="url(#${id}-m)"/>`;
+    }
+    const dL = `M${X - 3} ${cy(5)}H${laneL}V${cy(0)}H${X - 5}`;
+    const dLTee = `M${X - 3} ${cy(2)}H${laneL}`;
+    const dR = `M${X + CW + 3} ${cy(5)}H${laneR}V${cy(1)}H${X + CW + 5}`;
+    const dRTee = `M${laneR} ${cy(3)}H${X + CW + 5}`;
+    body += `<path class="hf-loop${flow}" d="${dLTee}"/><path class="hf-loop${flow}" d="${dL}" marker-end="url(#${id}-a)"/>`;
+    body += `<path class="hf-loop${flow}" d="${dR}" marker-end="url(#${id}-a)"/><path class="hf-loop${flow}" d="${dRTee}" marker-end="url(#${id}-a)"/>`;
+    body += `<circle class="hf-junc" cx="${laneL}" cy="${cy(2)}" r="3.2"/><circle class="hf-junc" cx="${laneR}" cy="${cy(3)}" r="3.2"/>`;
+    if (anim) body += hfPulse(dL, 4.2, 0, 'hf-dot', 3.2) + hfPulse(dR, 4.2, 1.6, 'hf-dot', 3.2);
+    body += hfPill(laneL, (cy(0) + cy(2)) / 2, 116, 21, 'Revise topology', -90);
+    body += hfPill(laneR, (cy(3) + cy(5)) / 2 + 2, 112, 21, 'Retune &amp; repeat', 90);
+    body += S.map((st, i) => {
+      const y = Y0 + i * PITCH, fin = !!st.final;
+      return `<g class="hf-node${fin ? ' hf-node-final' : ''}" style="--i:${i}">
+        <rect class="hf-card${fin ? ' hf-card-final' : ''}" x="${X}" y="${y}" width="${CW}" height="${CH}" rx="11"${fin ? ` style="fill:url(#${id}-g)"` : ''}/>
+        <g transform="translate(${X + 10} ${y + 10.5}) scale(0.66)">${hfIcon(st.icon, fin)}</g>
+        <text class="hf-t hf-t-sm${fin ? ' hf-on' : ''}" x="${X + 48}" y="${y + 22}">${st.title.join(' ')}</text>
+        <text class="hf-d hf-d-sm${fin ? ' hf-on-d' : ''}" x="${X + 48}" y="${y + 38}">${st.m}</text>
+      </g>`;
+    }).join('');
+  }
+  return `<svg class="hs-flow-svg ${vertical ? 'is-v' : 'is-h'}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Human analog design flow: design idea, schematic design, pre-PEX simulation, layout, DRC, LVS and PEX, post-PEX simulation, final GDS, with feedback loops to revise the topology and to retune and repeat">${hfMarkers(id)}${body}</svg>`;
+}
+
+const HF_MACHINE_PASS = [true, false, true, true, false, true];
+const HF_MACHINE_SIM = ['ok', 'ring', 'ok', 'ok', 'slow', 'ok'];
+
+function hfGate(cx, cy, ok, r = 13) {
+  const s = r / 13;
+  return ok
+    ? `<g transform="translate(${cx} ${cy})"><g class="hf-gate-in"><circle class="hf-gate-ok" r="${r}"/><path class="hf-gate-ok-mk" d="M${-5.4 * s} ${0.2 * s}l${3.6 * s} ${3.6 * s} ${7.2 * s} ${-7.6 * s}"/></g></g>`
+    : `<g transform="translate(${cx} ${cy})"><circle class="hf-gate-no" r="${r}"/><path class="hf-gate-no-mk" d="M${-4.4 * s} ${-4.4 * s}l${8.8 * s} ${8.8 * s}M${4.4 * s} ${-4.4 * s}l${-8.8 * s} ${8.8 * s}"/></g>`;
+}
+
+function hsMachineFlowSvg(vertical, anim) {
+  const id = vertical ? 'hfmv' : 'hfmh';
+  const flow = anim ? ' hf-flow' : '';
+  const P = HF_MACHINE_PASS;
+  let W, H, wires = '', dots = '', nodes = '';
+  if (!vertical) {
+    W = 1100; H = 488;
+    const yr = (k) => 80 + 44 * k;
+    const ys = (s) => (yr(2 * s) + yr(2 * s + 1)) / 2;
+    const XS = 432, XL = 562, XM = 692, XG = 808, DBX = 884, DBW = 212, DBY = 62, DBH = 252;
+    const LLM = { x: 180, y: 106, w: 160, h: 168 };
+    const KN = { x: 0, y: 134, w: 140, h: 112 };
+    const mid = 190;
+    nodes += `<text class="hf-sec" x="0" y="16">OFFLINE DATABASE CONSTRUCTION</text>`;
+    nodes += hfText(XS, 47, 'Schematics', 'hf-lbl', 0) + hfText(XL, 47, 'Layout variants', 'hf-lbl', 0)
+      + hfText(XM, 47, 'Batch simulation', 'hf-lbl', 0) + hfText(XG, 47, 'Screening', 'hf-lbl', 0);
+    wires += `<path class="hf-fwd${flow}" d="M${KN.x + KN.w + 3} ${mid}H${LLM.x - 4}" marker-end="url(#${id}-m)"/>`;
+    for (let s = 0; s < 3; s++) {
+      wires += `<path class="hf-wire${flow}" d="M${LLM.x + LLM.w} ${mid}C${LLM.x + LLM.w + 34} ${mid} ${XS - 70} ${ys(s)} ${XS - 36} ${ys(s)}"/>`;
+    }
+    for (let k = 0; k < 6; k++) {
+      const s = k >> 1, y = yr(k), sy = ys(s);
+      wires += `<path class="hf-wire${flow}" d="M${XS + 36} ${sy}C${XS + 62} ${sy} ${XL - 58} ${y} ${XL - 34} ${y}"/>`;
+      wires += `<path class="hf-wire${flow}" d="M${XL + 34} ${y}H${XM - 40}" marker-end="url(#${id}-m)"/>`;
+      wires += `<path class="hf-wire${flow}" d="M${XM + 37} ${y}H${XG - 17}" marker-end="url(#${id}-m)"/>`;
+      if (P[k]) wires += `<path class="hf-wire hf-wire-acc${flow}" d="M${XG + 14} ${y}H${DBX - 4}" marker-end="url(#${id}-a)"/>`;
+      if (anim) {
+        const d = `M${LLM.x + LLM.w} ${mid}C${LLM.x + LLM.w + 34} ${mid} ${XS - 70} ${sy} ${XS - 36} ${sy}H${XS + 36}C${XS + 62} ${sy} ${XL - 58} ${y} ${XL - 34} ${y}H${XG}${P[k] ? `H${DBX + 10}` : ''}`;
+        dots += hfPulse(d, P[k] ? 3.6 : 3.1, 0, P[k] ? 'hf-dot' : 'hf-dot hf-dot-rej', 3.4);
+      }
+    }
+    if (anim) dots += hfPulse(`M${KN.x + KN.w} ${mid}H${LLM.x + 10}`, 1.2, 0, 'hf-dot', 3.2);
+    // Feeder conduit: Valid Design Database -> Draft Design
+    const BX = (i) => i * 228, BY = 392, BW = 188, BH = 90, bMid = BY + BH / 2;
+    const dbCx = DBX + DBW / 2, draftCx = BX(2) + BW / 2;
+    const dCond = `M${dbCx} ${DBY + DBH + 2}V346H${draftCx}V${BY - 6}`;
+    wires += `<path class="hf-conduit-under" d="${dCond}"/><path class="hf-conduit${flow}" d="${dCond}" marker-end="url(#${id}-a)"/>`;
+    if (anim) dots += hfPulse(dCond, 2.6, 0.4, 'hf-dot', 4);
+    nodes += `<text class="hf-sec" x="0" y="374">PER-TARGET AGILE DESIGN</text>`;
+    for (let i = 0; i < 4; i++) {
+      wires += `<path class="hf-fwd${flow}" d="M${BX(i) + BW + 3} ${bMid}H${BX(i + 1) - 4}" marker-end="url(#${id}-m)"/>`;
+    }
+    if (anim) dots += hfPulse(`M${BW} ${bMid}H${BX(4) + 12}`, 4.4, 0.9, 'hf-dot', 3.4);
+    // Knowledge + LLM Agents
+    nodes += `<rect class="hf-card" x="${KN.x}" y="${KN.y}" width="${KN.w}" height="${KN.h}" rx="14"/>
+      <g transform="translate(${KN.x + KN.w / 2 - 22} ${KN.y + 12})">${hfIcon('cloud')}</g>
+      ${hfText(KN.x + KN.w / 2, KN.y + 81, ['Circuit', 'Knowledge'], 'hf-t', 17)}`;
+    nodes += `<rect class="hf-card hf-card-acc" x="${LLM.x}" y="${LLM.y}" width="${LLM.w}" height="${LLM.h}" rx="14"/>
+      <g transform="translate(${LLM.x + LLM.w / 2 - 22} ${LLM.y + 12})">${hfIcon('llm')}</g>
+      ${hfText(LLM.x + LLM.w / 2, LLM.y + 78, 'LLM Agents', 'hf-t', 0)}
+      ${hfText(LLM.x + LLM.w / 2, LLM.y + 116, ['Size and bias known', 'topologies into', 'many schematics'], 'hf-d', 15.5)}`;
+    for (let s = 0; s < 3; s++) {
+      nodes += `<rect class="hf-box" x="${XS - 36}" y="${ys(s) - 25}" width="72" height="50" rx="9"/><g transform="translate(${XS} ${ys(s)})">${hfSchemGlyph(s)}</g>`;
+    }
+    for (let k = 0; k < 6; k++) {
+      const y = yr(k);
+      nodes += `<rect class="hf-box" x="${XL - 34}" y="${y - 18}" width="68" height="36" rx="7"/><g transform="translate(${XL} ${y})">${hfLayoutGlyph(k)}</g>`;
+      nodes += `<rect class="hf-box${P[k] ? '' : ' hf-box-rej'}" x="${XM - 37}" y="${y - 18}" width="74" height="36" rx="7"/><g transform="translate(${XM} ${y})">${hfSimGlyph(HF_MACHINE_SIM[k])}</g>`;
+      nodes += `<g class="hf-gate${P[k] ? ' is-ok' : ' is-no'}" style="--k:${k}">${hfGate(XG, y, P[k])}</g>`;
+    }
+    nodes += `<rect class="hf-db" x="${DBX}" y="${DBY}" width="${DBW}" height="${DBH}" rx="16"/>
+      <g transform="translate(${dbCx - 22} ${DBY + 26})">${hfIcon('db')}</g>
+      ${hfText(dbCx, DBY + 102, ['Valid Design', 'Database'], 'hf-t hf-t-lg', 19)}
+      ${hfText(dbCx, DBY + 170, ['Every passing layout,', 'stored with its schematic', 'and post-PEX results'], 'hf-d', 15.5)}`;
+    const BOT = [
+      { icon: 'chip', t: ['Chip Spec'], d: ['Targets &amp; corners'] },
+      { icon: 'pareto', t: ['Data-Driven', 'Design'], d: [] },
+      { icon: 'draft', t: ['Draft Design'], d: ['(Assembled from', 'Database Cells)'] },
+      { icon: 'refine', t: ['Iterative', 'Refine'], d: [] },
+      { icon: 'layers', t: ['Final GDS'], d: ['Tape-out ready'], final: true },
+    ];
+    nodes += BOT.map((b, i) => {
+      const x = BX(i), fin = !!b.final, acc = i === 1 || i === 2;
+      const tLines = b.t.length, dLines = b.d.length;
+      const blockH = tLines * 17 + (dLines ? 4 + dLines * 14 : 0);
+      const ty = bMid - blockH / 2 + 12;
+      const tSvg = b.t.map((s, j) => `<text class="hf-t${fin ? ' hf-on' : ''}" x="${x + 62}" y="${(ty + j * 17).toFixed(1)}">${s}</text>`).join('');
+      const dSvg = b.d.map((s, j) => `<text class="hf-d${fin ? ' hf-on-d' : ''}" x="${x + 62}" y="${(ty + tLines * 17 + 2 + j * 14).toFixed(1)}">${s}</text>`).join('');
+      return `<g class="hf-node${fin ? ' hf-node-final' : ''}" style="--i:${i}">
+        <rect class="hf-card${fin ? ' hf-card-final' : acc ? ' hf-card-acc' : ''}" x="${x}" y="${BY}" width="${BW}" height="${BH}" rx="14"${fin ? ` style="fill:url(#${id}-g)"` : ''}/>
+        <g transform="translate(${x + 12} ${bMid - 19}) scale(0.86)">${hfIcon(b.icon, fin)}</g>${tSvg}${dSvg}</g>`;
+    }).join('');
+  } else {
+    W = 360; H = 500;
+    const cxk = (k) => 30 + 60 * k;
+    const xs = (s) => (cxk(2 * s) + cxk(2 * s + 1)) / 2;
+    const KN = { x: 0, y: 22, w: 140, h: 52 };
+    const LLM = { x: 176, y: 22, w: 184, h: 52 };
+    const llmBx = LLM.x + LLM.w / 2, llmBy = LLM.y + LLM.h;
+    const SY = 98, SH = 34, LY = 152, LH = 26, MY = 192, MH = 26, GY = 240, GR = 10;
+    const DB = { x: 18, y: 272, w: 324, h: 46 };
+    nodes += `<text class="hf-sec hf-sec-sm" x="0" y="12">OFFLINE DATABASE CONSTRUCTION</text>`;
+    wires += `<path class="hf-fwd${flow}" d="M${KN.x + KN.w + 3} ${KN.y + KN.h / 2}H${LLM.x - 4}" marker-end="url(#${id}-m)"/>`;
+    for (let s = 0; s < 3; s++) {
+      wires += `<path class="hf-wire${flow}" d="M${llmBx} ${llmBy}C${llmBx} ${llmBy + 14} ${xs(s)} ${SY - 14} ${xs(s)} ${SY}"/>`;
+    }
+    for (let k = 0; k < 6; k++) {
+      const s = k >> 1, x = cxk(k);
+      wires += `<path class="hf-wire${flow}" d="M${xs(s)} ${SY + SH}C${xs(s)} ${SY + SH + 12} ${x} ${LY - 12} ${x} ${LY}"/>`;
+      wires += `<path class="hf-wire${flow}" d="M${x} ${LY + LH}V${MY - 3}" marker-end="url(#${id}-m)"/>`;
+      wires += `<path class="hf-wire${flow}" d="M${x} ${MY + MH}V${GY - GR - 3}" marker-end="url(#${id}-m)"/>`;
+      if (P[k]) wires += `<path class="hf-wire hf-wire-acc${flow}" d="M${x} ${GY + GR}V${DB.y - 3}" marker-end="url(#${id}-a)"/>`;
+      if (anim) {
+        const d = `M${llmBx} ${llmBy}C${llmBx} ${llmBy + 14} ${xs(s)} ${SY - 14} ${xs(s)} ${SY}V${SY + SH}C${xs(s)} ${SY + SH + 12} ${x} ${LY - 12} ${x} ${LY}V${GY}${P[k] ? `V${DB.y + 8}` : ''}`;
+        dots += hfPulse(d, P[k] ? 3.6 : 3.1, 0, P[k] ? 'hf-dot' : 'hf-dot hf-dot-rej', 3);
+      }
+    }
+    const R1 = 356, R2 = 440, RH = 54;
+    const RX = [0, 128, 256], RW = 104;
+    const draftCx = RX[2] + RW / 2;
+    const dCond = `M${draftCx} ${DB.y + DB.h + 2}V${R1 - 5}`;
+    wires += `<path class="hf-conduit-under" d="${dCond}"/><path class="hf-conduit${flow}" d="${dCond}" marker-end="url(#${id}-a)"/>`;
+    wires += `<path class="hf-fwd${flow}" d="M${RX[0] + RW + 3} ${R1 + RH / 2}H${RX[1] - 4}" marker-end="url(#${id}-m)"/>`;
+    wires += `<path class="hf-fwd${flow}" d="M${RX[1] + RW + 3} ${R1 + RH / 2}H${RX[2] - 4}" marker-end="url(#${id}-m)"/>`;
+    wires += `<path class="hf-fwd${flow}" d="M${draftCx} ${R1 + RH + 3}V${R2 - 4}" marker-end="url(#${id}-m)"/>`;
+    wires += `<path class="hf-fwd${flow}" d="M${RX[2] - 3} ${R2 + RH / 2}H${RX[1] + RW + 4}" marker-end="url(#${id}-m)"/>`;
+    if (anim) dots += hfPulse(dCond, 2.2, 0.4, 'hf-dot', 3.4);
+    nodes += `<text class="hf-sec hf-sec-sm" x="0" y="${R1 - 12}">PER-TARGET AGILE DESIGN</text>`;
+    nodes += `<rect class="hf-card" x="${KN.x}" y="${KN.y}" width="${KN.w}" height="${KN.h}" rx="11"/>
+      <g transform="translate(${KN.x + 9} ${KN.y + 11}) scale(0.68)">${hfIcon('cloud')}</g>
+      <text class="hf-t hf-t-sm" x="${KN.x + 46}" y="${KN.y + 23}">Circuit</text><text class="hf-t hf-t-sm" x="${KN.x + 46}" y="${KN.y + 39}">Knowledge</text>`;
+    nodes += `<rect class="hf-card hf-card-acc" x="${LLM.x}" y="${LLM.y}" width="${LLM.w}" height="${LLM.h}" rx="11"/>
+      <g transform="translate(${LLM.x + 9} ${LLM.y + 11}) scale(0.68)">${hfIcon('llm')}</g>
+      <text class="hf-t hf-t-sm" x="${LLM.x + 46}" y="${LLM.y + 23}">LLM Agents</text><text class="hf-d hf-d-sm" x="${LLM.x + 46}" y="${LLM.y + 39}">Size known topologies</text>`;
+    for (let s = 0; s < 3; s++) {
+      nodes += `<rect class="hf-box" x="${xs(s) - 38}" y="${SY}" width="76" height="${SH}" rx="7"/><g transform="translate(${xs(s)} ${SY + SH / 2}) scale(0.82)">${hfSchemGlyph(s)}</g>`;
+    }
+    for (let k = 0; k < 6; k++) {
+      const x = cxk(k);
+      nodes += `<rect class="hf-box" x="${x - 25}" y="${LY}" width="50" height="${LH}" rx="5"/><g transform="translate(${x} ${LY + LH / 2}) scale(0.74)">${hfLayoutGlyph(k)}</g>`;
+      nodes += `<rect class="hf-box${P[k] ? '' : ' hf-box-rej'}" x="${x - 26}" y="${MY}" width="52" height="${MH}" rx="5"/><g transform="translate(${x} ${MY + MH / 2}) scale(0.78)">${hfSimGlyph(HF_MACHINE_SIM[k])}</g>`;
+      nodes += `<g class="hf-gate${P[k] ? ' is-ok' : ' is-no'}" style="--k:${k}">${hfGate(x, GY, P[k], GR)}</g>`;
+    }
+    nodes += `<rect class="hf-db" x="${DB.x}" y="${DB.y}" width="${DB.w}" height="${DB.h}" rx="12"/>
+      <g transform="translate(${DB.x + 12} ${DB.y + 8}) scale(0.68)">${hfIcon('db')}</g>
+      <text class="hf-t hf-t-sm" x="${DB.x + 50}" y="${DB.y + 20}">Valid Design Database</text>
+      <text class="hf-d hf-d-sm" x="${DB.x + 50}" y="${DB.y + 36}">Passing layouts + schematics + results</text>`;
+    const ROWC = [
+      { x: RX[0], y: R1, t: ['Chip Spec'], d: 'Targets' },
+      { x: RX[1], y: R1, t: ['Data-Driven', 'Design'], d: '', acc: true },
+      { x: RX[2], y: R1, t: ['Draft Design'], d: 'from DB cells', acc: true },
+      { x: RX[2], y: R2, t: ['Iterative', 'Refine'], d: '' },
+      { x: RX[1], y: R2, t: ['Final GDS'], d: 'Tape-out ready', final: true },
+    ];
+    nodes += ROWC.map((b, i) => {
+      const fin = !!b.final;
+      const n = b.t.length + (b.d ? 1 : 0);
+      const y0 = b.y + RH / 2 - ((n - 1) * 15) / 2 + 4.5;
+      const lines = [...b.t.map((s) => [s, `hf-t hf-t-sm${fin ? ' hf-on' : ''}`]), ...(b.d ? [[b.d, `hf-d hf-d-sm${fin ? ' hf-on-d' : ''}`]] : [])];
+      return `<g class="hf-node${fin ? ' hf-node-final' : ''}" style="--i:${i}">
+        <rect class="hf-card${fin ? ' hf-card-final' : b.acc ? ' hf-card-acc' : ''}" x="${b.x}" y="${b.y}" width="${RW}" height="${RH}" rx="11"${fin ? ` style="fill:url(#${id}-g)"` : ''}/>
+        ${lines.map(([s, cls], j) => `<text class="${cls}" x="${b.x + RW / 2}" y="${(y0 + j * 15).toFixed(1)}" text-anchor="middle">${s}</text>`).join('')}</g>`;
+    }).join('');
+  }
+  return `<svg class="hs-flow-svg ${vertical ? 'is-v' : 'is-h'}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Machine analog design flow: circuit knowledge feeds LLM agents that generate three schematics with two layout variants each, batch simulation and automated screening fill a valid design database; a new chip spec then goes through data-driven design, a draft assembled from database cells, iterative refinement and final GDS">${hfMarkers(id)}${wires}${dots}${nodes}</svg>`;
+}
+
+function hsIntroPagesHtml(anim) {
+  return `
+          <div class="hs-ipage hs-hero" id="hs-hero" aria-label="AICDB title">
+            <div class="hs-hero-glow" aria-hidden="true"></div>
+            <div class="hs-hero-inner">
+              <h1 class="hs-hero-title">AICDB</h1>
+              <span class="hs-hero-rule" aria-hidden="true"></span>
+              <p class="hs-hero-sub">Analog Integrated Circuits Database</p>
+              <div class="hs-hero-tag">LLM-Assisted Agile Analog Circuit Design Demo</div>
+            </div>
+          </div>
+
+          <div class="hs-ipage hs-flow" id="hs-human" aria-hidden="true">
+            <div class="hs-flow-inner">
+              <header class="hs-flow-head">
+                <div class="hs-eyebrow">Conventional Flow · Iterative</div>
+                <h2 class="hs-flow-title">Human Design Process</h2>
+                <p class="hs-flow-sub">One target at a time: every new spec walks the whole cycle by hand, and every miss sends it back.</p>
+              </header>
+              <figure class="hs-flow-fig">
+                <figcaption class="hs-flow-cap">Design cycle, repeated for every target</figcaption>
+                ${hsHumanFlowSvg(false, anim)}
+                ${hsHumanFlowSvg(true, anim)}
+              </figure>
+              <ul class="hs-flow-bullets cols-3">
+                <li><b>Redesign per target.</b> Each new spec reopens topology selection and device sizing almost from scratch.</li>
+                <li><b>Manual retuning.</b> New supplies, speeds or loads mean re-balancing bias, CMFB and compensation by hand until the loop is stable again.</li>
+                <li><b>Late parasitic surprises.</b> Misses surface only after extraction, forcing repeated layout, DRC/LVS and post-PEX simulation passes.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="hs-ipage hs-flow" id="hs-machine" aria-hidden="true">
+            <div class="hs-flow-inner">
+              <header class="hs-flow-head">
+                <div class="hs-eyebrow">AICDB Flow · Data-Driven · Feed-Forward</div>
+                <h2 class="hs-flow-title">Machine Design Process</h2>
+                <p class="hs-flow-sub">Build a verified cell database once, in parallel, then assemble any new target from it.</p>
+              </header>
+              <figure class="hs-flow-fig">
+                ${hsMachineFlowSvg(false, anim)}
+                ${hsMachineFlowSvg(true, anim)}
+              </figure>
+              <ul class="hs-flow-bullets cols-4">
+                <li><b>Parallel generation.</b> LLM agents size known topologies into many schematics, each expanded into several layout variants at once.</li>
+                <li><b>One-pass screening.</b> A single batch of post-PEX simulations checks every variant; only DRC/LVS-clean, on-spec cells enter the Valid Design Database.</li>
+                <li><b>Pareto-driven assembly.</b> A new chip spec picks cells from the database Pareto front and composes them hierarchically into a draft.</li>
+                <li><b>Targeted refinement.</b> A short, focused refine loop closes the remaining gap and exports tape-out-ready GDS.</li>
+              </ul>
+            </div>
+          </div>`;
+}
 
 function hsContainBox(vw, vh, iw, ih, padPx = 10) {
   const aw = Math.max(20, vw - padPx * 2);
@@ -3155,10 +3531,16 @@ async function renderHome(main) {
     return `Scroll to trace one verified switch into a SAR ADC slice, a ${ch}-way TI-ADC, and the full TI-ADC family.`;
   };
 
+  const hsAnim = !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
   main.innerHTML = `
-    <section id="home-stage" class="home-stage" aria-label="Hierarchical Analog IC Synthesis Showcase">
+    <section id="home-stage" class="home-stage" aria-label="AICDB: LLM-assisted agile analog circuit design showcase">
       <div class="hs-track" id="hs-track">
         <div class="hs-sticky" id="hs-sticky">
+          ${hsIntroPagesHtml(hsAnim)}
+
+          <!-- Pages 3..8: hierarchical silicon showcase (fades in as one layer after the intro pages) -->
+          <div class="hs-story" id="hs-story">
           <div class="hs-intro" id="hs-intro">
             <div class="hs-eyebrow">Hierarchical Analog IC Synthesis · ${totalSw.toLocaleString('en-US')} Generated Switches</div>
             <h1 class="hs-headline">From Silicon Building Blocks to Full-Chip ADCs</h1>
@@ -3241,6 +3623,7 @@ async function renderHome(main) {
               </div>
             </div>
           </div>
+          </div>
 
           <div class="hs-scroll-cue" id="hs-scroll-cue" aria-hidden="true">
             <span>Scroll to explore</span>
@@ -3281,6 +3664,11 @@ async function renderHome(main) {
   const tiFeatTileEl = tiPoolGridEl.querySelector('.hs-ti-tile.is-featured');
   const tiFeatImgEl = tiFeatTileEl ? tiFeatTileEl.querySelector('img') : null;
   const exploreWrapEl = $('#hs-explore-wrap');
+  const storyEl = $('#hs-story');
+  const heroEl = $('#hs-hero');
+  const humanEl = $('#hs-human');
+  const machineEl = $('#hs-machine');
+  const introPages = [heroEl, humanEl, machineEl];
   const frameEl = $('#hs-frame');
   const viewportEl = $('#hs-viewport');
   const spotEl = $('#hs-spotlight');
@@ -3301,14 +3689,16 @@ async function renderHome(main) {
   let disposed = false;
   const reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  // Hydrate both single-request binary JPEG pools immediately
+  // Hydrate both single-request binary JPEG pools immediately; the 10x8 switch pool's inward -> outward
+  // radial fade-in is deferred until the visitor scrolls into Page 3 (Switch Pool), see hsRevealPool().
+  let poolHydrated = false;
+  let poolRevealed = false;
   hydrateHomePool(swPool, poolGridEl, swStep.image?.src)
     .then(() => {
       if (disposed) return;
       requestAnimationFrame(() => {
         if (disposed) return;
-        poolGridEl.classList.add('is-ready');
-        subjectEl.classList.add('is-ready');
+        poolHydrated = true;
         if (!reducedMotion && document.body.contains(stageRoot)) {
           measureGeometry();
           applyFrame(getProgress());
@@ -3317,8 +3707,8 @@ async function renderHome(main) {
     })
     .catch(() => {
       if (!disposed) {
-        poolGridEl.classList.add('is-ready');
-        subjectEl.classList.add('is-ready');
+        poolHydrated = true;
+        if (!reducedMotion && document.body.contains(stageRoot)) applyFrame(getProgress());
       }
     });
   hydrateHomePool(tiPool, tiPoolGridEl, tiStep.image?.src)
@@ -3408,6 +3798,7 @@ async function renderHome(main) {
     poolGridEl.classList.add('is-ready');
     subjectEl.classList.add('is-ready');
     tiPoolGridEl.classList.add('is-ready');
+    introPages.forEach((el) => { if (el) el.setAttribute('aria-hidden', 'false'); });
     tiPoolWrapEl.setAttribute('aria-hidden', 'false');
     exploreWrapEl.setAttribute('aria-hidden', 'false');
     Object.values(cards).forEach((el) => { el.setAttribute('aria-hidden', 'false'); });
@@ -3579,10 +3970,60 @@ async function renderHome(main) {
     return Math.max(0, trackTop - (metrics?.hdrH || 0) + hsClamp01(targetP) * scrollable);
   }
 
-  function applyFrame(p) {
-    if (!metrics) measureGeometry();
+  // Intro pages (0..2): opacity / drift envelopes in outer progress P; hidden pages pause their CSS + SMIL animations
+  function setIntroPage(el, op, dy, scale = 1) {
+    if (!el) return;
+    const on = op > 0.001;
+    el.style.opacity = op.toFixed(3);
+    el.style.visibility = on ? 'visible' : 'hidden';
+    el.style.transform = on && (Math.abs(dy) > 0.05 || scale !== 1) ? `translate3d(0, ${dy.toFixed(1)}px, 0) scale(${scale.toFixed(4)})` : '';
+    const active = op > 0.5;
+    el.style.pointerEvents = active ? 'auto' : 'none';
+    el.setAttribute('aria-hidden', active ? 'false' : 'true');
+    if (el.classList.contains('is-off') === on) {
+      el.classList.toggle('is-off', !on);
+      el.querySelectorAll('svg').forEach((s) => {
+        try { if (on) s.unpauseAnimations(); else s.pauseAnimations(); } catch (e) { /* ignore */ }
+      });
+    }
+  }
 
-    // Timeline (6 stationary pages):
+  function applyIntro(P) {
+    //   Page 0 (AICDB):        0.000 -> 0.035, fades out 0.035 -> 0.068
+    //   Page 1 (Human Flow):   in 0.058 -> 0.095, hold -> 0.155 (stationary @ 0.125), out -> 0.186
+    //   Page 2 (Machine Flow): in 0.176 -> 0.212, hold -> 0.274 (stationary @ 0.2425), out -> 0.302
+    //   Pages 3..8 layer:      fades in 0.292 -> 0.322; story q = 0 (Switch Pool) at HS_P0 = 0.33
+    const heroOut = hsSmooth(0.035, 0.068, P);
+    setIntroPage(heroEl, 1 - heroOut, -26 * heroOut, 1 - 0.035 * heroOut);
+    const hIn = hsSmooth(0.058, 0.095, P);
+    const hOut = hsSmooth(0.155, 0.186, P);
+    setIntroPage(humanEl, hIn * (1 - hOut), 22 * (1 - hIn) - 22 * hOut);
+    const mIn = hsSmooth(0.176, 0.212, P);
+    const mOut = hsSmooth(0.274, 0.302, P);
+    setIntroPage(machineEl, mIn * (1 - mOut), 22 * (1 - mIn) - 22 * mOut);
+    const storyIn = hsSmooth(0.292, 0.322, P);
+    storyEl.style.opacity = storyIn.toFixed(3);
+    storyEl.style.visibility = storyIn <= 0.001 ? 'hidden' : 'visible';
+    // Trigger the 10x8 switch pool's inward -> outward radial fade-in on entering Page 3 (re-armed above Page 2)
+    if (poolHydrated && !poolRevealed && P >= 0.282) {
+      poolRevealed = true;
+      poolGridEl.classList.add('is-ready');
+      subjectEl.classList.add('is-ready');
+    } else if (poolRevealed && P < 0.2) {
+      poolRevealed = false;
+      poolGridEl.classList.remove('is-ready');
+      subjectEl.classList.remove('is-ready');
+    }
+  }
+
+  function applyFrame(pOuter) {
+    if (!metrics) measureGeometry();
+    const P = pOuter;
+    applyIntro(P);
+    const p = hsStoryQ(P);
+
+    // Story timeline below is in story progress q (= p here); outer progress = HS_P0 + q * (1 - HS_P0).
+    // Timeline (6 stationary showcase pages = Home Pages 3..8):
     //   Page 0 (Switch Pool): 0.000 -> 0.020
     //   Trans 0 -> 1:         0.020 -> 0.165 (uniform old bg fade-out, uniform new bg fade-in, pure subject scale)
     //   Page 1 (Switch):      0.165 -> 0.280 (stationary @ 0.22)
@@ -3599,7 +4040,7 @@ async function renderHome(main) {
     const oldBgOp = 1 - hsSmooth(0.020, 0.130, p);
     introEl.style.opacity = oldBgOp.toFixed(3);
     introEl.style.visibility = oldBgOp <= 0.001 ? 'hidden' : 'visible';
-    const cueOp = 1 - hsSmooth(0.004, 0.060, p);
+    const cueOp = 1 - hsSmooth(0.006, 0.032, P);
     scrollCueEl.style.opacity = cueOp.toFixed(3);
     scrollCueEl.style.visibility = cueOp <= 0.001 ? 'hidden' : 'visible';
 
@@ -3734,9 +4175,9 @@ async function renderHome(main) {
       exploreWrapEl.setAttribute('aria-hidden', expOp > 0.35 ? 'false' : 'true');
     }
 
-    // Keep temporary Candidate Selector clearly accessible on silicon pages (0..4), fade out cleanly on Page 5
+    // Temporary Candidate Selector: visible only on the hierarchical layout pages (Switch Pool .. TI-ADC Pool)
     if (candBarEl) {
-      const candOp = 1 - hsSmooth(0.875, 0.925, p);
+      const candOp = hsSmooth(0.296, 0.322, P) * (1 - hsSmooth(0.875, 0.925, p));
       candBarEl.style.opacity = candOp.toFixed(3);
       candBarEl.style.pointerEvents = candOp > 0.3 ? 'auto' : 'none';
       candBarEl.style.visibility = candOp <= 0.001 ? 'hidden' : 'visible';
@@ -3761,16 +4202,17 @@ async function renderHome(main) {
     crumbs.ti.classList.toggle('on', activeTier === 'ti');
     crumbs.ti.classList.toggle('done', activeTier === 'tipool' || activeTier === 'explore');
 
-    // Sync Right-Hand Vertical Waypoint Slider continuously with scroll progress p
-    const pct = (p * 100).toFixed(2);
+    // Sync Right-Hand Vertical Waypoint Slider continuously with outer scroll progress P
+    const pct = (P * 100).toFixed(2);
     vsFillEl.style.height = `${pct}%`;
     vsThumbEl.style.top = `${pct}%`;
-    vsTrackEl.setAttribute('aria-valuenow', String(Math.round(p * 100)));
-    const activeWpIdx = HS_WAYPOINTS.findIndex((w) => w.key === activeTier);
+    vsTrackEl.setAttribute('aria-valuenow', String(Math.round(P * 100)));
+    const activeKey = P < 0.07 ? 'aicdb' : P < 0.186 ? 'human' : P < 0.302 ? 'machine' : activeTier;
+    const activeWpIdx = HS_WAYPOINTS.findIndex((w) => w.key === activeKey);
     vsWps.forEach((btn, i) => {
       const wpP = HS_WAYPOINTS[i].p;
       btn.classList.toggle('on', i === activeWpIdx);
-      btn.classList.toggle('passed', p >= wpP - 0.015 && i !== activeWpIdx);
+      btn.classList.toggle('passed', P >= wpP - 0.015 && i !== activeWpIdx);
     });
   }
 
