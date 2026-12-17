@@ -353,6 +353,7 @@ main { max-width: 1600px; margin: 0 auto; padding: 22px 24px 60px; }
 .intro.intro-ov .ov-head h1 { font-size: 22px; line-height: 1.2; margin-bottom: 0; }
 .intro.intro-ov .ov-head .eyebrow { margin-bottom: 0; font-size: 10.5px; line-height: 1.3; }
 .intro.intro-ov p { max-width: none; margin-bottom: 0; font-size: 13px; line-height: 1.38; }
+.intro.intro-ov .verification-note { font-size: 12px; }
 .eyebrow { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); font-weight: 700; margin-bottom: 6px; }
 .intro h1 { font-size: 26px; margin-bottom: 8px; }
 .intro p { color: var(--muted); margin: 0 0 8px; max-width: 900px; }
@@ -729,7 +730,10 @@ footer .buildinfo { font-size: 11.5px; }
   .stats.stats-4 .stat:nth-child(even) { border-left: 1px solid var(--line); }
   .stats.stats-4 .stat:nth-child(n + 3) { border-top: 1px solid var(--line); }
   .stats.stats-4 .stat b { font-size: 17px; line-height: 1.2; }
-  .stats.stats-4 .stat span { font-size: 11.5px; line-height: 1.25; white-space: nowrap; max-width: 100%; }
+  .stats.stats-4 .stat span { font-size: 11.5px; line-height: 1.25; white-space: normal; max-width: 100%; }
+  .globals .bar { width: 100%; min-width: 0; }
+  .globals .opt { max-width: 100%; }
+  .opt-stage .seg button { padding-inline: 5px; }
   .opt-q { flex: 1 1 100%; max-width: 100%; }
   .globals input[type="search"] { width: 100%; }
   .globals select { max-width: 100%; }
@@ -1390,13 +1394,13 @@ body.home main { max-width: none; padding: 0; }
 .hs-db-status {
   width: 100%; margin-top: 12px; padding-top: 20px;
   border-top: 1px solid var(--line);
-  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(16%, 1fr)); gap: 10px;
 }
 .hs-db-stat {
   background: color-mix(in srgb, var(--soft) 74%, var(--paper));
   border: 1px solid var(--line); border-radius: 13px;
   padding: 14px 10px 12px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
   min-width: 0;
 }
 .hs-db-stat b {
@@ -1404,7 +1408,7 @@ body.home main { max-width: none; padding: 0; }
   color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
 }
 .hs-db-stat span {
-  font-size: 11.5px; line-height: 1.3; font-weight: 600; color: var(--muted);
+  font-size: 11.5px; line-height: 1.3; font-weight: 600; color: var(--muted); text-wrap: balance;
 }
 
 /* Right Column: Fading Narrative + Specs + Schematic / FFT / Waveform Plot */
@@ -1751,7 +1755,7 @@ body.home main { max-width: none; padding: 0; }
   .hs-explore-sub { font-size: 12px; }
   .hs-db-status { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; padding-top: 14px; margin-top: 6px; }
   .hs-db-stat { padding: 9px 8px; border-radius: 10px; }
-  .hs-db-stat:last-child { grid-column: 1 / -1; }
+  .hs-db-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .hs-db-stat b { font-size: 18px; }
   .hs-db-stat span { font-size: 10.5px; }
   .hs-scroll-cue { bottom: 54px; font-size: 11px; }
