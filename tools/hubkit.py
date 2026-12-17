@@ -1447,6 +1447,70 @@ def _pick_home_story_chain(sw_comp: dict, sar_comp: dict, ti_comp: dict):
     return best
 
 
+def _read_gallery_slice_cached(cfg: dict, comp: dict, cid: str, out: Path, pack_name: str, off: int, length: int,
+                               gpack_cache: dict) -> bytes | None:
+    """Read [off:off+length] from local gallery pack, or fetch-and-cache pack once over HTTP."""
+    candidates = [out / "c" / cid / pack_name]
+    for sh in (cfg.get("shards") or {}).values():
+        if sh.get("path"):
+            candidates.append(HUB_ROOT / sh["path"] / "c" / cid / pack_name)
+    for p in candidates:
+        if p.is_file():
+            try:
+                with p.open("rb") as fh:
+                    fh.seek(off)
+                    blob = fh.read(length)
+                if len(blob) == length and blob[:2] == b"\xff\xd8":
+                    return blob
+            except OSError:
+                pass
+    ckey = (cid, pack_name)
+    if ckey not in gpack_cache:
+        raw = None
+        base = comp.get("base") or ""
+        if base.startswith("/hub-gemini4-assets-1/"):
+            base = "https://aicdb.github.io" + base
+        if base.startswith(("http://", "https://")):
+            url = base.rstrip("/") + "/" + urllib.parse.quote(pack_name)
+            try:
+                with urllib.request.urlopen(url, timeout=30) as resp:
+                    raw = resp.read()
+            except Exception:  # noqa: BLE001
+                raw = None
+        gpack_cache[ckey] = raw
+    raw = gpack_cache.get(ckey)
+    if raw and off + length <= len(raw):
+        blob = raw[off:off + length]
+        if blob[:2] == b"\xff\xd8":
+            return blob
+    return None
+
+
+def _compress_step_xy(xs: list, ys: list) -> tuple[list[float], list[float]] | None:
+    """If (x, y) is a piecewise-constant staircase (<= 96 value transitions), keep exact plateau endpoints."""
+    pts = [(float(x), float(y)) for x, y in zip(xs, ys) if _is_num(x) and _is_num(y)]
+    n = len(pts)
+    if n < 24:
+        return None
+    changes = 0
+    for i in range(1, n):
+        if pts[i][1] != pts[i - 1][1]:
+            changes += 1
+            if changes > 96:
+                return None
+    if changes < 2:
+        return None
+    out = [pts[0]]
+    for i in range(1, n):
+        if pts[i][1] != pts[i - 1][1]:
+            if out[-1] != pts[i - 1]:
+                out.append(pts[i - 1])
+            out.append(pts[i])
+    if out[-1] != pts[-1]:
+        out.append(pts[-1])
+    return [round(p[0], 4) for p in out], [round(p[1], 4) for p in out]
+
+
 def _extract_transient_plot(doc: dict, step_key: str, design_meta: dict) -> dict | None:
     """Extract one flagship transient simulation waveform from a design's detail doc."""
     charts = _walk_detail_charts(doc.get("blocks") if isinstance(doc, dict) else [])
@@ -1454,6 +1518,7 @@ def _extract_transient_plot(doc: dict, step_key: str, design_meta: dict) -> dict
         return None
 
     picked = None
+    allow_y2 = False
     if step_key == "switch":
         picked = (
             next((c for c in charts if c.get("stage") == "full" and "turn-on" in (c.get("title") or "").lower()), None)
@@ -1473,18 +1538,28 @@ def _extract_transient_plot(doc: dict, step_key: str, design_meta: dict) -> dict
                     if t_on and t_gate else "Full post-PEX SPICE transient")
     elif step_key == "sar":
         picked = (
-            next((c for c in charts if "cdac top-plate" in (c.get("title") or "").lower()), None)
-            or next((c for c in charts if "16-cycle full-sine" in (c.get("title") or "").lower()), None)
+            next((c for c in charts if "16-cycle full-sine" in (c.get("title") or "").lower()), None)
+            or next((c for c in charts if "reconstructed digital output" in (c.get("title") or "").lower()), None)
+            or next((c for c in charts if "cdac top-plate" in (c.get("title") or "").lower()), None)
             or next((c for c in charts if "time" in str(((c.get("layout") or {}).get("xaxis") or {}).get("title") or "").lower()), None)
         )
+        allow_y2 = True
         name_map = {
+            "V(VIP) − V(VIN) (sine input)": "Analog input V(VIP)-V(VIN)",
+            "V(VIP) - V(VIN) (sine input)": "Analog input V(VIP)-V(VIN)",
+            "Digital output code D[0..K]": "Reconstructed digital D[0..7]",
             "TOP_P (CDAC +)": "TOP_P (CDAC +)",
             "TOP_N (CDAC −)": "TOP_N (CDAC -)",
             "TOP_N (CDAC -)": "TOP_N (CDAC -)",
             "VCM_INT (OPA buffer)": "VCM_INT (1.65 V)",
         }
-        title = "CDAC Top-Plate Convergence Transient"
-        subtitle = "Post-PEX SPICE · 8-bit split-monotonic binary search"
+        picked_title = str((picked or {}).get("title") or "")
+        if "16-cycle full-sine" in picked_title.lower():
+            title = "16-cycle full-sine analog input & reconstructed digital output (17 total clock cycles)"
+            subtitle = "Full-chip post-PEX SPICE · 8-bit coherent conversion"
+        else:
+            title = picked_title or "16-cycle full-sine analog input & reconstructed digital output (17 total clock cycles)"
+            subtitle = "Post-PEX SPICE · 8-bit split-monotonic binary search"
     else:
         picked = (
             next((c for c in charts if "track-and-hold" in (c.get("title") or "").lower()), None)
@@ -1504,35 +1579,59 @@ def _extract_transient_plot(doc: dict, step_key: str, design_meta: dict) -> dict
     layout = picked.get("layout") or {}
     x_raw = (layout.get("xaxis") or {}).get("title")
     y_raw = (layout.get("yaxis") or {}).get("title")
+    y2_cfg = layout.get("yaxis2") or {}
+    y2_raw = y2_cfg.get("title")
     x_label = x_raw.get("text") if isinstance(x_raw, dict) else (str(x_raw) if x_raw else "Time (ns)")
     y_label = y_raw.get("text") if isinstance(y_raw, dict) else (str(y_raw) if y_raw else "Voltage (V)")
+    y2_label = y2_raw.get("text") if isinstance(y2_raw, dict) else (str(y2_raw) if y2_raw else "")
+    y2_label = y2_label.replace("\u2026", "..")
     if x_label.lower() == "time (ns)":
         x_label = "Time (ns)"
     if y_label.strip() in ("V", "v"):
         y_label = "Voltage (V)"
 
     series = []
+    has_y2 = False
     for tr in (picked.get("data") or [])[:4]:
-        if tr.get("yaxis") == "y2":
+        is_y2 = tr.get("yaxis") == "y2"
+        if is_y2 and not allow_y2:
             continue
-        xs, ys = _downsample_xy(tr.get("x") or [], tr.get("y") or [], max_pts=220)
+        raw_x, raw_y = tr.get("x") or [], tr.get("y") or []
+        step_xy = _compress_step_xy(raw_x, raw_y)
+        if step_xy is not None:
+            xs, ys = step_xy
+        else:
+            xs, ys = _downsample_xy(raw_x, raw_y, max_pts=220)
         if len(xs) < 2:
             continue
         raw_name = str(tr.get("name") or f"Trace {len(series) + 1}")
-        series.append({
+        item = {
             "name": _strip_decorative_glyphs(name_map.get(raw_name, raw_name)),
             "x": xs,
             "y": ys,
-        })
+        }
+        line_shape = (tr.get("line") or {}).get("shape")
+        if line_shape in ("hv", "vh", "hvh", "vhv"):
+            item["shape"] = line_shape
+        if is_y2:
+            item["yAxis"] = "y2"
+            has_y2 = True
+        series.append(item)
     if not series:
         return None
-    return {
+    plot_out = {
         "title": _strip_decorative_glyphs(title),
         "subtitle": _strip_decorative_glyphs(subtitle),
         "xLabel": _strip_decorative_glyphs(x_label),
         "yLabel": _strip_decorative_glyphs(y_label),
         "series": series,
     }
+    if has_y2:
+        plot_out["y2Label"] = _strip_decorative_glyphs(y2_label or "Code")
+        y2_rng = y2_cfg.get("range")
+        if isinstance(y2_rng, (list, tuple)) and len(y2_rng) == 2 and all(_is_num(v) for v in y2_rng):
+            plot_out["y2Range"] = [float(y2_rng[0]), float(y2_rng[1])]
+    return plot_out
 
 
 def _fmt_si_val(val, unit: str, digits: int = 3) -> str:
@@ -1566,6 +1665,122 @@ _KNOWN_CHILD_BOXES = {
 }
 
 
+def _extract_home_pool(cfg: dict, comp: dict, cid: str, out: Path, story_dir: Path,
+                       feat_d: dict, cols: int, rows: int, featured_slot: int,
+                       pack_prefix: str, gpack_cache: dict, aspect_max: float = 2.2) -> dict:
+    """Extract cols*rows diverse clean layout thumbnails into a single binary JPEG pack."""
+    pool_count = cols * rows
+    gal = comp.get("gallery") or {}
+    packs = gal.get("packs") or []
+    items = gal.get("items") or {}
+    by_id = {d["id"]: d for d in comp.get("designs") or [] if d.get("id")}
+
+    def collect_buckets(max_aspect: float, require_clean: bool) -> dict[tuple[str, str], list[tuple[str, dict, list]]]:
+        b: dict[tuple[str, str], list[tuple[str, dict, list]]] = {}
+        for did, entry in items.items():
+            if did == feat_d["id"] or not isinstance(entry, (list, tuple)) or len(entry) < 5:
+                continue
+            pidx, off, length, w, h = entry[0], entry[1], entry[2], entry[3], entry[4]
+            if pidx < 0 or pidx >= len(packs) or length <= 0 or w <= 0 or h <= 0:
+                continue
+            if max(w / h, h / w) > max_aspect:
+                continue
+            d = by_id.get(did) or {"id": did, "title": did}
+            if require_clean:
+                phys = d.get("physical") or {}
+                if not (phys.get("drc") and phys.get("lvs")):
+                    continue
+            fam = str(d.get("family") or did.split("__")[0].split("_")[0])
+            tech = str(d.get("technology") or comp.get("technology") or "")
+            b.setdefault((fam, tech), []).append((did, d, list(entry)))
+        return b
+
+    buckets = collect_buckets(aspect_max, True)
+    if sum(len(v) for v in buckets.values()) < pool_count - 1:
+        buckets = collect_buckets(3.0, False)
+
+    for k in buckets:
+        buckets[k].sort(key=lambda item: (-min(item[2][2], 24000), item[0]))
+    by_tech: dict[str, list[tuple[str, str]]] = {}
+    for k in sorted(buckets.keys(), key=lambda x: (x[0], x[1])):
+        by_tech.setdefault(k[1], []).append(k)
+    tech_cycle = list((cfg.get("technologies") or {}).keys())
+    tech_cycle = [t for t in tech_cycle if t in by_tech] + [t for t in sorted(by_tech) if t not in tech_cycle]
+    bucket_keys: list[tuple[str, str]] = []
+    while any(by_tech.values()):
+        for t in tech_cycle:
+            if by_tech.get(t):
+                bucket_keys.append(by_tech[t].pop(0))
+
+    others: list[tuple[str, dict, list]] = []
+    seen_ids = {feat_d["id"]}
+    while len(others) < pool_count - 1 and bucket_keys:
+        progressed = False
+        for k in list(bucket_keys):
+            if len(others) >= pool_count - 1:
+                break
+            lst = buckets[k]
+            while lst and lst[0][0] in seen_ids:
+                lst.pop(0)
+            if lst:
+                item = lst.pop(0)
+                seen_ids.add(item[0])
+                others.append(item)
+                progressed = True
+        if not progressed:
+            break
+
+    feat_entry = items.get(feat_d["id"])
+    pool_specs: list[tuple[str, dict, list, bool]] = []
+    oi = 0
+    for slot in range(pool_count):
+        if slot == featured_slot and feat_entry:
+            pool_specs.append((feat_d["id"], feat_d, list(feat_entry), True))
+        elif oi < len(others):
+            did, d, ent = others[oi]
+            pool_specs.append((did, d, ent, False))
+            oi += 1
+
+    buf = bytearray()
+    pool_out = []
+    for did, d, ent, is_feat in pool_specs:
+        pidx, off, length, w, h = int(ent[0]), int(ent[1]), int(ent[2]), int(ent[3]), int(ent[4])
+        blob = _read_gallery_slice_cached(cfg, comp, cid, out, packs[pidx], off, length, gpack_cache)
+        if not blob:
+            continue
+        pack_off = len(buf)
+        buf.extend(blob)
+        pool_out.append({
+            "off": pack_off,
+            "len": len(blob),
+            "design_id": did,
+            "title": _strip_decorative_glyphs(d.get("title") or did),
+            "tech": d.get("technology") or comp.get("technology") or "",
+            "w": w,
+            "h": h,
+            "featured": is_feat,
+        })
+
+    pack_path = ""
+    if buf:
+        raw_pack = bytes(buf)
+        h8 = hashlib.sha1(raw_pack).hexdigest()[:8]
+        fname = f"{pack_prefix}_{h8}.bin"
+        (story_dir / fname).write_bytes(raw_pack)
+        pack_path = f"data/home_story/{fname}"
+
+    actual_feat_idx = next((i for i, x in enumerate(pool_out) if x["featured"]), 0)
+    return {
+        "cols": cols,
+        "rows": rows,
+        "pack": pack_path,
+        "packBytes": len(buf),
+        "totalDesigns": len(comp.get("designs") or []),
+        "featuredIndex": actual_feat_idx,
+        "items": pool_out,
+    }
+
+
 def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
     """Extract verified Switch -> SAR Slice -> TI-ADC assets and transient waveforms for Home (#/)."""
     needed = {}
@@ -1592,97 +1807,23 @@ def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
         shutil.rmtree(story_dir)
     story_dir.mkdir(parents=True, exist_ok=True)
     pack_cache: dict = {}
-
-    # 1. Extract 20 diverse switch gallery thumbnails (featured switch at center slot index 7 of 5x4 grid)
-    pool_count = 20
-    featured_slot = 7
-    sw_gal = sw_comp.get("gallery") or {}
-    sw_packs = sw_gal.get("packs") or []
-    sw_items = sw_gal.get("items") or {}
-    sw_by_id = {d["id"]: d for d in sw_comp.get("designs") or [] if d.get("id")}
+    gpack_cache: dict = {}
     tech_names = cfg.get("technologies") or {}
 
-    buckets: dict[tuple[str, str], list[tuple[str, dict, list]]] = {}
-    for did, entry in sw_items.items():
-        if did == sw_d["id"] or not isinstance(entry, (list, tuple)) or len(entry) < 5:
-            continue
-        pidx, off, length, w, h = entry[0], entry[1], entry[2], entry[3], entry[4]
-        if pidx < 0 or pidx >= len(sw_packs) or length <= 0 or w <= 0 or h <= 0:
-            continue
-        aspect = max(w / h, h / w)
-        if aspect > 2.0:
-            continue
-        d = sw_by_id.get(did) or {"id": did, "title": did}
-        phys = d.get("physical") or {}
-        if not (phys.get("drc") and phys.get("lvs")):
-            continue
-        fam = str(d.get("family") or did.split("__")[0])
-        tech = str(d.get("technology") or sw_comp.get("technology") or "")
-        buckets.setdefault((fam, tech), []).append((did, d, list(entry)))
+    # 1. Extract 10x8 (80) switch pool & 8x5 (40) TI-ADC pool into compact single-request binary packs
+    sw_pool = _extract_home_pool(
+        cfg, sw_comp, "switch", out, story_dir,
+        feat_d=sw_d, cols=10, rows=8, featured_slot=34,
+        pack_prefix="pool_switches", gpack_cache=gpack_cache, aspect_max=2.1,
+    )
+    sw_pool["totalSwitchDesigns"] = sw_pool["totalDesigns"]
 
-    # Deterministic round-robin across technologies and switch families for rich multi-PDK variety
-    for k in buckets:
-        buckets[k].sort(key=lambda item: (-min(item[2][2], 20000), item[0]))
-    by_tech: dict[str, list[tuple[str, str]]] = {}
-    for k in sorted(buckets.keys(), key=lambda x: (x[0], x[1])):
-        by_tech.setdefault(k[1], []).append(k)
-    tech_cycle = list(cfg.get("technologies", {}).keys())
-    tech_cycle = [t for t in tech_cycle if t in by_tech] + [t for t in sorted(by_tech) if t not in tech_cycle]
-    bucket_keys: list[tuple[str, str]] = []
-    while any(by_tech.values()):
-        for t in tech_cycle:
-            if by_tech.get(t):
-                bucket_keys.append(by_tech[t].pop(0))
-    others: list[tuple[str, dict, list]] = []
-    seen_ids = {sw_d["id"]}
-    b_idx = 0
-    while len(others) < pool_count - 1 and bucket_keys:
-        progressed = False
-        for k in list(bucket_keys):
-            if len(others) >= pool_count - 1:
-                break
-            lst = buckets[k]
-            while lst and lst[0][0] in seen_ids:
-                lst.pop(0)
-            if lst:
-                item = lst.pop(0)
-                seen_ids.add(item[0])
-                others.append(item)
-                progressed = True
-        if not progressed:
-            break
-        b_idx += 1
-
-    # Assemble ordered 20-tile list with featured switch in featured_slot
-    feat_entry = sw_items.get(sw_d["id"])
-    pool_specs: list[tuple[str, dict, list, bool]] = []
-    oi = 0
-    for slot in range(pool_count):
-        if slot == featured_slot and feat_entry:
-            pool_specs.append((sw_d["id"], sw_d, list(feat_entry), True))
-        elif oi < len(others):
-            did, d, ent = others[oi]
-            pool_specs.append((did, d, ent, False))
-            oi += 1
-
-    pool_out = []
-    for idx, (did, d, ent, is_feat) in enumerate(pool_specs):
-        pidx, off, length, w, h = int(ent[0]), int(ent[1]), int(ent[2]), int(ent[3]), int(ent[4])
-        blob = _read_gallery_slice(cfg, sw_comp, "switch", out, sw_packs[pidx], off, length)
-        if not blob:
-            continue
-        fname = f"pool_{idx:02d}.jpg"
-        (story_dir / fname).write_bytes(blob)
-        pool_out.append({
-            "src": f"data/home_story/{fname}",
-            "design_id": did,
-            "title": _strip_decorative_glyphs(d.get("title") or did),
-            "tech": d.get("technology") or sw_comp.get("technology") or "",
-            "w": w,
-            "h": h,
-            "featured": is_feat,
-        })
-    actual_feat_idx = next((i for i, x in enumerate(pool_out) if x["featured"]), 0)
+    ti_pool = _extract_home_pool(
+        cfg, ti_comp, "ti", out, story_dir,
+        feat_d=ti_d, cols=8, rows=5, featured_slot=19,
+        pack_prefix="pool_ti", gpack_cache=gpack_cache, aspect_max=2.2,
+    )
+    ti_pool["totalTiDesigns"] = ti_pool["totalDesigns"]
 
     # 2. Extract 3 high-res hero layouts + real transient plots + metadata
     def extract_hero_image(cid: str, comp: dict, d: dict, prefix: str) -> dict:
@@ -1709,7 +1850,7 @@ def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
         ent = (gal.get("items") or {}).get(d["id"])
         packs = gal.get("packs") or []
         if ent and len(ent) >= 5 and 0 <= ent[0] < len(packs):
-            blob = _read_gallery_slice(cfg, comp, cid, out, packs[ent[0]], int(ent[1]), int(ent[2]))
+            blob = _read_gallery_slice_cached(cfg, comp, cid, out, packs[ent[0]], int(ent[1]), int(ent[2]), gpack_cache)
             if blob:
                 fname = f"{prefix}_hero.jpg"
                 (story_dir / fname).write_bytes(blob)
@@ -1744,10 +1885,6 @@ def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
     sar_img = extract_hero_image("sar", sar_comp, sar_d, "sar")
     ti_img = extract_hero_image("ti", ti_comp, ti_d, "ti")
 
-    sw_plot = _extract_transient_plot(sw_doc, "switch", {
-        "t_on_ns": _fmt_si_val(sw_m.get("t_on"), "s", 3),
-        "t_gate_ps": _fmt_si_val(sw_m.get("t_gate"), "s", 3),
-    })
     sar_plot = _extract_transient_plot(sar_doc, "sar", {})
     ti_fs_str = _fmt_si_val(ti_m.get("fs_hz"), "S/s", 3)
     ti_skew_str = _fmt_si_val(ti_m.get("skew_rms_cal_fs"), "s", 3)
@@ -1798,7 +1935,15 @@ def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
                 {"k": "THD (1 MHz)", "v": f"{float(sw_m['thd']):.1f} dB" if _is_num(sw_m.get("thd")) else "-"},
             ],
             "image": sw_img,
-            "plot": sw_plot,
+            "schematic": {
+                "topology": "boot_dnw_dum",
+                "title": "Bulk-Bootstrapped DNW Switch Schematic",
+                "subtitle": "200 fF MIM bootstrap pump · isolated DNWELL (V_SB = 0 V) · dummy Q-cancel",
+                "vdd": f"{sw_d.get('vdd', 3.3):g} V" if _is_num(sw_d.get("vdd")) else "3.3 V",
+                "cb": "200 fF",
+                "ws": "2 µm / 0.28 µm",
+            },
+            "plot": None,
             "childBox": None,
         },
         {
@@ -1862,18 +2007,21 @@ def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
     ]
 
     story = {
-        "schema": "aicdb-home-story/1",
+        "schema": "aicdb-home-story/2",
         "chain": {"switch": sw_d["id"], "sar": sar_d["id"], "ti": ti_d["id"]},
-        "pool": {
-            "totalSwitchDesigns": len(sw_comp.get("designs") or []),
-            "featuredIndex": actual_feat_idx,
-            "items": pool_out,
-        },
+        "pool": sw_pool,
+        "tiPool": ti_pool,
         "steps": steps,
     }
     (out / "data" / "home_story.json").write_text(json.dumps(story, separators=(",", ":"), ensure_ascii=False))
     n_plots = sum(1 for s in steps if s.get("plot"))
-    print(f"home_story: {sw_d['id']} -> {sar_d['id']} -> {ti_d['id']} ({len(pool_out)} pool thumbs, {n_plots}/3 transient plots)")
+    n_schem = sum(1 for s in steps if s.get("schematic"))
+    print(
+        f"home_story: {sw_d['id']} -> {sar_d['id']} -> {ti_d['id']} "
+        f"({len(sw_pool['items'])} switch pool [{sw_pool['packBytes'] // 1024} KB], "
+        f"{len(ti_pool['items'])} TI pool [{ti_pool['packBytes'] // 1024} KB], "
+        f"{n_schem} schematic, {n_plots} transient plots)"
+    )
 
 
 
