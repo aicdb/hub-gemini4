@@ -3380,7 +3380,7 @@ function hsIntroPagesHtml(anim) {
               <span class="hs-hero-rule" aria-hidden="true"></span>
               <p class="hs-hero-sub">Analog Integrated Circuits Database</p>
               <div class="hs-hero-tag">LLM-Assisted Agile Analog Circuit Design Demo</div>
-              <div class="hs-hero-byline">By <a href="https://www.saliganelab.com/" rel="author">Reallmasic Lab</a></div>
+              <div class="hs-hero-byline">By <a href="https://www.saliganelab.com/" rel="author">ReaLLMASIC Lab</a></div>
             </div>
           </div>
 
