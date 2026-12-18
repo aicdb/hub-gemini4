@@ -1573,13 +1573,8 @@ body.home main { max-width: none; padding: 0; }
 
 /* Scroll Cue */
 .hs-scroll-cue {
-  position: absolute; bottom: 60px; left: 50%; z-index: 10; pointer-events: none;
-  transform: translate3d(-50%, 0, 0);
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 13px; border-radius: 999px; font-size: 12px; font-weight: 600;
-  color: var(--ink); background: var(--surface-glass-strong);
-  border: 1px solid var(--line-strong); box-shadow: var(--shadow);
-  will-change: opacity;
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
+  font-size: 12px; font-weight: 500; color: var(--muted); pointer-events: none;
 }
 .hs-ico-down { animation: hsBounce 1.8s ease-in-out infinite; }
 @keyframes hsBounce {
@@ -1687,7 +1682,6 @@ body.home main { max-width: none; padding: 0; }
   background: var(--surface-card); border: 1px solid var(--line); border-radius: 18px;
   padding: 22px 26px; box-shadow: var(--shadow);
 }
-.hs-outro-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 /* Responsive Mobile (<= 900px) */
 @media (max-width: 900px) {
@@ -1758,7 +1752,6 @@ body.home main { max-width: none; padding: 0; }
   .hs-db-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .hs-db-stat b { font-size: 18px; }
   .hs-db-stat span { font-size: 10.5px; }
-  .hs-scroll-cue { bottom: 54px; font-size: 11px; }
   .hs-cand-bar { bottom: 8px; padding: 3px 7px 3px 9px; gap: 5px; max-width: calc(100vw - 44px); }
   .hs-cand-lbl { font-size: 9.5px; }
   .hs-cand-btn { padding: 2px 6.5px; font-size: 11px; }
@@ -1830,8 +1823,14 @@ body.home main { max-width: none; padding: 0; }
 .hs-hero-inner {
   position: relative; text-align: center;
   display: flex; flex-direction: column; align-items: center; gap: 16px;
-  margin-top: -2vh;
+  max-width: 100%;
 }
+.hs-browse-actions { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.hs-browse-actions .hs-cta {
+  justify-content: center; min-height: 44px; padding: 10px 20px; font-size: 14px;
+}
+.hs-browse-actions .hs-cta:not(.hs-cta-sec) { background: var(--accent); }
+.hs-browse-actions .hs-cta:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .hs-hero-title {
   /* Wave palette: deep bronze troughs, copper shoulders, ember-orange and golden crests (theme-tuned below). */
   --hw-t: #5c2a1d; --hw-c: #b8452b; --hw-e: #f2711f; --hw-g: #ffa43a;
@@ -2068,8 +2067,8 @@ body.home main { max-width: none; padding: 0; }
 @media (max-width: 900px) {
   .hs-ipage { padding: 10px 36px 12px 12px; }
   .hs-hero { padding-left: 36px; }
-  .hs-hero-inner { gap: 12px; margin-top: -6vh; }
-  .hs-hero-tag { font-size: 10.4px; letter-spacing: 0.05em; padding: 6px 12px; max-width: 100%; text-align: center; }
+  .hs-hero-inner { gap: 12px; }
+  .hs-hero-tag { font-size: 10.4px; letter-spacing: 0.05em; padding: 6px 12px; max-width: 100%; text-align: center; text-wrap: balance; }
   .hs-flow-inner { gap: 8px; }
   .hs-flow-title { font-size: 21px; margin: 0 0 3px; }
   .hs-flow-head .hs-eyebrow { font-size: 9.6px; padding: 2px 9px; margin-bottom: 2px; }
@@ -2086,6 +2085,26 @@ body.home main { max-width: none; padding: 0; }
   .hs-flow-bullets, .hs-flow-bullets.cols-4 { grid-template-columns: 1fr; gap: 5px; padding: 0 2px; }
   .hs-flow-bullets li { font-size: 11.3px; line-height: 1.38; padding-left: 15px; }
   .hs-flow-bullets li::before { width: 6px; height: 6px; left: 1px; box-shadow: 0 0 0 2px var(--accent-soft); }
+}
+
+@media (max-width: 440px) {
+  .hs-browse-actions { width: min(100%, 224px); }
+  .hs-browse-actions .hs-cta { width: 100%; }
+}
+@media (max-height: 620px) {
+  .hs-hero-inner { gap: 8px; }
+  .hs-hero-title { font-size: clamp(3rem, 11vh, 4.2rem); }
+  .hs-hero-tag, .hs-scroll-cue { margin-top: 0; }
+}
+@media (min-width: 441px) and (max-height: 440px) {
+  body.home header.top > .bar { padding: 6px 12px; gap: 8px; flex-wrap: nowrap; }
+  body.home header.top > .bar .brand img { width: 36px; height: 36px; border-radius: 7px; }
+  body.home header.top > .bar .brand { font-size: 17px; gap: 8px; }
+  body.home nav.tabs { order: 0; flex: 1; border: 0; padding: 0; }
+  body.home nav.tabs .ttier-top { min-height: 0; }
+}
+@media (min-width: 441px) and (max-width: 560px) and (max-height: 440px) {
+  body.home .brand-text { position: absolute; clip-path: inset(50%); }
 }
 
 /* Reduced motion: every intro page rendered statically above the showcase */
