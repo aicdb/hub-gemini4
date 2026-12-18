@@ -461,6 +461,7 @@ function segButtons(el, opts, cur, key) {
   el.onclick = (e) => { const b = e.target.closest('button'); if (b) go({ [key]: b.dataset.v }); };
 }
 function renderGlobals() {
+  $('#globals').inert = !S.tab;
   const techs = [...new Set(CAT.components.flatMap((c) => c.rows.map((r) => r[0])))].filter(Boolean).sort();
   const sel = $('#g-tech');
   sel.innerHTML = `<option value="">All technologies</option>` + techs.map((t) => `<option value="${esc(t)}">${esc(techLabel(t))}</option>`).join('');
@@ -839,7 +840,7 @@ function renderTabs() {
     const pageLinks = [
       `<a data-tab="" href="${tabHref('')}">Home</a>`,
       `<a data-tab="hierarchy" href="${tabHref('hierarchy')}">Hierarchy</a>`,
-      `<a data-tab="summary" href="${tabHref('summary')}">Summary</a>`,
+      `<a data-tab="summary" href="${tabHref('summary')}">Design Catalog</a>`,
     ].join('');
     const tierOf = catalogComponentTiers();
     const byTier = new Map();
@@ -869,6 +870,7 @@ function renderTabs() {
   const activeTab = S.tab || '';
   const expanded = Boolean(S.tab && S.tab !== 'hierarchy');
   tabsEl.classList.toggle('is-expanded', expanded);
+  tabsEl.querySelector('.nav-expand').inert = !expanded;
   tabsEl.classList.toggle('is-hier', S.tab === 'hierarchy');
   tabsEl.querySelectorAll('a[data-tab]').forEach((a) => {
     const id = a.dataset.tab;
@@ -3383,6 +3385,13 @@ function hsEngineerSvg() {
 </svg>`;
 }
 
+function hsBrowseActions() {
+  return `<div class="hs-browse-actions">
+    <a class="hs-cta" href="${tabHref('summary')}">Browse Designs ${HS_ARROW_SVG}</a>
+    <a class="hs-cta hs-cta-sec" href="${tabHref('hierarchy')}">Explore Hierarchy</a>
+  </div>`;
+}
+
 function hsIntroPagesHtml(anim) {
   return `
           <div class="hs-ipage hs-hero" id="hs-hero" aria-label="AICDB title">
@@ -3393,6 +3402,11 @@ function hsIntroPagesHtml(anim) {
               <p class="hs-hero-sub">Analog Integrated Circuits Database</p>
               <div class="hs-hero-tag">LLM-Assisted Agile Analog Circuit Design Demo</div>
               <div class="hs-hero-byline">By <a href="https://www.saliganelab.com/" rel="author">ReaLLMASIC Lab</a></div>
+              ${hsBrowseActions()}
+              <div class="hs-scroll-cue" id="hs-scroll-cue" aria-hidden="true">
+                <span>Scroll for the demo</span>
+                ${HS_CHEVRON_DOWN_SVG}
+              </div>
             </div>
           </div>
 
@@ -3515,10 +3529,7 @@ async function renderHome(main) {
             <h2>${esc(CAT.site?.title || 'Analog IC DB')}</h2>
             <p>${esc(CAT.site?.subtitle || 'Automatically generated, layout-verified analog building blocks')}</p>
           </div>
-          <div class="hs-outro-actions">
-            <a class="hs-cta" href="${tabHref('hierarchy')}">Explore Block Hierarchy ${HS_ARROW_SVG}</a>
-            <a class="hs-cta hs-cta-sec" href="${tabHref('summary')}">Browse All ${CAT.components.length} Generators</a>
-          </div>
+          ${hsBrowseActions()}
         </div>
       </div>
     </section>`;
@@ -3702,11 +3713,6 @@ async function renderHome(main) {
           </div>
           </div>
 
-          <div class="hs-scroll-cue" id="hs-scroll-cue" aria-hidden="true">
-            <span>Scroll to explore</span>
-            ${HS_CHEVRON_DOWN_SVG}
-          </div>
-
           ${candBarHtml}
 
           <!-- Right-Hand Vertical Waypoint Slider -->
@@ -3883,10 +3889,13 @@ async function renderHome(main) {
     return;
   }
 
+  const hdr = $('header.top');
   function measureGeometry() {
-    const hdr = $('header.top');
     const hdrStyle = hdr ? getComputedStyle(hdr) : null;
-    const hdrH = (hdr && hdrStyle && hdrStyle.position === 'sticky') ? Math.round(hdr.getBoundingClientRect().height) : 0;
+    const headerHeight = Math.round(hdr?.getBoundingClientRect().height || 0);
+    const hdrH = hdrStyle?.position === 'sticky' ? headerHeight : 0;
+    // On phones the header scrolls away, but still occupies space on the first screen.
+    heroEl.style.bottom = `${headerHeight - hdrH}px`;
     stageRoot.style.setProperty('--hdr-h', `${hdrH}px`);
 
     const stickyRect = stickyEl.getBoundingClientRect();
@@ -4055,6 +4064,7 @@ async function renderHome(main) {
     el.style.visibility = on ? 'visible' : 'hidden';
     el.style.transform = on && (Math.abs(dy) > 0.05 || scale !== 1) ? `translate3d(0, ${dy.toFixed(1)}px, 0) scale(${scale.toFixed(4)})` : '';
     const active = op > 0.5;
+    el.inert = !active;
     el.style.pointerEvents = active ? 'auto' : 'none';
     el.setAttribute('aria-hidden', active ? 'false' : 'true');
     if (el.classList.contains('is-off') === on) {
@@ -4377,8 +4387,12 @@ async function renderHome(main) {
 
   window.addEventListener('scroll', scheduleSync, { passive: true });
   window.addEventListener('resize', onResize, { passive: true });
+  // Returning from the catalog collapses the header after the first frame.
+  const headerObserver = hdr && window.ResizeObserver ? new ResizeObserver(onResize) : null;
+  headerObserver?.observe(hdr);
   homeStoryCleanup = () => {
     disposed = true;
+    headerObserver?.disconnect();
     if (rafId) cancelAnimationFrame(rafId);
     window.removeEventListener('scroll', scheduleSync);
     window.removeEventListener('resize', onResize);
@@ -4408,7 +4422,7 @@ async function renderHierarchy(main) {
           <div class="eyebrow">${visible.length} of ${CAT.components.length} generators shown</div>
         </div>
         <p>Explore how analog and mixed-signal blocks fit together${esc(techTxt)}.
-        Select a block to see its designs and verification results, or browse the <a href="${tabHref('summary')}">Summary</a>.</p>
+        Select a block to see its designs and verification results, or browse the <a href="${tabHref('summary')}">Design Catalog</a>.</p>
       </div>
       ${overviewStatsHtml(visible.flat())}
     </section>
@@ -4606,7 +4620,7 @@ async function renderSummary(main) {
     <section class="intro intro-ov">
       <div>
         <div class="ov-head">
-          <h1>Summary</h1>
+          <h1>Design Catalog</h1>
           <div class="eyebrow">${visible.length} of ${CAT.components.length} generators shown</div>
         </div>
         <p>Select a generator to explore its designs or view the <a href="${tabHref('hierarchy')}">block hierarchy</a>.
@@ -5780,7 +5794,7 @@ async function render() {
   const cur = CAT.components.find((c) => c.id === S.tab);
   document.title = !S.tab ? 'Analog IC DB'
     : S.tab === 'hierarchy' ? 'Hierarchy · Analog IC DB'
-    : S.tab === 'summary' ? 'Summary · Analog IC DB'
+    : S.tab === 'summary' ? 'Design Catalog · Analog IC DB'
     : `${cur ? `${cur.group ? `${cur.group} · ` : ''}${cur.name}` : S.tab} · Analog IC DB`;
   document.body.classList.toggle('home', !S.tab);
   document.body.classList.toggle('hier-page', S.tab === 'hierarchy');
