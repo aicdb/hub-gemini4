@@ -61,8 +61,7 @@
         "lna": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM/MOM coupling caps (inductorless RF gLayout)",
         "serdes-core": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM caps (gLayout HS SerDes cores)",
         "serdes-core-rx": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM caps (inductorless CDR RX cores)",
-        "serdes-core-tx": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM caps (inductorless serializer & FFE TX cores)",
-        "serdes-top": "ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM/MOM caps (inductorless hierarchical SerDes transceivers)"
+        "serdes-core-tx": "GF180MCU-D 1.8/3.3 V & ICsprout55 55 nm 1.2 V MOSFETs, poly resistors, MIM caps (inductorless serializer & FFE TX cores)"
       }
     },
     {
@@ -80,8 +79,7 @@
         "flash": "flash_t2b_{2..6}b bubble-tolerant Wallace-tree encoder (gf180mcu_fd_sc_mcu7t5v0 via OpenROAD)",
         "serdes-core": "serdes_rx_dig / serdes_tx_dig CDR & serializer digital controllers (Yosys + OpenROAD)",
         "serdes-core-rx": "serdes_rx_dig bang-bang / PI CDR & DFE loop digital controller (Yosys + OpenROAD)",
-        "serdes-core-tx": "serdes_tx_dig serializer & 3-tap FFE digital controller (Yosys + OpenROAD)",
-        "serdes-top": "serdes_dig_ctrl / serdes_phy_top synchronous parallel digital PHY & CTLE trainer (ics55_LLSC_H7CR via Yosys + OpenROAD)"
+        "serdes-core-tx": "serdes_tx_dig serializer & 3-tap FFE digital controller (Yosys + OpenROAD)"
       }
     }
   ],
@@ -296,14 +294,6 @@
         "serdes-core-rx": "serdescore/top_layout.py",
         "serdes-core-tx": "serdescore/top_layout.py"
       },
-      "shard": "assets-1"
-    },
-    {
-      "id": "serdes-top",
-      "repo": "aicdb/serdes-top-gen-gemini4",
-      "branch": "main",
-      "dir": "docs",
-      "generator_source": "serdestop/layout.py",
       "shard": "assets-1"
     }
   ]
