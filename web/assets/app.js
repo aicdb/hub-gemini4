@@ -5522,6 +5522,174 @@ function classifyFlatBlock(b) {
   if (t === 'section' && blockHasType(b, new Set(['chart'])) && !/\b(overview|summary|spec|banner|nominal|architecture)\b/i.test(title)) return 'waveforms';
   return 'overview';
 }
+function stripTabNumPrefix(s) {
+  return String(s || '').replace(/^\s*\d+\s*(?:[·.\-:]|–|—)\s*/, '').trim();
+}
+function canonicalTabRank(label, key = '') {
+  const k = String(key || '').toLowerCase();
+  const l = stripTabNumPrefix(String(label || '').replace(/<[^>]+>/g, ''));
+  if (k === 'overview' || /^(overview|summary)\b/i.test(l)) return 0;
+  if (k === 'schematic' || /\bschematics?\b/i.test(l)) return 1;
+  if (k === 'layout' || k === 'physical' || /\b(layout|physical)\b/i.test(l)) return 2;
+  if (k === 'hierarchy' || /^hierarchy$/i.test(l)) return 6;
+  if (k === 'files' || /\b(files|downloads|provenance|component\s+reuse|library\s+selection)\b/i.test(l)) return 5;
+  if (k === 'pvt' || k === 'robustness' || k === 'pvt_mc' || /\b(pvt|robustness|variation\s+resilience|corner|monte\s+carlo|mismatch)\b/i.test(l)) return 4;
+  return 3;
+}
+function overviewBlockTier(b) {
+  if (!b || typeof b !== 'object') return 3;
+  const t = b.type;
+  if (t === 'stats') return 0;
+  if (t === 'tabs' && (b.tabs || []).every((x) => (x?.blocks || []).every((k) => k?.type === 'stats'))) return 0;
+  if (t === 'kv') return 1;
+  if (t === 'table') return 2;
+  if (t === 'note' || t === 'markdown' || t === 'downloads' || t === 'code') return 3;
+  if (t === 'section') {
+    if (b.collapsed) return 3;
+    const kids = (b.blocks || []).filter((k) => k && typeof k === 'object');
+    if (!kids.length) return 3;
+    if (kids.every((k) => k.type === 'stats')) return 0;
+    if (kids.every((k) => k.type === 'kv')) return 1;
+    if (kids.every((k) => k.type === 'markdown' || k.type === 'note')) return 3;
+    return 2;
+  }
+  return 2;
+}
+function sortBlocksByTier(blocks) {
+  if (!Array.isArray(blocks) || blocks.length < 2) return blocks;
+  const altTier = new Map();
+  blocks.forEach((b) => {
+    if (b && b.alt && !altTier.has(b.alt)) altTier.set(b.alt, overviewBlockTier(b));
+  });
+  return blocks
+    .map((b, idx) => ({
+      b,
+      idx,
+      tier: (b && b.alt && altTier.has(b.alt)) ? altTier.get(b.alt) : overviewBlockTier(b),
+    }))
+    .sort((a, b) => a.tier - b.tier || a.idx - b.idx)
+    .map((x) => x.b);
+}
+function reorderOverviewBlocks(blocks) {
+  if (!Array.isArray(blocks) || !blocks.length) return blocks;
+  // If Overview is wrapped in a single top-level section (e.g. sa, opa), reorder its inner blocks cleanly too
+  if (blocks.length === 1 && blocks[0]?.type === 'section' && !blocks[0].collapsed && Array.isArray(blocks[0].blocks)) {
+    const inner = blocks[0].blocks;
+    // Only reorder inner blocks when they aren't interleaved stage-paired groups without alt
+    const hasStatsAfterNonStats = inner.some((b, i) => b?.type === 'stats' && i > 0 && inner[0]?.type !== 'stats');
+    if (hasStatsAfterNonStats) {
+      return [{ ...blocks[0], blocks: sortBlocksByTier(inner) }];
+    }
+    return blocks;
+  }
+  return sortBlocksByTier(blocks);
+}
+function buildSyntheticOverviewBlocks(c, d) {
+  const stages = STAGES.filter((st) => d.results?.[st]?.metrics && Object.keys(d.results[st].metrics).length);
+  const metrics = (c.metrics || []).slice(0, 8);
+  const out = [];
+  for (const st of stages) {
+    const rm = d.results[st].metrics || {};
+    const items = [];
+    for (const m of metrics) {
+      if (rm[m.key] == null) continue;
+      items.push({ label: m.label || m.key, value: rm[m.key], unit: m.unit, si: m.si, digits: m.digits });
+    }
+    if (d.physical?.area_um2 != null) {
+      items.push({ label: 'Silicon area', value: `${num(d.physical.area_um2, 3)} µm²` });
+    }
+    if (items.length) {
+      out.push({ type: 'stats', title: 'Key metrics', stage: st, alt: 'synth-overview-kpi', items });
+    }
+  }
+  return out;
+}
+function canonicalizeDetailTabs(tabs, c, d) {
+  const labelText = (t) => String(t?.label || Object.values(t?.labels || {})[0] || '').replace(/<[^>]+>/g, '').trim();
+  let list = tabs.map((t) => ({ ...t, blocks: [...(t.blocks || [])] }));
+
+  // Extract dedicated Schematic / Layout preview sections embedded inside Overview (e.g. ecg-top)
+  // only when a dedicated Schematic tab does not exist yet (zero content deleted — purely moved!).
+  const ovIdx = list.findIndex((t) => canonicalTabRank(labelText(t), t.key) === 0);
+  if (ovIdx >= 0) {
+    const hasSchTab = list.some((t) => canonicalTabRank(labelText(t), t.key) === 1);
+    const layIdx = list.findIndex((t) => canonicalTabRank(labelText(t), t.key) === 2);
+    const extractedSch = [];
+    const extractedLay = [];
+    const kept = [];
+    for (const b of list[ovIdx].blocks) {
+      const bt = String(b?.title || '').replace(/<[^>]+>/g, '').trim();
+      const kids = b?.blocks || [];
+      if (!hasSchTab && b?.type === 'section' && !b.collapsed && /\bschematic\b/i.test(bt) && kids.length > 0 && kids.every((k) => k?.type === 'image' || k?.type === 'gallery')) {
+        extractedSch.push(b);
+      } else if (layIdx >= 0 && b?.type === 'section' && !b.collapsed && /\blayout\b/i.test(bt) && kids.length > 0 && kids.every((k) => k?.type === 'layout' || k?.gds)) {
+        extractedLay.push(b);
+      } else {
+        kept.push(b);
+      }
+    }
+    if (extractedSch.length || extractedLay.length) {
+      list[ovIdx].blocks = kept;
+      if (extractedSch.length) {
+        list.push({ key: 'schematic', label: 'Schematic', blocks: extractedSch });
+      }
+      if (extractedLay.length && layIdx >= 0) {
+        list[layIdx].blocks = [...extractedLay, ...list[layIdx].blocks];
+      }
+    }
+  }
+
+  // If a combined "Physical, PEX & Files" tab has top-level downloads and no separate Files tab exists,
+  // move those top-level downloads cleanly to a Files tab (zero links deleted!).
+  const hasFilesTab = list.some((t) => canonicalTabRank(labelText(t), t.key) === 5);
+  if (!hasFilesTab) {
+    const layIdx = list.findIndex((t) => canonicalTabRank(labelText(t), t.key) === 2);
+    if (layIdx >= 0 && /\bfiles\b/i.test(labelText(list[layIdx]))) {
+      const topDls = list[layIdx].blocks.filter((b) => b?.type === 'downloads');
+      if (topDls.length) {
+        list[layIdx].blocks = list[layIdx].blocks.filter((b) => b?.type !== 'downloads');
+        list.push({ key: 'files', label: 'Files', blocks: topDls });
+      }
+    }
+  }
+
+  // Ensure every block has an Overview tab at slot #1 (e.g. lna)
+  if (!list.some((t) => canonicalTabRank(labelText(t), t.key) === 0)) {
+    const synth = buildSyntheticOverviewBlocks(c, d);
+    if (synth.length) list.unshift({ key: 'overview', label: 'Overview', blocks: synth });
+  }
+
+  // Assign canonical rank, strip numeric prefixes, standardize Overview/Schematic/Layout labels,
+  // preserve descriptive original heading as tab.subtitle, and reorder Overview blocks cleanly.
+  const ranked = list.map((t, origIdx) => {
+    const rawLbl = labelText(t);
+    const cleanLbl = stripTabNumPrefix(rawLbl);
+    const rank = canonicalTabRank(cleanLbl, t.key);
+    const next = { ...t };
+    if (next.labels && typeof next.labels === 'object') {
+      const nextLabels = {};
+      for (const [k, v] of Object.entries(next.labels)) nextLabels[k] = stripTabNumPrefix(v);
+      next.labels = nextLabels;
+    }
+    if (rank === 0) {
+      next.label = 'Overview';
+      next.blocks = reorderOverviewBlocks(next.blocks);
+    } else if (rank === 1) {
+      next.label = 'Schematic';
+      if (cleanLbl && !/^schematics?$/i.test(cleanLbl)) next.subtitle = cleanLbl;
+    } else if (rank === 2) {
+      next.label = 'Layout';
+      const sub = cleanLbl.replace(/,\s*PEX\s*&\s*Files$/i, ' & PEX').replace(/\s*&\s*files\b/i, '').trim();
+      if (sub && !/^layout$/i.test(sub)) next.subtitle = sub;
+    } else if (cleanLbl) {
+      next.label = cleanLbl;
+    }
+    return { tab: next, rank, origIdx };
+  });
+
+  ranked.sort((a, b) => a.rank - b.rank || a.origIdx - b.origIdx);
+  return ranked.map((x) => x.tab);
+}
 function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
   const seen = collectBlockRefs(docBlocks);
   const missingSch = [];
@@ -5592,7 +5760,7 @@ function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
     const before = docBlocks.slice(0, tabsIdx);
     const after = docBlocks.slice(tabsIdx + 1);
     if (before.length) {
-      if (tabs.length && /^(overview|summary)/i.test(labelText(tabs[0]))) {
+      if (tabs.length && /^(overview|summary)/i.test(stripTabNumPrefix(labelText(tabs[0])))) {
         tabs[0].blocks = [...before, ...tabs[0].blocks];
       } else {
         tabs.unshift({ key: 'overview', label: 'Overview', blocks: [...before] });
@@ -5603,15 +5771,15 @@ function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
       else tabs.push({ key: 'overview', label: 'Overview', blocks: [...after] });
     }
     if (schBlocks.length) {
-      const si = tabs.findIndex((t) => /schematic/i.test(labelText(t)));
+      const si = tabs.findIndex((t) => /\bschematics?\b/i.test(labelText(t)));
       if (si >= 0) tabs[si].blocks = [...schBlocks, ...tabs[si].blocks];
       else tabs.splice(Math.min(1, tabs.length), 0, { key: 'schematic', label: 'Schematic', blocks: schBlocks });
     }
     if (gdsBlocks.length) {
-      const li = tabs.findIndex((t) => /\blayout\b/i.test(labelText(t)));
+      const li = tabs.findIndex((t) => /\b(layout|physical)\b/i.test(labelText(t)));
       if (li >= 0) tabs[li].blocks = [...gdsBlocks, ...tabs[li].blocks];
       else {
-        const afterSch = tabs.length > 1 && /schematic/i.test(labelText(tabs[1])) ? 2 : Math.min(1, tabs.length);
+        const afterSch = tabs.length > 1 && /\bschematics?\b/i.test(labelText(tabs[1])) ? 2 : Math.min(1, tabs.length);
         tabs.splice(afterSch, 0, { key: 'layout', label: 'Layout', blocks: gdsBlocks });
       }
     }
@@ -5631,7 +5799,7 @@ function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
     if (hierBlock) {
       tabs.push({ key: 'hierarchy', label: 'Hierarchy', blocks: [hierBlock] });
     }
-    return [{ ...tb, id: tb.id || 'detail', tabs }];
+    return [{ ...tb, id: tb.id || 'detail', tabs: canonicalizeDetailTabs(tabs, c, d) }];
   }
 
   // Flat doc.blocks: group stage alternatives (`alt`) so sibling stages always land in the same tab
@@ -5680,7 +5848,7 @@ function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
     ));
     if (allRich) {
       wbs.forEach((b, idx) => {
-        let lbl = String(b.title || '').replace(/<[^>]+>/g, '').trim();
+        let lbl = stripTabNumPrefix(String(b.title || '').replace(/<[^>]+>/g, '').trim());
         if (lbl.length > 28) lbl = lbl.replace(/\s+(Verification|Characterization|Response)$/i, '').trim();
         tabs.push({ key: `wave_${idx}`, label: lbl || `Analysis ${idx + 1}`, blocks: [b] });
       });
@@ -5695,13 +5863,14 @@ function normalizeDetailBlocks(c, d, docBlocks, figs, dls) {
   if (hierBlock) tabs.push({ key: 'hierarchy', label: 'Hierarchy', blocks: [hierBlock] });
 
   if (!tabs.length) return [];
-  return [{ type: 'tabs', id: 'detail', tabs }];
+  return [{ type: 'tabs', id: 'detail', tabs: canonicalizeDetailTabs(tabs, c, d) }];
 }
 async function renderDetail(main, c) {
   const d = c.designs.find((x) => x.id === S.design);
   if (!d) { main.innerHTML = `<div class="empty-state">Design “${esc(S.design)}” not found in ${esc(c.name)}. <a href="${tabHref(c.id)}">Back</a></div>`; return; }
   const ctx = ctxFor(c);
   const r = resolve(d);
+  const vi = vinfo(d, r);
   const f = d.files || {};
   const figs = [];
   if (f.schematic) figs.push({ label: 'Schematic', src: f.schematic });
@@ -5709,6 +5878,14 @@ async function renderDetail(main, c) {
   for (const im of d.images || []) figs.push({ label: im.label, src: im.src, gds: im.gds, cell: im.cell, caption: im.caption, bg: im.bg });
   const fam = c._fam[d.family];
   const dls = [...Object.entries(FILE_LABEL).filter(([k]) => f[k]).map(([k, l]) => ({ label: l, file: f[k] })), ...(d.downloads || [])];
+  const coreBadges = [
+    d.technology ? `<span class="badge tech" title="${esc(techLabel(d.technology))}">${esc(techShort(d.technology))}</span>` : '',
+    d.vdd != null ? `<span class="badge">V<sub>DD</sub> ${fmtV(d.vdd)}</span>` : '',
+    r ? `<span class="badge ${r.fallback ? 'warn' : r.higher ? 'good' : 'acc'}" title="${r.fallback ? 'Shown from an earlier stage (fallback)' : r.higher ? 'Shown from a higher-fidelity stage' : 'Active simulation stage'}">${STAGE_LABEL[r.st]}${r.fallback ? ' (fallback)' : r.higher ? ' (higher)' : ''}</span>` : '',
+    physOk(d) ? '<span class="badge good" title="DRC and LVS clean">DRC+LVS</span>' : (d.physical && (d.physical.drc === false || d.physical.lvs === false) ? '<span class="badge warn" title="DRC or LVS not yet clean">DRC/LVS pending</span>' : ''),
+    vi.robust ? '<span class="badge good" title="Passes generator PVT/MC robustness criterion">PVT-robust</span>' : '',
+    d.physical?.area_um2 != null ? `<span class="badge" title="${d.physical.width_um && d.physical.height_um ? `Bounding box ${num(d.physical.width_um, 4)} × ${num(d.physical.height_um, 4)} µm` : 'Silicon area'}">${num(d.physical.area_um2, 3)} µm²</span>` : '',
+  ].filter(Boolean).join('');
   const axesChips = Object.entries(d.axes || {}).map(([k, v]) => `<span class="badge acc" title="${esc(c.axes[k]?.label || k)}">${esc(axisLabel(c, k, v))}</span>`).join('');
   const tagChips = (d.tags || []).filter(Boolean).map((t) => `<span class="badge">${esc(t)}</span>`).join('');
   const genBtn = genSourceLink(c);
@@ -5725,9 +5902,9 @@ async function renderDetail(main, c) {
         ${next ? `<a href="${tabHref(c.id, next.id)}" title="${esc(next.title)}">Next</a>` : ''}</span></div>
     <section class="intro detail-intro">
       <div>
-        <div class="eyebrow">${esc(techLabel(d.technology))} · V<sub>DD</sub> ${fmtV(d.vdd)}${r ? ` · showing ${STAGE_LABEL[r.st]}${r.fallback ? ' (fallback)' : r.higher ? ' (higher fidelity)' : ''}` : ''}</div>
+        <div class="eyebrow">${esc(c.name)}${fam ? ` · ${esc(fam.label)}` : ''}</div>
         <h1>${esc(d.title)}</h1>
-        ${(axesChips || tagChips || genBtn) ? `<div class="detail-meta">${(axesChips || tagChips) ? `<div class="tags">${axesChips}${tagChips}</div>` : ''}${genBtn}</div>` : ''}
+        <div class="detail-meta"><div class="tags">${coreBadges}${axesChips}${tagChips}</div>${genBtn}</div>
         ${d.na ? `<div class="note muted"><b>Not applicable:</b> ${Blocks.inline(d.na)}</div>` : ''}
         ${d.summary ? `<div class="md detail-summary">${Blocks.md(d.summary)}</div>` : ''}
       </div>

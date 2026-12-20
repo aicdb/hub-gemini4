@@ -366,6 +366,9 @@
       if (tabs[i]) {
         const frag = document.createElement('div');
         frag.className = 'tab-pane';
+        if (tabs[i].subtitle) {
+          frag.appendChild(h(`<div class="tab-pane-subhead">${inline(tabs[i].subtitle)}</div>`));
+        }
         view.appendChild(frag);
         await render(frag, tabs[i].blocks, ctx);
         if (myGen !== gen) { frag.remove(); return; }
