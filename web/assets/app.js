@@ -5179,9 +5179,11 @@ function renderTable(view, c, list) {
 }
 
 /* ------------------------------------------------------------------ chip gallery */
-const CGAL = { gen: 0, io: null, raf: 0, urls: [], packs: new Map() };
+const CGAL = { gen: 0, io: null, raf: 0, urls: [], packs: new Map(), hoverCleanup: null, onImgLoad: null };
 function cleanupGallery() {
   CGAL.gen++;
+  if (CGAL.hoverCleanup) { CGAL.hoverCleanup(); CGAL.hoverCleanup = null; }
+  CGAL.onImgLoad = null;
   if (CGAL.io) { CGAL.io.disconnect(); CGAL.io = null; }
   if (CGAL.raf) { cancelAnimationFrame(CGAL.raf); CGAL.raf = 0; }
   for (const u of CGAL.urls) URL.revokeObjectURL(u);
@@ -5271,7 +5273,10 @@ function renderChipGallery(body, c, list) {
           const u = URL.createObjectURL(blob);
           CGAL.urls.push(u);
           const wrap = img.parentElement;
-          img.onload = () => wrap?.classList.remove('loading');
+          img.onload = () => {
+            wrap?.classList.remove('loading');
+            CGAL.onImgLoad?.(img);
+          };
           img.onerror = () => wrap?.classList.remove('loading');
           img.src = u;
         }
@@ -5428,6 +5433,180 @@ function renderChipGallery(body, c, list) {
       }
     };
   });
+
+  const isTouchOnly = () => typeof window.matchMedia === 'function'
+    && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  const sectionsEl = body.querySelector('.cgal-sections');
+  if (!isTouchOnly() && sectionsEl) {
+    let pop = null;
+    let popImg = null;
+    let popTitle = null;
+    let popSub = null;
+    let popArea = null;
+    let popId = null;
+    let popMeta = null;
+    let activeTile = null;
+
+    const ensurePop = () => {
+      if (pop) return pop;
+      pop = document.createElement('div');
+      pop.id = 'cgal-hover-preview';
+      pop.setAttribute('aria-hidden', 'true');
+      pop.innerHTML = '<div class="cgal-hover-stage"><img alt="" decoding="async"></div>'
+        + '<div class="cgal-hover-cap">'
+        + '<div class="cgal-hover-title"></div>'
+        + '<div class="cgal-hover-sub"><span class="cgal-hover-area"></span><span class="cgal-hover-id"></span></div>'
+        + '<div class="cgal-hover-meta"></div>'
+        + '</div>';
+      popImg = pop.querySelector('.cgal-hover-stage img');
+      popTitle = pop.querySelector('.cgal-hover-title');
+      popSub = pop.querySelector('.cgal-hover-sub');
+      popArea = pop.querySelector('.cgal-hover-area');
+      popId = pop.querySelector('.cgal-hover-id');
+      popMeta = pop.querySelector('.cgal-hover-meta');
+      document.body.appendChild(pop);
+      return pop;
+    };
+
+    const hide = () => {
+      activeTile = null;
+      if (pop) pop.classList.remove('is-open');
+    };
+
+    const positionPreview = (tile) => {
+      if (!pop) return;
+      const rect = tile.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const GAP = 14;
+      const PAD = 12;
+      const pw = pop.offsetWidth || 404;
+      const ph = pop.offsetHeight || 420;
+
+      let topBound = PAD;
+      const hdr = document.querySelector('header.top');
+      if (hdr) {
+        const hr = hdr.getBoundingClientRect();
+        const pos = getComputedStyle(hdr).position;
+        if ((pos === 'sticky' || pos === 'fixed') && hr.bottom > 0 && hr.bottom < vh * 0.5) {
+          topBound = Math.max(topBound, Math.ceil(hr.bottom) + 10);
+        }
+      }
+
+      let x = rect.right + GAP;
+      let side = 'right';
+      if (x + pw > vw - PAD) {
+        const leftX = rect.left - GAP - pw;
+        if (leftX >= PAD) {
+          x = leftX;
+          side = 'left';
+        } else {
+          x = Math.max(PAD, Math.min(vw - PAD - pw, rect.left + (rect.width - pw) / 2));
+          side = x < rect.left ? 'left' : 'right';
+        }
+      }
+
+      const maxY = Math.max(topBound, vh - PAD - ph);
+      const y = Math.max(topBound, Math.min(maxY, rect.top + (rect.height - ph) / 2));
+
+      pop.dataset.side = side;
+      pop.style.left = `${Math.round(x)}px`;
+      pop.style.top = `${Math.round(y)}px`;
+    };
+
+    const showTile = (tile) => {
+      activeTile = tile;
+      const tileImg = tile.querySelector('.cgal-img img');
+      if (!tileImg) {
+        if (pop) pop.classList.remove('is-open');
+        return;
+      }
+      const src = tileImg.currentSrc || tileImg.getAttribute('src') || '';
+      if (!src || !tileImg.complete || tileImg.naturalWidth === 0) {
+        if (pop) pop.classList.remove('is-open');
+        if (src && !tileImg.dataset.cgalLoadHook) {
+          tileImg.dataset.cgalLoadHook = '1';
+          tileImg.addEventListener('load', () => {
+            delete tileImg.dataset.cgalLoadHook;
+            if (CGAL.gen === myGen && activeTile === tile) showTile(tile);
+          }, { once: true });
+        }
+        return;
+      }
+
+      ensurePop();
+      popImg.src = src;
+      popImg.alt = tileImg.alt || '';
+      const nw = tileImg.naturalWidth || +tileImg.getAttribute('width') || 0;
+      const nh = tileImg.naturalHeight || +tileImg.getAttribute('height') || 0;
+      if (nw > 0 && nh > 0) {
+        const scale = Math.min(380 / nw, 360 / nh);
+        popImg.style.width = `${Math.round(nw * scale)}px`;
+        popImg.style.height = `${Math.round(nh * scale)}px`;
+      } else {
+        popImg.style.width = '';
+        popImg.style.height = '';
+      }
+
+      popTitle.textContent = tile.querySelector('.cgal-title')?.textContent || '';
+      const areaTxt = tile.querySelector('.cgal-area')?.textContent || '';
+      const idTxt = tile.querySelector('.cgal-id')?.textContent || '';
+      popArea.textContent = areaTxt;
+      popArea.style.display = areaTxt ? '' : 'none';
+      popId.textContent = idTxt;
+      popId.style.display = idTxt ? '' : 'none';
+      popSub.style.display = (areaTxt || idTxt) ? '' : 'none';
+      const tileMeta = tile.querySelector('.cgal-meta');
+      popMeta.innerHTML = tileMeta ? tileMeta.innerHTML : '';
+
+      positionPreview(tile);
+      pop.classList.add('is-open');
+    };
+
+    CGAL.onImgLoad = (img) => {
+      if (CGAL.gen !== myGen || !activeTile) return;
+      if (activeTile.contains(img)) showTile(activeTile);
+    };
+
+    const onPointerOver = (e) => {
+      if ((e.pointerType && e.pointerType !== 'mouse') || isTouchOnly()) return;
+      const tile = e.target.closest('.cgal-tile');
+      if (!tile || !sectionsEl.contains(tile)) return;
+      if (tile === activeTile && pop?.classList.contains('is-open')) return;
+      showTile(tile);
+    };
+
+    const onPointerOut = (e) => {
+      if (!activeTile) return;
+      const rel = e.relatedTarget;
+      if (rel && activeTile.contains(rel)) return;
+      const nextTile = rel?.closest?.('.cgal-tile');
+      if (nextTile && sectionsEl.contains(nextTile)) return;
+      hide();
+    };
+
+    sectionsEl.addEventListener('pointerover', onPointerOver);
+    sectionsEl.addEventListener('pointerout', onPointerOut);
+    sectionsEl.addEventListener('pointerleave', hide);
+    sectionsEl.addEventListener('mouseleave', hide);
+    sectionsEl.addEventListener('click', hide);
+    window.addEventListener('scroll', hide, { passive: true });
+    window.addEventListener('resize', hide, { passive: true });
+    window.addEventListener('blur', hide);
+
+    CGAL.hoverCleanup = () => {
+      sectionsEl.removeEventListener('pointerover', onPointerOver);
+      sectionsEl.removeEventListener('pointerout', onPointerOut);
+      sectionsEl.removeEventListener('pointerleave', hide);
+      sectionsEl.removeEventListener('mouseleave', hide);
+      sectionsEl.removeEventListener('click', hide);
+      window.removeEventListener('scroll', hide);
+      window.removeEventListener('resize', hide);
+      window.removeEventListener('blur', hide);
+      if (pop) { pop.remove(); pop = null; }
+      activeTile = null;
+    };
+  }
 }
 
 /* ------------------------------------------------------------------ detail */

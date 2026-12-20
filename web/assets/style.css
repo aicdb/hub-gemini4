@@ -1111,6 +1111,95 @@ table.list th { white-space: normal; vertical-align: bottom; }
 }
 .cgal-meta { display: flex; flex-wrap: wrap; gap: 3px; margin-top: auto; padding-top: 3px; }
 .cgal-meta .badge { font-size: 9.5px; padding: 0px 5px; line-height: 1.55; }
+#cgal-hover-preview {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 900;
+  pointer-events: none;
+  width: 404px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 22px 48px rgba(15, 20, 34, 0.28), 0 4px 14px rgba(15, 20, 34, 0.14);
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(0.96);
+  transform-origin: left center;
+  transition: opacity 140ms ease-out, transform 140ms ease-out, visibility 0s linear 140ms;
+  will-change: opacity, transform;
+}
+#cgal-hover-preview[data-side="left"] { transform-origin: right center; }
+#cgal-hover-preview.is-open {
+  opacity: 1;
+  visibility: visible;
+  transform: scale(1);
+  transition: opacity 140ms ease-out, transform 140ms ease-out, visibility 0s linear 0s;
+}
+.cgal-hover-stage {
+  background: #0b1020;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  min-height: 220px;
+  max-height: 384px;
+  border-bottom: 1px solid var(--line);
+}
+.cgal-hover-stage img {
+  max-width: 380px;
+  max-height: 360px;
+  object-fit: contain;
+  display: block;
+}
+.cgal-hover-cap {
+  padding: 10px 13px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--paper);
+}
+.cgal-hover-title {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.cgal-hover-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.cgal-hover-area {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.cgal-hover-id {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.cgal-hover-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 2px;
+}
+.cgal-hover-meta:empty { display: none; }
+.cgal-hover-meta .badge { font-size: 10px; padding: 1px 6px; line-height: 1.55; }
+@media (hover: none) and (pointer: coarse) {
+  #cgal-hover-preview { display: none !important; }
+}
 @media (max-width: 600px) {
   .cgal-grid { grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 8px; }
 }
@@ -1118,7 +1207,7 @@ table.list th { white-space: normal; vertical-align: bottom; }
   body::before, .ovcard, .tab-pane, .h-lit, .h-lit .h-edge .h-e, .cgal-img.loading::after {
     animation: none !important;
   }
-  .ovcard, .ovthumb img, .card, .card .thumb img, .cgal-tile, .cgal-img img, .h-node, .h-box, .h-edges,
+  .ovcard, .ovthumb img, .card, .card .thumb img, .cgal-tile, .cgal-img img, #cgal-hover-preview, .h-node, .h-box, .h-edges,
   nav.tabs a, nav.tabs .nav-expand, nav.tabs .nav-hier-hint, .globals, .globals > .bar, header.top > .bar,
   header.top > .bar .brand, header.top > .bar .brand img, .iconbtn, .seg button, .chip, a.fig, a.gen-src-btn, table.list tbody tr {
     transition: none !important;
