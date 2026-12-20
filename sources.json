@@ -1,6 +1,6 @@
 {
   "site": {
-    "title": "AICDB Analog IP Hub",
+    "title": "Analog IC Database",
     "subtitle": "Automatically generated, layout-verified analog building blocks",
     "repo": "aicdb/hub-gemini4"
   },

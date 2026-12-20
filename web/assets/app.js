@@ -2981,7 +2981,7 @@ function hsStoryQ(p) { return hsClamp01((p - HS_P0) / (1 - HS_P0)); }
 function hsStoryP(q) { return +(HS_P0 + q * (1 - HS_P0)).toFixed(4); }
 
 const HS_WAYPOINTS = [
-  { key: 'aicdb',   label: 'AICDB',        p: 0.00 },
+  { key: 'aicdb',   label: 'Analog IC Database', p: 0.00 },
   { key: 'human',   label: 'Human Flow',   p: 0.125 },
   { key: 'machine', label: 'Machine Flow', p: 0.2425 },
   { key: 'pool',    label: 'Switch Pool',  p: hsStoryP(0.00) },
@@ -3391,7 +3391,6 @@ function hsIntroPagesHtml(anim) {
               <h1 class="hs-hero-title">Analog IC Database</h1>
               <span class="hs-hero-rule" aria-hidden="true"></span>
               <p class="hs-hero-sub">LLM-Assisted Agile Analog Circuit Design Demo</p>
-              <div class="hs-hero-tag">AICDB</div>
               <div class="hs-hero-byline">By <a href="https://www.saliganelab.com/" rel="author">ReaLLMASIC Lab</a></div>
             </div>
           </div>
@@ -3422,7 +3421,7 @@ function hsIntroPagesHtml(anim) {
           <div class="hs-ipage hs-flow" id="hs-machine" aria-hidden="true">
             <div class="hs-flow-inner">
               <header class="hs-flow-head">
-                <div class="hs-eyebrow">AICDB Flow · Data-Driven · Feed-Forward</div>
+                <div class="hs-eyebrow">Analog IC Database Flow · Data-Driven · Feed-Forward</div>
                 <h2 class="hs-flow-title">Machine Design Process</h2>
                 <p class="hs-flow-sub">Build a verified cell database once, in parallel, then assemble any new target from it.</p>
               </header>
@@ -3611,7 +3610,7 @@ async function renderHome(main) {
   const hsAnim = !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   main.innerHTML = `
-    <section id="home-stage" class="home-stage" aria-label="AICDB: LLM-assisted agile analog circuit design showcase">
+    <section id="home-stage" class="home-stage" aria-label="Analog IC Database: LLM-assisted agile analog circuit design showcase">
       <div class="hs-track" id="hs-track">
         <div class="hs-sticky" id="hs-sticky">
           ${hsIntroPagesHtml(hsAnim)}

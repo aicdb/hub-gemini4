@@ -1883,22 +1883,6 @@ body.home main { max-width: none; padding: 0; }
 }
 .hs-hero-byline { color: var(--muted); font-size: clamp(13px, 1.1vw, 16px); text-wrap: balance; }
 .hs-hero-byline a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-.hs-hero-tag {
-  display: inline-flex; align-items: center; gap: 9px; margin-top: 6px;
-  font-size: 12.5px; font-weight: 700; letter-spacing: 0.075em; text-transform: uppercase;
-  color: var(--accent); background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  padding: 7px 16px; border-radius: 999px;
-  animation: hsHeroUp 0.9s var(--ease-out) 0.32s both;
-}
-.hs-hero-tag::before {
-  content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
-  box-shadow: 0 0 0 0 var(--accent-glow); animation: hsTagPing 2.4s ease-out infinite;
-}
-@keyframes hsTagPing {
-  0% { box-shadow: 0 0 0 0 var(--accent-glow); }
-  70%, 100% { box-shadow: 0 0 0 8px transparent; }
-}
 
 /* Pages 1 & 2: design-flow figures */
 .hs-flow-inner {
@@ -2070,7 +2054,6 @@ body.home main { max-width: none; padding: 0; }
   .hs-ipage { padding: 10px 36px 12px 12px; }
   .hs-hero { padding-left: 36px; }
   .hs-hero-inner { gap: 12px; margin-top: -6vh; }
-  .hs-hero-tag { font-size: 10.4px; letter-spacing: 0.05em; padding: 6px 12px; max-width: 100%; text-align: center; }
   .hs-flow-inner { gap: 8px; }
   .hs-flow-title { font-size: 21px; margin: 0 0 3px; }
   .hs-flow-head .hs-eyebrow { font-size: 9.6px; padding: 2px 9px; margin-bottom: 2px; }
@@ -2099,7 +2082,7 @@ body.home main { max-width: none; padding: 0; }
   .hs-hero { min-height: 62vh; }
   .hs-hero-glow { position: absolute; }
   .hs-hero, .hs-flow { position: relative !important; }
-  .hs-hero-title, .hs-hero-rule, .hs-hero-sub, .hs-hero-tag, .hs-hero-tag::before { animation: none !important; }
+  .hs-hero-title, .hs-hero-rule, .hs-hero-sub { animation: none !important; }
   .hs-hero-title { background-position: 0 0; filter: drop-shadow(0 0 16px rgba(var(--hw-halo), 0.36)); }
   .hf-flow, .hf-loop.hf-flow, .hf-conduit.hf-flow, .hs-flow-svg *, .hs-eng * { animation: none !important; }
   #hs-human .hs-flow-svg, #hs-machine .hs-flow-svg { max-height: none !important; }
