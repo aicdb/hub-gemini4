@@ -3385,13 +3385,13 @@ function hsEngineerSvg() {
 
 function hsIntroPagesHtml(anim) {
   return `
-          <div class="hs-ipage hs-hero" id="hs-hero" aria-label="AICDB title">
+          <div class="hs-ipage hs-hero" id="hs-hero" aria-label="Analog IC Database title">
             <div class="hs-hero-glow" aria-hidden="true"></div>
             <div class="hs-hero-inner">
-              <h1 class="hs-hero-title">AICDB</h1>
+              <h1 class="hs-hero-title">Analog IC Database</h1>
               <span class="hs-hero-rule" aria-hidden="true"></span>
-              <p class="hs-hero-sub">Analog Integrated Circuits Database</p>
-              <div class="hs-hero-tag">LLM-Assisted Agile Analog Circuit Design Demo</div>
+              <p class="hs-hero-sub">LLM-Assisted Agile Analog Circuit Design Demo</p>
+              <div class="hs-hero-tag">AICDB</div>
               <div class="hs-hero-byline">By <a href="https://www.saliganelab.com/" rel="author">ReaLLMASIC Lab</a></div>
             </div>
           </div>
