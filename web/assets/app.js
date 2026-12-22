@@ -5252,6 +5252,49 @@ function renderChipGallery(body, c, list) {
     return CGAL.packs.get(url);
   };
 
+  const makeQuarterThumb = (blob, fullUrl, tw, th) => {
+    const drawToBlob = (src, sw, sh, cleanup) => new Promise((resolve) => {
+      if (CGAL.gen !== myGen) { cleanup?.(); resolve(null); return; }
+      const maxDim = Math.max(sw, sh);
+      const dw = tw || (maxDim > 200 ? Math.max(1, Math.round(sw / 2)) : sw);
+      const dh = th || (maxDim > 200 ? Math.max(1, Math.round(sh / 2)) : sh);
+      if (dw >= sw && dh >= sh) { cleanup?.(); resolve(fullUrl); return; }
+      const cv = document.createElement('canvas');
+      cv.width = dw;
+      cv.height = dh;
+      const ctx = cv.getContext('2d');
+      if (!ctx) { cleanup?.(); resolve(fullUrl); return; }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, 0, 0, dw, dh);
+      cleanup?.();
+      cv.toBlob((smallBlob) => {
+        cv.width = 0;
+        cv.height = 0;
+        if (!smallBlob || CGAL.gen !== myGen) {
+          resolve(CGAL.gen === myGen ? fullUrl : null);
+          return;
+        }
+        const su = URL.createObjectURL(smallBlob);
+        CGAL.urls.push(su);
+        resolve(su);
+      }, 'image/jpeg', 0.85);
+    });
+
+    if (typeof createImageBitmap === 'function') {
+      return createImageBitmap(blob).then(
+        (bmp) => drawToBlob(bmp, bmp.width, bmp.height, () => bmp.close()),
+        () => fullUrl,
+      );
+    }
+    return new Promise((resolve) => {
+      const probe = new Image();
+      probe.onload = () => drawToBlob(probe, probe.naturalWidth, probe.naturalHeight, null).then(resolve);
+      probe.onerror = () => resolve(fullUrl);
+      probe.src = fullUrl;
+    });
+  };
+
   const batchMap = new WeakMap();
   const hydrateBatch = (batch) => {
     if (batch.hydrated) return;
@@ -5269,16 +5312,32 @@ function renderChipGallery(body, c, list) {
         if (CGAL.gen !== myGen) return;
         for (const img of pImgs) {
           const off = +img.dataset.go, len = +img.dataset.gl;
+          const fw = +img.dataset.fw || 0, fh = +img.dataset.fh || 0;
+          const tw = +img.getAttribute('width') || 0, th = +img.getAttribute('height') || 0;
           const blob = new Blob([buf.slice(off, off + len)], { type: 'image/jpeg' });
-          const u = URL.createObjectURL(blob);
-          CGAL.urls.push(u);
+          const fullUrl = URL.createObjectURL(blob);
+          CGAL.urls.push(fullUrl);
+          img._cgalFullUrl = fullUrl;
+          if (fw > 0 && fh > 0) {
+            img._cgalFullW = fw;
+            img._cgalFullH = fh;
+          }
+          CGAL.onImgLoad?.(img);
           const wrap = img.parentElement;
-          img.onload = () => {
-            wrap?.classList.remove('loading');
-            CGAL.onImgLoad?.(img);
+          const applyGridUrl = (u) => {
+            if (CGAL.gen !== myGen || !u) return;
+            img.onload = () => {
+              wrap?.classList.remove('loading');
+              CGAL.onImgLoad?.(img);
+            };
+            img.onerror = () => wrap?.classList.remove('loading');
+            img.src = u;
           };
-          img.onerror = () => wrap?.classList.remove('loading');
-          img.src = u;
+          if (Math.max(fw, fh) > 200) {
+            makeQuarterThumb(blob, fullUrl, tw, th).then(applyGridUrl);
+          } else {
+            applyGridUrl(fullUrl);
+          }
         }
       }).catch(() => {
         if (CGAL.gen !== myGen) return;
@@ -5337,7 +5396,11 @@ function renderChipGallery(body, c, list) {
     const gi = galItems?.[d.id];
     let imgHtml;
     if (gi) {
-      imgHtml = `<div class="cgal-img loading"><img data-gp="${gi[0]}" data-go="${gi[1]}" data-gl="${gi[2]}" width="${gi[3]}" height="${gi[4]}" alt="${esc(d.title)}" decoding="async"></div>`;
+      const fw = gi[3], fh = gi[4];
+      const scaleDown = Math.max(fw, fh) > 200;
+      const tw = scaleDown ? Math.max(1, Math.round(fw / 2)) : fw;
+      const th = scaleDown ? Math.max(1, Math.round(fh / 2)) : fh;
+      imgHtml = `<div class="cgal-img loading"><img data-gp="${gi[0]}" data-go="${gi[1]}" data-gl="${gi[2]}" data-fw="${fw}" data-fh="${fh}" width="${tw}" height="${th}" alt="${esc(d.title)}" decoding="async"></div>`;
     } else {
       const t = thumbFor(c, d.files?.gds);
       if (t) {
@@ -5521,8 +5584,9 @@ function renderChipGallery(body, c, list) {
         if (pop) pop.classList.remove('is-open');
         return;
       }
-      const src = tileImg.currentSrc || tileImg.getAttribute('src') || '';
-      if (!src || !tileImg.complete || tileImg.naturalWidth === 0) {
+      const fullSrc = tileImg._cgalFullUrl || '';
+      const src = fullSrc || tileImg.currentSrc || tileImg.getAttribute('src') || '';
+      if (!fullSrc && (!src || !tileImg.complete || tileImg.naturalWidth === 0)) {
         if (pop) pop.classList.remove('is-open');
         if (src && !tileImg.dataset.cgalLoadHook) {
           tileImg.dataset.cgalLoadHook = '1';
@@ -5535,10 +5599,10 @@ function renderChipGallery(body, c, list) {
       }
 
       ensurePop();
-      popImg.src = src;
+      if (popImg.src !== src) popImg.src = src;
       popImg.alt = tileImg.alt || '';
-      const nw = tileImg.naturalWidth || +tileImg.getAttribute('width') || 0;
-      const nh = tileImg.naturalHeight || +tileImg.getAttribute('height') || 0;
+      const nw = tileImg._cgalFullW || tileImg.naturalWidth || +tileImg.getAttribute('width') || 0;
+      const nh = tileImg._cgalFullH || tileImg.naturalHeight || +tileImg.getAttribute('height') || 0;
       if (nw > 0 && nh > 0) {
         const scale = Math.min(380 / nw, 360 / nh);
         popImg.style.width = `${Math.round(nw * scale)}px`;

@@ -19,9 +19,9 @@ import tempfile
 from pathlib import Path
 
 RENDER_VERSION = "3"  # bump to invalidate cached thumbnails
-GALLERY_VERSION = "1"  # bump to invalidate cached gallery JPEG packs
-GALLERY_MAX_DIM = 200
-GALLERY_JPEG_QUALITY = 48
+GALLERY_VERSION = "2"  # bump to invalidate cached gallery JPEG packs
+GALLERY_MAX_DIM = 400
+GALLERY_JPEG_QUALITY = 60
 
 # (layer, datatype): (name, rgb, alpha, kind)  kind: fill | cut | mark(hidden)
 LAYERS = {

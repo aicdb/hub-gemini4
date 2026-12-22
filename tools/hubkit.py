@@ -435,7 +435,7 @@ def validate(ex: Export, rep: Report, exclude=()) -> Refs:
 
 
 # ----------------------------------------------------------------------------- thumbnails & gallery
-GALLERY_VERSION = "1"
+GALLERY_VERSION = "2"
 GALLERY_PACK_MAX_BYTES = 1_500_000
 
 
@@ -1203,7 +1203,7 @@ def _pick_summary_thumb(comp: dict) -> tuple[dict, str, int, int, int, int] | No
         clean = 1 if (phys.get("drc") and phys.get("lvs")) else 0
         aspect = max(w / h, h / w)
         good_aspect = 1 if aspect <= 2.2 else 0
-        rich = min(length, 20000)
+        rich = min(length, 60000)
         score = (clean, good_aspect, rich, -idx)
         if score > best_score:
             best_score = score
@@ -1820,7 +1820,7 @@ def _extract_home_pool(cfg: dict, comp: dict, cid: str, out: Path, story_dir: Pa
         buckets = collect_buckets(3.0, False)
 
     for k in buckets:
-        buckets[k].sort(key=lambda item: (-min(item[2][2], 24000), item[0]))
+        buckets[k].sort(key=lambda item: (-min(item[2][2], 64000), item[0]))
     by_tech: dict[str, list[tuple[str, str]]] = {}
     for k in sorted(buckets.keys(), key=lambda x: (x[0], x[1])):
         by_tech.setdefault(k[1], []).append(k)
@@ -1861,6 +1861,13 @@ def _extract_home_pool(cfg: dict, comp: dict, cid: str, out: Path, story_dir: Pa
             pool_specs.append((did, d, ent, False))
             oi += 1
 
+    try:
+        if str(HUB_ROOT / "tools") not in sys.path:
+            sys.path.insert(0, str(HUB_ROOT / "tools"))
+        import gdsthumb  # noqa: E402
+    except Exception:  # noqa: BLE001
+        gdsthumb = None
+
     buf = bytearray()
     pool_out = []
     for did, d, ent, is_feat in pool_specs:
@@ -1868,6 +1875,11 @@ def _extract_home_pool(cfg: dict, comp: dict, cid: str, out: Path, story_dir: Pa
         blob = _read_gallery_slice_cached(cfg, comp, cid, out, packs[pidx], off, length, gpack_cache)
         if not blob:
             continue
+        if gdsthumb is not None and max(w, h) > 200:
+            try:
+                blob, w, h = gdsthumb.make_gallery_jpeg(blob, max_dim=200, quality=48)
+            except Exception:  # noqa: BLE001
+                pass
         pack_off = len(buf)
         buf.extend(blob)
         pool_out.append({
