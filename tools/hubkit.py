@@ -26,6 +26,7 @@ import gzip
 import hashlib
 import http.server
 import json
+import math
 import os
 import re
 import shutil
@@ -1402,14 +1403,14 @@ def _downsample_xy(xs: list, ys: list, max_pts: int = 220) -> tuple[list[float],
     return [round(p[0], 4) for p in out_pts], [round(p[1], 4) for p in out_pts]
 
 
-# Curated visually dense, diverse, DRC+LVS-clean verified TI -> SAR -> Switch candidate chains
+# Curated high-ENOB, visually dense, diverse, DRC+LVS-clean & PVT-robust verified TI -> SAR -> Switch chains
 _CURATED_HOME_CHAINS = [
-    ("ti8_hier_1v8_10b_uhs",   "10b MIM · 1.8 V · 8-Way 1.0 GS/s"),
-    ("ti4_direct_1v8_12b_hs",  "12b MIM · 1.8 V · 4-Way 40 MS/s"),
-    ("ti16_hier_3v3_12b_hs",   "12b MIM · 3.3 V · 16-Way 160 MS/s"),
-    ("mp7_direct_3v3_10b_uhs", "10b MIM · 3.3 V · 7-Way 875 MS/s"),
-    ("mp9_hier_1v8_8b_lu2g",   "8b MOM · 1.8 V · 9-Way 3.6 GS/s"),
-    ("ti8_hier_1v8_10b_hs",    "10b MOM · 1.8 V · 8-Way PVT-Robust"),
+    ("ti4_direct_3v3_12b_hs",  "12b MIM · 3.3 V · 4-Way 8 MS/s"),
+    ("mp5_direct_1v8_12b_hs",  "12b MIM · 1.8 V · 5-Way 6.25 MS/s"),
+    ("mp7_direct_1v8_10b_hs",  "10b MOM · 1.8 V · 7-Way 14 MS/s"),
+    ("mp5_direct_3v3_10b_hs",  "10b MOM · 3.3 V · 5-Way 17.5 MS/s"),
+    ("mp7_direct_1v8_8b_hs",   "8b MOM · 1.8 V · 7-Way 17.5 MS/s"),
+    ("ti8_hier_3v3_8b_hs",     "8b MOM · 3.3 V · 8-Way 32 MS/s"),
 ]
 
 
@@ -1625,20 +1626,57 @@ def _extract_transient_plot(doc: dict, step_key: str, design_meta: dict) -> dict
         y_label = "Voltage (V)"
 
     is_fft_plot = step_key == "ti" and ("fft" in title.lower() or "spectrum" in title.lower())
+    raw_traces = picked.get("data") or []
+    if is_fft_plot:
+        # Keep strictly ONLY the 2 real FFT spectrum curves (raw/uncalibrated vs. post-calibration).
+        # Strip Plotly vertical stem-stick helpers (showlegend=False, None gap breaks, or duplicate-x sticks)
+        # and any auxiliary marker/annotation traces that would otherwise render as zig-zag polylines.
+        def _is_stem_or_helper(tr: dict) -> bool:
+            if tr.get("showlegend") is False:
+                return True
+            rx = tr.get("x") or []
+            if any(v is None for v in rx):
+                return True
+            nums = [float(v) for v in rx if _is_num(v) and math.isfinite(float(v))]
+            if len(nums) >= 4 and sum(1 for a, b in zip(nums, nums[1:]) if a == b) >= len(nums) // 3:
+                return True
+            return False
+
+        spec_traces = [tr for tr in raw_traces if isinstance(tr, dict) and not _is_stem_or_helper(tr)]
+        raw_tr = next((t for t in spec_traces if any(k in str(t.get("name") or "").lower() for k in ("raw", "uncal"))), None)
+        cal_tr = next((t for t in spec_traces if t is not raw_tr and "cal" in str(t.get("name") or "").lower()), None)
+        chosen = [t for t in (raw_tr, cal_tr) if t is not None]
+        if len(chosen) < 2:
+            for t in spec_traces:
+                if t not in chosen:
+                    chosen.append(t)
+                if len(chosen) >= 2:
+                    break
+        traces_iter = chosen[:2]
+    else:
+        traces_iter = raw_traces[:4]
+
     series = []
     has_y2 = False
-    for tr in (picked.get("data") or [])[:4]:
+    for tr in traces_iter:
         is_y2 = tr.get("yaxis") == "y2"
         if is_y2 and not allow_y2:
             continue
         raw_x, raw_y = tr.get("x") or [], tr.get("y") or []
         if is_fft_plot:
-            pts = [(float(x), float(y)) for x, y in zip(raw_x, raw_y) if _is_num(x) and _is_num(y)]
+            by_x: dict[float, float] = {}
+            for x, y in zip(raw_x, raw_y):
+                if _is_num(x) and _is_num(y):
+                    fx, fy = float(x), float(y)
+                    if math.isfinite(fx) and math.isfinite(fy):
+                        if fx not in by_x or fy > by_x[fx]:
+                            by_x[fx] = fy
+            pts = sorted(by_x.items(), key=lambda p: p[0])
             if len(pts) <= 512:
                 xs = [round(p[0], 4) for p in pts]
                 ys = [round(p[1], 4) for p in pts]
             else:
-                # Peak-preserving max-envelope decimation for large FFTs
+                # Peak-preserving envelope decimation for large FFTs
                 buckets = 256
                 span = len(pts) / buckets
                 out_pts = [pts[0]]
@@ -1663,8 +1701,12 @@ def _extract_transient_plot(doc: dict, step_key: str, design_meta: dict) -> dict
         if len(xs) < 2:
             continue
         raw_name = str(tr.get("name") or f"Trace {len(series) + 1}")
+        mapped_name = name_map.get(raw_name, raw_name)
+        if is_fft_plot:
+            mapped_name = re.sub(r"^Raw Post-PEX\s*\(ENOB=([^)]+)\)$", r"Raw (\1)", mapped_name)
+            mapped_name = re.sub(r"^Calibrated(?:\s+Cal-\w+)?\s*\(ENOB=([^)]+)\)$", r"Calibrated (\1)", mapped_name)
         item = {
-            "name": _strip_decorative_glyphs(name_map.get(raw_name, raw_name)),
+            "name": _strip_decorative_glyphs(mapped_name),
             "x": xs,
             "y": ys,
         }
@@ -1685,7 +1727,7 @@ def _extract_transient_plot(doc: dict, step_key: str, design_meta: dict) -> dict
         "series": series,
     }
     if is_fft_plot:
-        plot_out["yRange"] = [-120.0, 0.0]
+        plot_out["yRange"] = [-120.0, 4.0]
         plot_out["yTicks"] = [-120, -90, -60, -30, 0]
     if has_y2:
         plot_out["y2Label"] = _strip_decorative_glyphs(y2_label or "Code")
@@ -1714,70 +1756,61 @@ def _fmt_si_val(val, unit: str, digits: int = 3) -> str:
 
 
 # Exact pad=12 GDS-verified sub-block normalized rectangles [x, y, w, h, rotDeg] for curated candidate chains
-# (TI -> SAR boxes = Slice 0 / channel 0 at slot (0,0), R0, re-extracted from ti-gen 9c29ce7 compacted GDS;
-#  SAR -> Switch boxes = first bootstrapped switch, verified against sar-gen compact 4ddd417)
+# (TI -> SAR boxes = Slice 0 / channel 0 at slot (0,0), R0, xref=False, extracted from ti-gen 46407b09 GDS;
+#  SAR -> Switch boxes = un-mirrored xref=False bootstrapped switch, extracted from sar-gen compact c4a3116 GDS)
 _KNOWN_CHILD_BOXES = {
-    # Candidate #1: boot_dnw__1p8v__100u-1m -> sar_10b_1v8_lu2g_mim -> ti8_hier_1v8_10b_uhs
-    ("sar_10b_1v8_lu2g_mim", "boot_dnw__1p8v__100u-1m"): {
-        "x": 0.0342, "y": 0.3300, "w": 0.1304, "h": 0.1037, "rotDeg": -90,
+    # Candidate #1: boot_dnw_dum__3p3v__100u-1m -> sar_12b_3v3_mvote_mim -> ti4_direct_3v3_12b_hs
+    ("sar_12b_3v3_mvote_mim", "boot_dnw_dum__3p3v__100u-1m"): {
+        "x": 0.0346, "y": 0.3345, "w": 0.1850, "h": 0.1501, "rotDeg": -90,
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
-    ("ti8_hier_1v8_10b_uhs", "sar_10b_1v8_lu2g_mim"): {
-        "x": 0.0264, "y": 0.7436, "w": 0.3489, "h": 0.2374, "rotDeg": 0,
-        "count": 8, "label": "10-bit SAR slice (8× interleaved)",
+    ("ti4_direct_3v3_12b_hs", "sar_12b_3v3_mvote_mim"): {
+        "x": 0.0251, "y": 0.5027, "w": 0.3451, "h": 0.4656, "rotDeg": 0,
+        "count": 4, "label": "12-bit SAR slice (4× interleaved)",
     },
-    # Candidate #2: boot_dnw_dum__1p8v__100u-1m -> sar_12b_1v8_mvote_mim -> ti4_direct_1v8_12b_hs
+    # Candidate #2: boot_dnw_dum__1p8v__100u-1m -> sar_12b_1v8_mvote_mim -> mp5_direct_1v8_12b_hs
     ("sar_12b_1v8_mvote_mim", "boot_dnw_dum__1p8v__100u-1m"): {
         "x": 0.0344, "y": 0.2889, "w": 0.1941, "h": 0.1290, "rotDeg": -90,
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
-    ("ti4_direct_1v8_12b_hs", "sar_12b_1v8_mvote_mim"): {
-        "x": 0.0240, "y": 0.5025, "w": 0.3311, "h": 0.4652, "rotDeg": 0,
-        "count": 4, "label": "12-bit SAR slice (4× interleaved)",
+    ("mp5_direct_1v8_12b_hs", "sar_12b_1v8_mvote_mim"): {
+        "x": 0.0241, "y": 0.5662, "w": 0.3130, "h": 0.4040, "rotDeg": 0,
+        "count": 5, "label": "12-bit SAR slice (5× interleaved)",
     },
-    # Candidate #3: boot_dnw_dum__3p3v__100u-1m -> sar_12b_3v3_mvote_mim -> ti16_hier_3v3_12b_hs
-    ("sar_12b_3v3_mvote_mim", "boot_dnw_dum__3p3v__100u-1m"): {
-        "x": 0.0346, "y": 0.3014, "w": 0.1851, "h": 0.1502, "rotDeg": -90,
-        "count": 2, "label": "Bootstrapped S/H switch (2×)",
-    },
-    ("ti16_hier_3v3_12b_hs", "sar_12b_3v3_mvote_mim"): {
-        "x": 0.0227, "y": 0.7401, "w": 0.1922, "h": 0.2339, "rotDeg": 0,
-        "count": 16, "label": "12-bit SAR slice (16× interleaved)",
-    },
-    # Candidate #4: boot_dnw__3p3v__100u-1m -> sar_10b_3v3_lu2g_mim -> mp7_direct_3v3_10b_uhs
-    ("sar_10b_3v3_lu2g_mim", "boot_dnw__3p3v__100u-1m"): {
-        "x": 0.0353, "y": 0.3067, "w": 0.1365, "h": 0.1176, "rotDeg": -90,
-        "count": 2, "label": "Bootstrapped S/H switch (2×)",
-    },
-    ("mp7_direct_3v3_10b_uhs", "sar_10b_3v3_lu2g_mim"): {
-        "x": 0.0249, "y": 0.6624, "w": 0.3132, "h": 0.3133, "rotDeg": 0,
-        "count": 7, "label": "10-bit SAR slice (7× interleaved)",
-    },
-    # Candidate #5: boot_dnw__1p8v__100u-1m -> sar_8b_1v8_lu2g_mom -> mp9_hier_1v8_8b_lu2g
-    ("sar_8b_1v8_lu2g_mom", "boot_dnw__1p8v__100u-1m"): {
-        "x": 0.0343, "y": 0.2576, "w": 0.1466, "h": 0.1378, "rotDeg": -90,
-        "count": 2, "label": "Bootstrapped S/H switch (2×)",
-    },
-    ("mp9_hier_1v8_8b_lu2g", "sar_8b_1v8_lu2g_mom"): {
-        "x": 0.0264, "y": 0.7509, "w": 0.3115, "h": 0.2252, "rotDeg": 0,
-        "count": 9, "label": "8-bit SAR slice (9× interleaved)",
-    },
-    # Candidate #6: boot_dnw_dum__1p8v__10u-100u -> sar_10b_1v8_vcm_mom -> ti8_hier_1v8_10b_hs
+    # Candidate #3: boot_dnw_dum__1p8v__10u-100u -> sar_10b_1v8_vcm_mom -> mp7_direct_1v8_10b_hs
     ("sar_10b_1v8_vcm_mom", "boot_dnw_dum__1p8v__10u-100u"): {
         "x": 0.0387, "y": 0.3964, "w": 0.1615, "h": 0.1848, "rotDeg": 0,
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
-    ("ti8_hier_1v8_10b_hs", "sar_10b_1v8_vcm_mom"): {
-        "x": 0.0300, "y": 0.7429, "w": 0.3023, "h": 0.2344, "rotDeg": 0,
-        "count": 8, "label": "10-bit SAR slice (8× interleaved)",
+    ("mp7_direct_1v8_10b_hs", "sar_10b_1v8_vcm_mom"): {
+        "x": 0.0303, "y": 0.7172, "w": 0.3073, "h": 0.2580, "rotDeg": 0,
+        "count": 7, "label": "10-bit SAR slice (7× interleaved)",
     },
-    # Legacy fallback
+    # Candidate #4: boot_dnw__3p3v__10u-100u -> sar_10b_3v3_vcm_mom -> mp5_direct_3v3_10b_hs
+    ("sar_10b_3v3_vcm_mom", "boot_dnw__3p3v__10u-100u"): {
+        "x": 0.0379, "y": 0.4340, "w": 0.1774, "h": 0.1849, "rotDeg": 0,
+        "count": 2, "label": "Bootstrapped S/H switch (2×)",
+    },
+    ("mp5_direct_3v3_10b_hs", "sar_10b_3v3_vcm_mom"): {
+        "x": 0.0294, "y": 0.6684, "w": 0.3083, "h": 0.3015, "rotDeg": 0,
+        "count": 5, "label": "10-bit SAR slice (5× interleaved)",
+    },
+    # Candidate #5: boot_dnw_dum__1p8v__10u-100u -> sar_8b_1v8_smono_mom -> mp7_direct_1v8_8b_hs
+    ("sar_8b_1v8_smono_mom", "boot_dnw_dum__1p8v__10u-100u"): {
+        "x": 0.0469, "y": 0.4224, "w": 0.2153, "h": 0.1996, "rotDeg": 0,
+        "count": 2, "label": "Bootstrapped S/H switch (2×)",
+    },
+    ("mp7_direct_1v8_8b_hs", "sar_8b_1v8_smono_mom"): {
+        "x": 0.0296, "y": 0.6856, "w": 0.2297, "h": 0.2842, "rotDeg": 0,
+        "count": 7, "label": "8-bit SAR slice (7× interleaved)",
+    },
+    # Candidate #6: boot_dnw_dum__3p3v__10u-100u -> sar_8b_3v3_smono_mom -> ti8_hier_3v3_8b_hs
     ("sar_8b_3v3_smono_mom", "boot_dnw_dum__3p3v__10u-100u"): {
-        "x": 0.0457, "y": 0.4282, "w": 0.2447, "h": 0.2079, "rotDeg": 0,
+        "x": 0.0456, "y": 0.4266, "w": 0.2445, "h": 0.2080, "rotDeg": 0,
         "count": 2, "label": "Bootstrapped S/H switch (2×)",
     },
     ("ti8_hier_3v3_8b_hs", "sar_8b_3v3_smono_mom"): {
-        "x": 0.0287, "y": 0.6970, "w": 0.2303, "h": 0.2745, "rotDeg": 0,
+        "x": 0.0286, "y": 0.6932, "w": 0.2307, "h": 0.2766, "rotDeg": 0,
         "count": 8, "label": "8-bit SAR slice (8× interleaved)",
     },
 }
@@ -2109,9 +2142,13 @@ def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
         "lu_domino_2g": "Loop-Unrolled Domino SAR ADC Slice",
         "mvote_red": "Majority-Vote Redundant SAR ADC Slice",
         "vcm_opa_red": "VCM-Buffered SAR ADC Slice",
+        "smono_red": "Split-Monotonic Redundant SAR ADC Slice",
+        "smono_ulp1m": "Ultra-Low-Power Split-Monotonic SAR ADC Slice",
         "smono": "Split-Monotonic SAR ADC Slice",
     }
     ti_arch_names = {
+        "ti2_direct": "Dual-Channel Time-Interleaved ADC",
+        "mp3_direct": "3-Phase Ring Time-Interleaved ADC",
         "ti4_direct": "Quadrature Time-Interleaved ADC",
         "mp5_direct": "Multi-Phase Ring Time-Interleaved ADC",
         "mp7_direct": "Multi-Phase Ring Time-Interleaved ADC",
@@ -2209,8 +2246,18 @@ def extract_home_story(cfg: dict, out: Path, catalog: dict, link: bool = False):
             f"and synthesized digital mux to scale aggregate throughput {ti_m_ch}× to {ti_fs_str}."
         )
         ti_sfdr_str = f"{float(ti_m['sfdr_cal_dbc']):.1f} dBc" if _is_num(ti_m.get("sfdr_cal_dbc")) else "-"
+        ti_enob_sub = (
+            f"ENOB {float(ti_m['enob_raw']):.2f} -> {float(ti_m['enob_cal']):.2f} b"
+            if _is_num(ti_m.get("enob_raw")) and _is_num(ti_m.get("enob_cal"))
+            else f"Cal. ENOB {float(ti_m['enob_cal']):.2f} b" if _is_num(ti_m.get("enob_cal")) else ""
+        )
         ti_plot = _extract_transient_plot(ti_doc, "ti", {
-            "ti_plot_sub": f"{ti_m_ch}-way {ti_samp} · f_s = {ti_fs_str} · Cal. SFDR {ti_sfdr_str} · {ti_skew_str} skew",
+            "ti_plot_sub": " · ".join(p for p in (
+                f"{ti_m_ch}-way {ti_samp}",
+                f"f_s = {ti_fs_str}",
+                ti_enob_sub,
+                f"Cal. SFDR {ti_sfdr_str}",
+            ) if p),
         })
 
         steps = [

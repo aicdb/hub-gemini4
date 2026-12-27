@@ -2647,15 +2647,25 @@ function hsSpotlightEnvelope(t) {
 function hsBuildSeriesPath(xs, ys, mx, my, shape) {
   const pts = [];
   const n = Math.min(xs.length, ys.length);
+  let hasPrev = false;
+  let px = 0, py = 0;
   for (let i = 0; i < n; i++) {
-    const x = mx(xs[i]);
-    const y = my(ys[i]);
-    if (i === 0) {
-      pts.push(`M${x.toFixed(1)},${y.toFixed(1)}`);
+    const rx = xs[i], ry = ys[i];
+    if (rx == null || ry == null || !Number.isFinite(rx) || !Number.isFinite(ry)) {
+      hasPrev = false;
       continue;
     }
-    const px = mx(xs[i - 1]);
-    const py = my(ys[i - 1]);
+    const x = mx(rx);
+    const y = my(ry);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      hasPrev = false;
+      continue;
+    }
+    if (!hasPrev) {
+      pts.push(`M${x.toFixed(1)},${y.toFixed(1)}`);
+      px = x; py = y; hasPrev = true;
+      continue;
+    }
     if (shape === 'hv') {
       pts.push(`L${x.toFixed(1)},${py.toFixed(1)}L${x.toFixed(1)},${y.toFixed(1)}`);
     } else if (shape === 'vh') {
@@ -2669,6 +2679,7 @@ function hsBuildSeriesPath(xs, ys, mx, my, shape) {
     } else {
       pts.push(`L${x.toFixed(1)},${y.toFixed(1)}`);
     }
+    px = x; py = y;
   }
   return pts.join('');
 }
@@ -2685,11 +2696,11 @@ function hsRenderPlotSvg(plot) {
   let y1Min = Infinity, y1Max = -Infinity;
   let y2Min = Infinity, y2Max = -Infinity;
   for (const s of plot.series) {
-    for (const x of s.x || []) { if (x < xMin) xMin = x; if (x > xMax) xMax = x; }
+    for (const x of s.x || []) { if (x != null && Number.isFinite(x)) { if (x < xMin) xMin = x; if (x > xMax) xMax = x; } }
     if (s.yAxis === 'y2') {
-      for (const y of s.y || []) { if (y < y2Min) y2Min = y; if (y > y2Max) y2Max = y; }
+      for (const y of s.y || []) { if (y != null && Number.isFinite(y)) { if (y < y2Min) y2Min = y; if (y > y2Max) y2Max = y; } }
     } else {
-      for (const y of s.y || []) { if (y < y1Min) y1Min = y; if (y > y1Max) y1Max = y; }
+      for (const y of s.y || []) { if (y != null && Number.isFinite(y)) { if (y < y1Min) y1Min = y; if (y > y1Max) y1Max = y; } }
     }
   }
   if (!isFinite(xMin) || !isFinite(y1Min)) return '';
