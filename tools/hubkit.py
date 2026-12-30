@@ -25,6 +25,7 @@ import functools
 import gzip
 import hashlib
 import http.server
+import io
 import json
 import math
 import os
@@ -1183,16 +1184,258 @@ def link_foundations(cfg: dict, catalog: dict):
         print("foundations: " + ", ".join(f"{t['name']} <- {len(t['users'])} component{'' if len(t['users']) == 1 else 's'}" for t in tiers))
 
 
-def _pick_summary_thumb(comp: dict) -> tuple[dict, str, int, int, int, int] | None:
-    """Pick one representative, clean, well-proportioned layout from comp['gallery']."""
+def _score_layout_thumb(blob: bytes, w: int, h: int) -> float | None:
+    """Score a layout gallery JPEG for Summary card presentation (0..1, higher is better).
+
+    Favors structured, symmetrical, balanced, colorful, near-square IC layouts that fill
+    the frame cleanly, while penalizing dim wireframes, L-shaped empty voids, extreme
+    aspect ratios, flat 1x1 blobs, and pure 1D stripes.
+    """
+    try:
+        from PIL import Image, ImageFilter
+    except ImportError:
+        return None
+    try:
+        with Image.open(io.BytesIO(blob)) as im0:
+            im0.draft("RGB", (64, 64))
+            im = im0.convert("RGB")
+            iw, ih = im.size
+            if iw < 4 or ih < 4:
+                return 0.0
+            corners = (
+                im.getpixel((0, 0)),
+                im.getpixel((iw - 1, 0)),
+                im.getpixel((0, ih - 1)),
+                im.getpixel((iw - 1, ih - 1)),
+            )
+            bg_r = sorted(c[0] for c in corners)[1]
+            bg_g = sorted(c[1] for c in corners)[1]
+            bg_b = sorted(c[2] for c in corners)[1]
+
+            n = 32
+            im_n = im.resize((n, n), Image.Resampling.BILINEAR)
+            px = im_n.tobytes()
+            bpx = im_n.filter(ImageFilter.BoxBlur(1)).tobytes()
+    except Exception:  # noqa: BLE001
+        return None
+
+    min_x, max_x = n, -1
+    min_y, max_y = n, -1
+    n_act = 0
+    sum_lum = 0.0
+    sum_sat = 0.0
+    q_cnt = [0, 0, 0, 0]
+    c9_cnt = [0] * 9
+    hue_bins = [0] * 10
+    rgb_quant: dict[tuple[int, int, int], int] = {}
+    lum_full = [0.0] * (n * n)
+
+    half = n // 2
+    t1, t2 = n // 3, (2 * n) // 3
+    for y in range(n):
+        ry = y * n
+        qy = 0 if y < half else 2
+        cy = 0 if y < t1 else (3 if y < t2 else 6)
+        for x in range(n):
+            i3 = (ry + x) * 3
+            r, g, b = px[i3], px[i3 + 1], px[i3 + 2]
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            lum_full[ry + x] = lum
+            d_bg = max(abs(r - bg_r), abs(g - bg_g), abs(b - bg_b))
+            mx = r if r >= g and r >= b else (g if g >= b else b)
+            mn = r if r <= g and r <= b else (g if g <= b else b)
+            sat = mx - mn
+            if d_bg >= 28 and (mx >= 52 or sat >= 26):
+                n_act += 1
+                if x < min_x:
+                    min_x = x
+                if x > max_x:
+                    max_x = x
+                if y < min_y:
+                    min_y = y
+                if y > max_y:
+                    max_y = y
+                sum_lum += lum
+                sum_sat += sat
+                q_cnt[qy + (0 if x < half else 1)] += 1
+                c9_cnt[cy + (0 if x < t1 else (1 if x < t2 else 2))] += 1
+                if sat < 24:
+                    hue_bins[8 if lum > 130 else 9] += 1
+                else:
+                    if mx == r:
+                        hue = ((g - b) / sat) % 6.0
+                    elif mx == g:
+                        hue = (b - r) / sat + 2.0
+                    else:
+                        hue = (r - g) / sat + 4.0
+                    hue_bins[int(hue * (8.0 / 6.0)) % 8] += 1
+                qk = (r >> 5, g >> 5, b >> 5)
+                rgb_quant[qk] = rgb_quant.get(qk, 0) + 1
+
+    total = n * n
+    fill = n_act / total
+    if n_act < 24 or max_x <= min_x + 2 or max_y <= min_y + 2:
+        return 0.0
+
+    # Spatial balance across quadrants, 3x3 cells, and tight foreground bbox
+    quad_min = min(c / (half * half) for c in q_cnt)
+    c9_size = (n / 3.0) * (n / 3.0)
+    c9_fracs = sorted(c / c9_size for c in c9_cnt)
+    cell9_low = 0.5 * (c9_fracs[0] + c9_fracs[1])
+    bw = max_x - min_x + 1
+    bh = max_y - min_y + 1
+    bbox_cov = (bw * bh) / total
+    n_crop = bw * bh
+
+    # Macro symmetry: H, V, and 180-deg Pearson correlation on blurred RGB inside active bbox
+    sym_h_sum = sym_v_sum = sym_r_sum = 0.0
+    for ch in range(3):
+        vals = [bpx[(y * n + x) * 3 + ch] for y in range(min_y, max_y + 1) for x in range(min_x, max_x + 1)]
+        mu = sum(vals) / n_crop
+        var = sum((v - mu) * (v - mu) for v in vals) / n_crop
+        if var < 25.0:
+            continue
+        cov_h = cov_v = cov_r = 0.0
+        for yy in range(bh):
+            ro = yy * bw
+            rv = (bh - 1 - yy) * bw
+            for xx in range(bw):
+                v = vals[ro + xx] - mu
+                cov_h += v * (vals[ro + bw - 1 - xx] - mu)
+                cov_v += v * (vals[rv + xx] - mu)
+                cov_r += v * (vals[rv + bw - 1 - xx] - mu)
+        denom = n_crop * var
+        sym_h_sum += cov_h / denom
+        sym_v_sum += cov_v / denom
+        sym_r_sum += cov_r / denom
+    sym_h = max(0.0, sym_h_sum / 3.0)
+    sym_v = max(0.0, sym_v_sum / 3.0)
+    sym_r = max(0.0, sym_r_sum / 3.0)
+    sym_score = min(1.0, max(sym_h, sym_v, 0.85 * sym_r) * 0.76 + min(sym_h, sym_v) * 0.30)
+
+    # Rectilinear alignment: variance explained by aligned row + column projections
+    l_crop = [lum_full[y * n + x] for y in range(min_y, max_y + 1) for x in range(min_x, max_x + 1)]
+    l_mu = sum(l_crop) / n_crop
+    l_var = sum((v - l_mu) ** 2 for v in l_crop) / n_crop
+    if l_var > 9.0:
+        row_means = [sum(l_crop[yy * bw:(yy + 1) * bw]) / bw for yy in range(bh)]
+        col_means = [sum(l_crop[yy * bw + xx] for yy in range(bh)) / bh for xx in range(bw)]
+        r_var = sum((rm - l_mu) ** 2 for rm in row_means) / bh
+        c_var = sum((cm - l_mu) ** 2 for cm in col_means) / bw
+        rect_align = min(1.0, (r_var + c_var) / l_var)
+    else:
+        rect_align = 0.0
+
+    # 2D interior structural detail (penalizes plain 1x1 blobs, 1D stripes, and muddy meshes)
+    pad_x = max(1, bw // 10)
+    pad_y = max(1, bh // 10)
+    ix0, ix1 = min_x + pad_x, max_x - pad_x
+    iy0, iy1 = min_y + pad_y, max_y - pad_y
+    gx_sum = gy_sum = g_cnt = 0.0
+    if ix1 > ix0 + 1 and iy1 > iy0 + 1:
+        for y in range(iy0, iy1):
+            ry = y * n
+            ry1 = (y + 1) * n
+            for x in range(ix0, ix1):
+                i0 = (ry + x) * 3
+                ir = (ry + x + 1) * 3
+                id_ = (ry1 + x) * 3
+                gx_sum += abs(px[i0] - px[ir]) + abs(px[i0 + 1] - px[ir + 1]) + abs(px[i0 + 2] - px[ir + 2])
+                gy_sum += abs(px[i0] - px[id_]) + abs(px[i0 + 1] - px[id_ + 1]) + abs(px[i0 + 2] - px[id_ + 2])
+                g_cnt += 1.0
+    if g_cnt > 0:
+        gx_m = (gx_sum / g_cnt) / 3.0
+        gy_m = (gy_sum / g_cnt) / 3.0
+        detail_2d = 0.65 * min(1.0, min(gx_m, gy_m) / 24.0) + 0.35 * min(1.0, 0.5 * (gx_m + gy_m) / 32.0)
+    else:
+        detail_2d = 0.0
+
+    # Clarity, color diversity, and anti-monotone factor
+    mean_lum = sum_lum / n_act
+    mean_sat = sum_sat / n_act
+    clarity = min(1.0, mean_lum / 105.0) * 0.55 + min(1.0, mean_sat / 95.0) * 0.45
+
+    ent = 0.0
+    for cnt in hue_bins:
+        if cnt > 0:
+            p = cnt / n_act
+            ent -= p * math.log2(p)
+    color_div = min(1.0, ent / 2.2)
+
+    dom_frac = max(rgb_quant.values()) / n_act
+    non_monotone = 1.0 if dom_frac <= 0.48 else max(0.30, 1.0 - (dom_frac - 0.48) * 1.6)
+
+    # Aspect ratio fit for the Summary card thumbnail box (~144x126, near-square landscape)
+    ratio = max(w / h, h / w)
+    if ratio <= 1.25:
+        aspect_score = 1.0
+    elif ratio <= 1.50:
+        aspect_score = 1.0 - 0.28 * (ratio - 1.25) / 0.25
+    elif ratio <= 2.20:
+        aspect_score = max(0.05, 0.72 - 0.67 * (ratio - 1.50) / 0.70)
+    else:
+        aspect_score = 0.0
+    if w >= h and ratio <= 1.35:
+        aspect_score = min(1.0, aspect_score + 0.02)
+
+    fill_s = min(1.0, fill / 0.68) if fill <= 0.96 else max(0.65, 1.0 - (fill - 0.96) * 5.0)
+    balance_s = (
+        0.45 * min(1.0, quad_min / 0.55)
+        + 0.35 * min(1.0, cell9_low / 0.45)
+        + 0.20 * min(1.0, bbox_cov / 0.82)
+    )
+
+    score = (
+        0.24 * sym_score
+        + 0.20 * balance_s
+        + 0.13 * detail_2d
+        + 0.12 * aspect_score
+        + 0.11 * rect_align
+        + 0.10 * fill_s
+        + 0.06 * clarity
+        + 0.04 * color_div
+    ) * non_monotone
+
+    if fill < 0.35:
+        score *= (fill / 0.35) ** 1.5
+    if quad_min < 0.15:
+        score *= 0.75 + 0.25 * (quad_min / 0.15)
+    if aspect_score == 0.0:
+        score *= 0.35
+    return score
+
+
+def _find_local_gallery_pack(cfg: dict, out: Path, cid: str, pack_name: str) -> Path | None:
+    """Locate a component's gallery pack locally (build output or checked-out shard)."""
+    candidates = [out / "c" / cid / pack_name]
+    for sh in (cfg.get("shards") or {}).values():
+        if sh.get("path"):
+            candidates.append(HUB_ROOT / sh["path"] / "c" / cid / pack_name)
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+SUMMARY_THUMB_TECH = "gf180mcuD"
+
+
+def _pick_summary_thumb(
+    comp: dict,
+    cfg: dict | None = None,
+    out: Path | None = None,
+    cid: str = "",
+) -> tuple[dict, str, int, int, int, int, bytes | None] | None:
+    """Pick one visually structured, symmetrical, clean, well-proportioned GF180 layout from comp['gallery']."""
     gal = comp.get("gallery") or {}
     packs = gal.get("packs") or []
     items = gal.get("items") or {}
     if not packs or not items:
         return None
     designs_by_id = {d.get("id"): d for d in (comp.get("designs") or []) if d.get("id")}
-    best = None
-    best_score = (-1, -1, -1, -1)
+    comp_tech = comp.get("technology") or ""
+
+    cands = []
     for idx, (did, entry) in enumerate(items.items()):
         if not isinstance(entry, (list, tuple)) or len(entry) < 5:
             continue
@@ -1200,34 +1443,127 @@ def _pick_summary_thumb(comp: dict) -> tuple[dict, str, int, int, int, int] | No
         if pidx < 0 or pidx >= len(packs) or length <= 0 or w <= 0 or h <= 0:
             continue
         d = designs_by_id.get(did) or {"id": did, "title": did}
+        tech = d.get("technology") or comp_tech
         phys = d.get("physical") or {}
         clean = 1 if (phys.get("drc") and phys.get("lvs")) else 0
+        res = d.get("results") or {}
+        robust = 1 if any(isinstance(res.get(st), dict) and res[st].get("robust") for st in STAGES) else 0
         aspect = max(w / h, h / w)
-        good_aspect = 1 if aspect <= 2.2 else 0
-        rich = min(length, 60000)
-        score = (clean, good_aspect, rich, -idx)
-        if score > best_score:
-            best_score = score
-            best = (d, packs[pidx], int(off), int(length), int(w), int(h))
-    return best
+        cands.append((tech == SUMMARY_THUMB_TECH, clean, aspect <= 2.2, robust, aspect, d, int(pidx), int(off), int(length), int(w), int(h), idx))
+    if not cands:
+        return None
+
+    gf_cands = [x for x in cands if x[0]]
+    pool = gf_cands if gf_cands else cands
+    clean_cands = [x for x in pool if x[1] == 1]
+    if clean_cands:
+        pool = clean_cands
+    good_asp = [x for x in pool if x[2]]
+    if good_asp:
+        pool = good_asp
+
+    # Stratify large galleries across (technology, family) so every family/aspect is sampled evenly
+    max_eval = 450
+    if len(pool) > max_eval:
+        by_grp: dict[tuple[str, str], list] = {}
+        for x in pool:
+            d = x[5]
+            by_grp.setdefault((d.get("technology") or "", d.get("family") or ""), []).append(x)
+        per_grp = max(6, max_eval // max(1, len(by_grp)))
+        sampled = []
+        for key in sorted(by_grp):
+            lst = by_grp[key]
+            lst.sort(key=lambda x: (round(x[4], 2), x[8], x[11]))
+            if len(lst) <= per_grp:
+                sampled.extend(lst)
+            else:
+                step = len(lst) / per_grp
+                for i in range(per_grp):
+                    sampled.append(lst[int(i * step)])
+        pool = sampled
+
+    # Image-based visual quality scoring when packs are readable and Pillow is installed
+    can_score = False
+    if cfg is not None and out is not None and cid:
+        try:
+            import PIL.Image  # noqa: F401
+            can_score = True
+        except ImportError:
+            can_score = False
+
+    if can_score and cfg is not None and out is not None:
+        by_pack: dict[int, list] = {}
+        for x in pool:
+            by_pack.setdefault(x[6], []).append(x)
+
+        local_packs = {pidx: _find_local_gallery_pack(cfg, out, cid, packs[pidx]) for pidx in by_pack}
+        has_local = any(p is not None for p in local_packs.values())
+
+        best_vis = None
+        best_vis_score = (-1.0, -1)
+        gpack_cache: dict = {}
+        remote_packs_used = 0
+        # If no local packs exist, inspect at most 2 remote packs (picking the packs with the squarest items)
+        pack_order = sorted(
+            by_pack.keys(),
+            key=lambda pi: (0 if local_packs[pi] is not None else 1, min(x[4] for x in by_pack[pi]), pi),
+        )
+        for pidx in pack_order:
+            pname = packs[pidx]
+            lp = local_packs[pidx]
+            lst = by_pack[pidx]
+            if lp is not None:
+                try:
+                    with lp.open("rb") as fh:
+                        for x in lst:
+                            _, _, _, robust, _, d, _, off, length, w, h, idx = x
+                            fh.seek(off)
+                            blob = fh.read(length)
+                            if len(blob) != length or blob[:2] != b"\xff\xd8":
+                                continue
+                            sc = _score_layout_thumb(blob, w, h)
+                            if sc is None:
+                                continue
+                            key = (sc + (0.015 if robust else 0.0), -idx)
+                            if key > best_vis_score:
+                                best_vis_score = key
+                                best_vis = (d, pname, off, length, w, h, blob)
+                except OSError:
+                    continue
+            elif not has_local and remote_packs_used < 2:
+                remote_packs_used += 1
+                for x in lst[:60]:
+                    _, _, _, robust, _, d, _, off, length, w, h, idx = x
+                    blob = _read_gallery_slice_cached(cfg, comp, cid, out, pname, off, length, gpack_cache)
+                    if not blob:
+                        continue
+                    sc = _score_layout_thumb(blob, w, h)
+                    if sc is None:
+                        continue
+                    key = (sc + (0.015 if robust else 0.0), -idx)
+                    if key > best_vis_score:
+                        best_vis_score = key
+                        best_vis = (d, pname, off, length, w, h, blob)
+        if best_vis is not None:
+            return best_vis
+
+    # Metadata fallback if Pillow or pack files are unavailable
+    best_x = max(pool, key=lambda x: (1 if x[0] else 0, x[1], 1 if x[2] else 0, round(-x[4], 2), x[3], min(x[8], 60000), -x[11]))
+    return (best_x[5], packs[best_x[6]], best_x[7], best_x[8], best_x[9], best_x[10], None)
 
 
 def _read_gallery_slice(cfg: dict, comp: dict, cid: str, out: Path, pack_name: str, off: int, length: int) -> bytes | None:
     """Read [off:off+length] from local gallery pack or via HTTP Range from shard."""
-    candidates = [out / "c" / cid / pack_name]
-    for sh in (cfg.get("shards") or {}).values():
-        if sh.get("path"):
-            candidates.append(HUB_ROOT / sh["path"] / "c" / cid / pack_name)
-    for p in candidates:
-        if p.is_file():
-            try:
-                with p.open("rb") as fh:
-                    fh.seek(off)
-                    blob = fh.read(length)
-                if len(blob) == length and blob[:2] == b"\xff\xd8":
-                    return blob
-            except OSError:
-                pass
+    p = _find_local_gallery_pack(cfg, out, cid, pack_name)
+    if p is not None:
+        try:
+            with p.open("rb") as fh:
+                fh.seek(off)
+                blob = fh.read(length)
+            if len(blob) == length and blob[:2] == b"\xff\xd8":
+                return blob
+        except OSError:
+            pass
     base = comp.get("base") or ""
     if base.startswith("/hub-gemini4-assets-1/"):
         base = "https://aicdb.github.io" + base
@@ -1244,39 +1580,61 @@ def _read_gallery_slice(cfg: dict, comp: dict, cid: str, out: Path, pack_name: s
     return None
 
 
-def extract_summary_thumbs(cfg: dict, out: Path, catalog: dict, link: bool = False):
-    """Extract 1 representative Chip Gallery layout JPEG per component into data/summary_thumbs/<cid>.jpg."""
+def _extract_one_summary_thumb(args: tuple[dict, Path, str]) -> tuple[str, dict, bytes] | None:
+    """Worker for extract_summary_thumbs: pick and return (cid, example_thumb_meta, jpeg_bytes)."""
+    cfg, out, cid = args
+    cpath = out / "data" / "components" / f"{cid}.json"
+    if not cpath.is_file():
+        return None
+    try:
+        comp = json.loads(cpath.read_text())
+    except Exception:  # noqa: BLE001
+        return None
+    picked = _pick_summary_thumb(comp, cfg=cfg, out=out, cid=cid)
+    if not picked:
+        return None
+    d, pack_name, off, length, w, h, blob = picked
+    if not blob:
+        blob = _read_gallery_slice(cfg, comp, cid, out, pack_name, off, length)
+    if not blob:
+        return None
+    meta = {
+        "path": f"data/summary_thumbs/{cid}.jpg",
+        "design_id": d.get("id", ""),
+        "title": d.get("title") or d.get("id", ""),
+        "tech": d.get("technology") or comp.get("technology") or "",
+        "w": w,
+        "h": h,
+    }
+    return cid, meta, blob
+
+
+def extract_summary_thumbs(cfg: dict, out: Path, catalog: dict, link: bool = False, jobs: int = 1):
+    """Extract 1 representative, visually structured layout JPEG per component into data/summary_thumbs/<cid>.jpg."""
     thumb_dir = out / "data" / "summary_thumbs"
     thumb_dir.mkdir(parents=True, exist_ok=True)
-    ok_cnt = 0
+    by_cid = {}
+    tasks = []
     for cat_item in catalog.get("components", []):
         cid = cat_item.get("id")
-        if not cid:
+        if cid:
+            by_cid[cid] = cat_item
+            tasks.append((cfg, out, cid))
+
+    results = []
+    if len(tasks) >= 4 and jobs > 1:
+        with cf.ProcessPoolExecutor(max_workers=min(max(1, jobs), len(tasks))) as pool:
+            results = list(pool.map(_extract_one_summary_thumb, tasks))
+    else:
+        results = [_extract_one_summary_thumb(t) for t in tasks]
+
+    ok_cnt = 0
+    for res in results:
+        if not res:
             continue
-        cpath = out / "data" / "components" / f"{cid}.json"
-        if not cpath.is_file():
-            continue
-        try:
-            comp = json.loads(cpath.read_text())
-        except Exception:
-            continue
-        picked = _pick_summary_thumb(comp)
-        if not picked:
-            continue
-        d, pack_name, off, length, w, h = picked
-        blob = _read_gallery_slice(cfg, comp, cid, out, pack_name, off, length)
-        if not blob:
-            continue
-        dest = thumb_dir / f"{cid}.jpg"
-        dest.write_bytes(blob)
-        cat_item["example_thumb"] = {
-            "path": f"data/summary_thumbs/{cid}.jpg",
-            "design_id": d.get("id", ""),
-            "title": d.get("title") or d.get("id", ""),
-            "tech": d.get("technology") or comp.get("technology") or "",
-            "w": w,
-            "h": h,
-        }
+        cid, meta, blob = res
+        (thumb_dir / f"{cid}.jpg").write_bytes(blob)
+        by_cid[cid]["example_thumb"] = meta
         ok_cnt += 1
     print(f"summary_thumbs: {ok_cnt}/{len(catalog.get('components', []))} extracted")
 
@@ -2670,7 +3028,7 @@ def build(cfg: dict, sources: list[tuple[dict, Path]], out: Path, link: bool, st
 
     link_hierarchy(out, catalog)
     link_foundations(cfg, catalog)
-    extract_summary_thumbs(cfg, out, catalog, link=link)
+    extract_summary_thumbs(cfg, out, catalog, link=link, jobs=jobs)
     extract_home_story(cfg, out, catalog, link=link)
     sys.path.insert(0, str(HUB_ROOT / "tools"))
     import hierarchy_opt  # noqa: E402
